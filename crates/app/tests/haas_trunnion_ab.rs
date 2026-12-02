@@ -1,0 +1,433 @@
+//! The A B trunnion (a VF with a Haas TR table: A tilts the cradle about X
+//! and carries B, the platter, about the cradle's Z). The Haas post indexes
+//! it 3+2 from each setup's part turn (#326 alignment): the stream states
+//! the turn (`PARAM PartTurn`, `PARAM PartShift`), the post finds the one
+//! A and B whose table turn is that rotation, lifts Z to the machine's safe
+//! Z, turns both on one line (M11 M13 before, M10 M12 after with
+//! rotaryBrake), and posts X Y Z unchanged: the one work offset sits on the
+//! A B pivot. It refuses by name a turned setup until the post option
+//! trunnionSetups says what it is, a turn the trunnion cannot make, an A
+//! past travel, a work offset off the pivot, and a tilted move.
+//!
+//! Provenance: our own tests over a made-up machine (round numbers, no
+//! real machine's data) and a made-up L prism. The brake codes: Haas Mill
+//! Operator's Manual 96-8000 rev V, M10-M13. The rotation algebra is
+//! plain rigid-body math, written here by hand so the post is checked
+//! against an independent rotation, not against itself.
+
+use camcraft_app::cl::MoveKind;
+use camcraft_app::commands::{AddTool, AlignPartToSetup, CreateOperation, CreateSetup, GenerateOperation, History, ImportModel, SetStock};
+use camcraft_app::geometry::{Mesh, Point3, Triangle, quat_rotate_point};
+use camcraft_app::machine::parse_mch;
+use camcraft_app::machining2d::{Lead, Side};
+use camcraft_app::machining3d::Entry3D;
+use camcraft_app::operation::{Height, HeightReference, OpParams, SrcRef};
+use camcraft_app::post::{cnc, engine, machine};
+use camcraft_app::schema::Location;
+use camcraft_app::stock::StockShape;
+use camcraft_app::tools::catalog;
+use camcraft_app::{posting, setup_align, world::new_world};
+use serde_json::{Value, json};
+use std::path::Path;
+
+/// A made-up table-table trunnion on a made-up mill: A about +X (travel
+/// -120..120) carrying B about +Z (continuous). `{SIGN}` is the sign
+/// convention both rotaries state.
+const TRUNNION: &str = r#"{
+  "general": { "model": "EXAMPLE A B TRUNNION MILL", "vendor": "test", "kind": "mill" },
+  "kinematics": { "default": {
+    "units": { "length": "mm", "angle": "degrees" },
+    "parts": [
+      { "id": "base", "name": "table", "type": "table", "parts": [
+        { "id": "col", "name": "Z", "type": "linear", "travel": { "min": -500.0, "max": 0.0 }, "safe_retract": 0.0, "parts": [
+          { "id": "sld", "name": "X", "type": "linear", "travel": { "min": -600.0, "max": 600.0 }, "parts": [
+            { "id": "ram", "name": "Y", "type": "linear", "travel": { "min": -300.0, "max": 300.0 } }
+          ] }
+        ] },
+        { "id": "cradle", "name": "A", "type": "rotary", "axis": [1.0, 0.0, 0.0], "sign_convention": "{SIGN}",
+          "travel": { "min": -120.0, "max": 120.0 }, "parts": [
+          { "id": "platter", "name": "B", "type": "rotary", "axis": [0.0, 0.0, 1.0], "sign_convention": "{SIGN}" }
+        ] },
+        { "id": "head", "name": "head", "type": "head",
+          "spindle": { "max_speed": 15000.0, "rigid_tapping": true },
+          "tool_station": { "coolants": [ { "name": "Flood", "mCode": "M8" } ] } }
+      ] }
+    ] } },
+  "controller": { "post": "Haas" }
+}"#;
+
+fn mch(sign: &str) -> Value {
+    let m = parse_mch(&TRUNNION.replace("{SIGN}", sign)).unwrap_or_else(|e| panic!("the example trunnion parses: {e}"));
+    machine::mirror(&m)
+}
+
+fn haas() -> String {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/posts/haas.cps");
+    std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+}
+
+fn post(m: &Value, stream: &str, opts: Value) -> engine::PostOutput {
+    engine::run_with(&haas(), m, stream, &opts).unwrap_or_else(|e| panic!("the engine runs: {e}"))
+}
+
+type M3 = [[f64; 3]; 3];
+
+fn rx(deg: f64) -> M3 {
+    let (s, c) = deg.to_radians().sin_cos();
+    [[1.0, 0.0, 0.0], [0.0, c, -s], [0.0, s, c]]
+}
+fn ry(deg: f64) -> M3 {
+    let (s, c) = deg.to_radians().sin_cos();
+    [[c, 0.0, s], [0.0, 1.0, 0.0], [-s, 0.0, c]]
+}
+fn rz(deg: f64) -> M3 {
+    let (s, c) = deg.to_radians().sin_cos();
+    [[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]]
+}
+fn mul(a: M3, b: M3) -> M3 {
+    let mut o = [[0.0; 3]; 3];
+    for i in 0..3 {
+        for j in 0..3 {
+            o[i][j] = (0..3).map(|k| a[i][k] * b[k][j]).sum();
+        }
+    }
+    o
+}
+fn apply(r: M3, p: [f64; 3]) -> [f64; 3] {
+    [0, 1, 2].map(|i| r[i][0] * p[0] + r[i][1] * p[1] + r[i][2] * p[2])
+}
+fn add(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+/// The A B pivot in the document frame (the part as clamped at A0 B0).
+const PIVOT: [f64; 3] = [10.0, 20.0, -30.0];
+
+/// One setup: its part turn and translation (document to setup frame).
+#[derive(Clone, Copy)]
+struct Setup {
+    turn: M3,
+    shift: [f64; 3],
+}
+
+const UPRIGHT: Setup = Setup { turn: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], shift: [0.0; 3] };
+
+fn turned(turn: M3) -> Setup {
+    Setup { turn, shift: [5.0, -7.0, 2.0] }
+}
+
+/// Where the setup frame has the pivot: its work offset's origin.
+fn origin(s: Setup) -> [f64; 3] {
+    add(apply(s.turn, PIVOT), s.shift)
+}
+
+/// The square, in the document frame about the pivot (the part's own
+/// points, as clamped), so each section cuts the same metal.
+fn square_doc() -> Vec<(MoveKind, [f64; 3], Option<f64>)> {
+    let q = |x: f64, y: f64, z: f64| add(PIVOT, [x, y, z]);
+    vec![
+        (MoveKind::Rapid, q(0.0, -10.0, 60.0), None),
+        (MoveKind::Rapid, q(0.0, -10.0, 45.0), None),
+        (MoveKind::Plunge, q(0.0, -10.0, 40.0), Some(200.0)),
+        (MoveKind::Feed, q(30.0, -10.0, 40.0), Some(600.0)),
+        (MoveKind::Feed, q(30.0, 10.0, 40.0), Some(600.0)),
+        (MoveKind::Rapid, q(30.0, 10.0, 60.0), None),
+    ]
+}
+
+fn mv(kind: MoveKind, p: [f64; 3], feed: Option<f64>, abc: Option<[f64; 3]>) -> cnc::Record {
+    cnc::Record::Move(cnc::MoveRec {
+        kind,
+        x: p[0],
+        y: p[1],
+        z: p[2],
+        feed,
+        center: None,
+        ccw: false,
+        plane: Default::default(),
+        abc,
+    })
+}
+
+fn words(v: &[f64]) -> String {
+    v.iter().map(|x| format!("{x:.9}")).collect::<Vec<_>>().join(" ")
+}
+
+/// One operation as `post::dump` writes it: its parameters (the part turn
+/// only for a turned setup), its tool, the section, its moves in the setup
+/// frame. `nudge` moves its work offset off the pivot's image.
+fn section(recs: &mut Vec<cnc::Record>, name: &str, s: Setup, nudge: [f64; 3], abc: Option<[f64; 3]>) {
+    let o = add(origin(s), nudge);
+    let p = |n: &str, v: Value| cnc::Record::Param { name: n.into(), value: v };
+    recs.push(p("OperationName", json!(name)));
+    recs.push(p("SpindleSpeed", json!(6000)));
+    recs.push(p("ClearancePlane", json!(60.0)));
+    recs.push(p("WorkOffset", json!("G54")));
+    recs.push(p("OriginX", json!(o[0])));
+    recs.push(p("OriginY", json!(o[1])));
+    recs.push(p("OriginZ", json!(o[2])));
+    let r = s.turn;
+    if r != UPRIGHT.turn || s.shift != [0.0; 3] {
+        recs.push(p("PartTurn", json!(words(&[r[0], r[1], r[2]].concat()))));
+        recs.push(p("PartShift", json!(words(&s.shift))));
+    }
+    recs.push(cnc::Record::Tool { number: 3, name: "10MM END MILL".into() });
+    recs.push(cnc::Record::Section { begin: true });
+    for (k, q, f) in square_doc() {
+        recs.push(mv(k, add(apply(s.turn, q), s.shift), f, abc));
+    }
+    recs.push(cnc::Record::Section { begin: false });
+}
+
+fn stream(setups: &[Setup]) -> String {
+    let mut recs = Vec::new();
+    for (i, s) in setups.iter().enumerate() {
+        section(&mut recs, &format!("OP{}", i + 1), *s, [0.0; 3], None);
+    }
+    cnc::serialize(&recs)
+}
+
+fn index_opts(mode: &str) -> Value {
+    json!({ "Units": "mm", "rotaryBrake": true, "trunnionSetups": mode })
+}
+
+fn refused(out: &engine::PostOutput, why: &str) {
+    assert!(out.warnings.iter().any(|w| w.contains(why)), "must refuse by name ({why}), got {:?}\n{}", out.warnings, out.program);
+}
+
+fn word(t: &str) -> Option<(char, f64)> {
+    let mut c = t.chars();
+    let l = c.next()?;
+    let n: f64 = c.as_str().parse().ok()?;
+    Some((l, n))
+}
+
+/// The lines that turn the table (comments and the header aside).
+fn ab_lines(nc: &str) -> Vec<(usize, String)> {
+    nc.lines()
+        .enumerate()
+        .filter(|(_, l)| !l.contains('(') && l.split(' ').any(|t| matches!(word(t), Some(('A' | 'B', _)))))
+        .map(|(i, l)| (i, l.to_owned()))
+        .collect()
+}
+
+/// The table turns to the part turn of each setup, on one line, with Z up
+/// and both brakes released around it; X Y come first after the turn; the
+/// program ends with the table back at A0 B0.
+#[test]
+fn each_setup_indexes_a_and_b_from_its_part_turn() {
+    let side = turned(mul(rx(30.0), rz(90.0)));
+    let out = post(&mch("table_rh"), &stream(&[UPRIGHT, side]), index_opts("index"));
+    assert!(out.warnings.is_empty(), "{:?}\n{}", out.warnings, out.program);
+    let nc = out.program;
+    let lines: Vec<&str> = nc.lines().collect();
+    let ab = ab_lines(&nc);
+    let got: Vec<&str> = ab.iter().map(|(_, l)| l.as_str()).collect();
+    assert_eq!(got, ["G0 A0. B0.", "G0 A30. B90.", "G0 A0. B0."], "{nc}");
+    for (i, _) in &ab[..2] {
+        let i = *i;
+        assert_eq!(&lines[i - 3..=i + 2], ["G53 G0 Z0.", "M11", "M13", lines[i], "M10", "M12"], "{nc}");
+        assert!(lines[i + 3].starts_with("G0 X") && !lines[i + 3].contains('Z'), "X Y first after the turn\n{nc}");
+    }
+    assert_eq!(nc.matches("(A B TRUNNION - G54 ON THE A B PIVOT, SET AT A0 B0)").count(), 1, "{nc}");
+    // X Y Z post unchanged: each feed reaches, relative to the pivot, the
+    // part's own point turned by the table's turn.
+    let r = mul(rx(30.0), rz(90.0));
+    let want: Vec<[f64; 3]> = [[0.0, -10.0, 40.0], [30.0, -10.0, 40.0], [30.0, 10.0, 40.0]].iter().map(|q| apply(r, *q)).collect();
+    let mut got = Vec::new();
+    let mut last = [f64::NAN; 3];
+    for l in &lines[ab[1].0..ab[2].0] {
+        for t in l.split(' ') {
+            match word(t) {
+                Some(('X', v)) => last[0] = v,
+                Some(('Y', v)) => last[1] = v,
+                Some(('Z', v)) => last[2] = v,
+                _ => {}
+            }
+        }
+        if l.starts_with("G1 ") {
+            got.push(last);
+        }
+    }
+    assert_eq!(got.len(), want.len(), "{nc}");
+    for (g, w) in got.iter().zip(&want) {
+        for k in 0..3 {
+            assert!((g[k] - w[k]).abs() < 0.0015, "{g:?} for {w:?}\n{nc}");
+        }
+    }
+}
+
+/// tool_rh turns the other way for the same part turn.
+#[test]
+fn the_words_follow_the_sign_convention() {
+    let side = turned(mul(rx(30.0), rz(90.0)));
+    let out = post(&mch("tool_rh"), &stream(&[side]), index_opts("index"));
+    assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+    let got: Vec<String> = ab_lines(&out.program).into_iter().map(|(_, l)| l).collect();
+    assert_eq!(got, ["G0 A-30. B-90.", "G0 A0. B0."], "{}", out.program);
+}
+
+/// Clamped that way: the table stays at A0 B0 for every setup.
+#[test]
+fn clamped_setups_hold_the_table_at_a0_b0() {
+    let side = turned(mul(rx(30.0), rz(90.0)));
+    let out = post(&mch("table_rh"), &stream(&[UPRIGHT, side]), index_opts("clamp"));
+    assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+    let got: Vec<String> = ab_lines(&out.program).into_iter().map(|(_, l)| l).collect();
+    assert_eq!(got, ["G0 A0. B0.", "G0 A0. B0."], "{}", out.program);
+}
+
+#[test]
+fn a_turned_setup_is_refused_until_the_option_says_what_it_is() {
+    let side = turned(rx(30.0));
+    let out = post(&mch("table_rh"), &stream(&[side]), json!({ "Units": "mm" }));
+    refused(&out, "set the post option trunnionSetups");
+    // An upright job needs no option.
+    let out = post(&mch("table_rh"), &stream(&[UPRIGHT]), json!({ "Units": "mm" }));
+    assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+}
+
+#[test]
+fn a_turn_the_trunnion_cannot_make_is_refused() {
+    let out = post(&mch("table_rh"), &stream(&[turned(ry(30.0))]), index_opts("index"));
+    refused(&out, "the A tilt and the B platter cannot make this turn");
+}
+
+#[test]
+fn an_a_past_travel_is_refused() {
+    let out = post(&mch("table_rh"), &stream(&[turned(rx(150.0))]), index_opts("index"));
+    refused(&out, "past the A travel -120 to 120 degrees");
+    // The same tilt the other way round is inside it.
+    let out = post(&mch("table_rh"), &stream(&[turned(rx(-110.0))]), index_opts("index"));
+    assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+}
+
+#[test]
+fn a_work_offset_off_the_pivot_is_refused() {
+    let mut recs = Vec::new();
+    section(&mut recs, "OP1", UPRIGHT, [0.0; 3], None);
+    section(&mut recs, "OP2", turned(rx(30.0)), [0.5, 0.0, 0.0], None);
+    let out = post(&mch("table_rh"), &cnc::serialize(&recs), index_opts("index"));
+    refused(&out, "work offset G54 in operation OP2 stands 0.5 from where it stood in operation OP1");
+}
+
+#[test]
+fn a_tilted_move_is_refused_on_the_trunnion() {
+    let mut recs = Vec::new();
+    section(&mut recs, "OP1", UPRIGHT, [0.0; 3], Some([30.0, 0.0, 0.0]));
+    let out = post(&mch("table_rh"), &cnc::serialize(&recs), index_opts("index"));
+    refused(&out, "turns the part by its setup's part turn on the A B trunnion");
+}
+
+// ---------------------------------------------- the app's stream
+
+const TOOL: &str = "EM-0400-2FL";
+
+/// An L prism, z in [0, 10], as modelled.
+fn l_prism() -> Vec<Triangle> {
+    const L: [(f64, f64); 6] = [(0.0, 0.0), (30.0, 0.0), (30.0, 8.0), (10.0, 8.0), (10.0, 20.0), (0.0, 20.0)];
+    let b = |i: usize| Point3::new(L[i].0, L[i].1, 0.0);
+    let t = |i: usize| Point3::new(L[i].0, L[i].1, 10.0);
+    let n = L.len();
+    let mut f = Vec::new();
+    for i in 1..n - 1 {
+        f.push(Triangle::new(t(0), t(i), t(i + 1)));
+        f.push(Triangle::new(b(0), b(i + 1), b(i)));
+    }
+    for i in 0..n {
+        let j = (i + 1) % n;
+        f.push(Triangle::new(b(i), b(j), t(j)));
+        f.push(Triangle::new(b(i), t(j), t(i)));
+    }
+    f
+}
+
+/// The L prism in Setup1, turned 30 degrees about X when `turn`, with one
+/// contour generated: the app's own stream.
+fn app_stream(turn: bool) -> (Vec<cnc::Record>, Option<Location>) {
+    let world = new_world();
+    let mut h = History::default();
+    h.execute(&world, ImportModel::from_mesh("part", Mesh::from_facets(l_prism())));
+    let tool = catalog().into_iter().find(|(n, _)| *n == TOOL).map(|(_, t)| t).expect("tool");
+    h.execute(&world, AddTool::new(&world, TOOL, tool).expect("add tool"));
+    h.execute(&world, CreateSetup::new(&world, None, None).expect("Setup1"));
+    if turn {
+        h.execute(&world, AlignPartToSetup::angles(&world, "Setup1", [30.0, 0.0, 0.0]).expect("turn about X"));
+    }
+    let at = Location { pos: Point3::new(15.0, 10.0, -6.0), ..Default::default() };
+    h.execute(&world, SetStock::new(&world, StockShape::Box { dx: 44.0, dy: 54.0, dz: 21.0 }, at).expect("stock"));
+    let params = OpParams::Contour {
+        stock_to_leave: 0.0,
+        clearance_z: Height::fixed(30.0),
+        retract_z: Height::fixed(24.0),
+        top_z: Height::of(HeightReference::TopOfModel, 0.0),
+        bottom_z: Height::of(HeightReference::TopOfModel, -11.0),
+        stepdown: 4.0,
+        feed: 1000.0,
+        plunge_feed: 300.0,
+        climb: true,
+        side: Side::Outside,
+        lead: Lead::None,
+        tolerance: 0.01,
+        tab_count: 0,
+        tab_width: 5.0,
+        tab_height: 1.0,
+        entry: Entry3D::Plunge,
+        helix_radius: 1.0,
+        blend_turns: false,
+        blend_radius: None,
+        tilt: None,
+        links: camcraft_app::links::Links::PLANAR,
+        chain_overrides: Vec::new(),
+        picks: Default::default(),
+    };
+    h.execute(&world, CreateOperation::new(&world, "Cut", TOOL, SrcRef::Entity("part".into()), params).expect("create"));
+    h.execute(&world, GenerateOperation::new(&world, "Cut").expect("generate"));
+    let recs = posting::stream_records(&world).expect("the stream");
+    (recs, setup_align::stored(&world, "Setup1"))
+}
+
+fn param(recs: &[cnc::Record], name: &str) -> Option<Vec<f64>> {
+    recs.iter().find_map(|r| match r {
+        cnc::Record::Param { name: n, value } if n == name => {
+            Some(value.as_str().expect("a text PARAM").split(' ').map(|t| t.parse::<f64>().expect("a number")).collect())
+        }
+        _ => None,
+    })
+}
+
+/// The stream states the setup's stored turn, and the post turns the
+/// table to it: 30 degrees about X is A30 B0.
+#[test]
+fn the_apps_stream_carries_each_setups_part_turn() {
+    let (recs, a) = app_stream(true);
+    let a = a.expect("the turn is stored");
+    let turn = param(&recs, "PartTurn").expect("a turned setup states its part turn");
+    let shift = param(&recs, "PartShift").expect("... and its translation");
+    let col = |e: [f64; 3]| {
+        let v = quat_rotate_point(a.rot, Point3::new(e[0], e[1], e[2]));
+        [v.x, v.y, v.z]
+    };
+    let (x, y, z) = (col([1.0, 0.0, 0.0]), col([0.0, 1.0, 0.0]), col([0.0, 0.0, 1.0]));
+    let want = [x[0], y[0], z[0], x[1], y[1], z[1], x[2], y[2], z[2]];
+    let r = rx(30.0);
+    for k in 0..9 {
+        assert!((turn[k] - want[k]).abs() < 1e-8, "PartTurn[{k}] {} for {}", turn[k], want[k]);
+        assert!((turn[k] - r[k / 3][k % 3]).abs() < 1e-8, "the stored turn is Rx(30): [{k}] {}", turn[k]);
+    }
+    assert_eq!(shift.len(), 3);
+    for (k, v) in [a.pos.x, a.pos.y, a.pos.z].into_iter().enumerate() {
+        assert!((shift[k] - v).abs() < 1e-8, "PartShift[{k}] {} for {v}", shift[k]);
+    }
+    let out = post(&mch("table_rh"), &cnc::serialize(&recs), index_opts("index"));
+    assert!(out.warnings.is_empty(), "{:?}\n{}", out.warnings, out.program);
+    let got: Vec<String> = ab_lines(&out.program).into_iter().map(|(_, l)| l).collect();
+    assert_eq!(got, ["G0 A30. B0.", "G0 A0. B0."], "{}", out.program);
+    // An unturned setup's stream says nothing new.
+    let (recs, a) = app_stream(false);
+    assert!(a.is_none());
+    assert!(param(&recs, "PartTurn").is_none() && param(&recs, "PartShift").is_none());
+}
