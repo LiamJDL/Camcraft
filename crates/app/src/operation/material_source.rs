@@ -278,44 +278,52 @@ fn source_region(
             // radius - far more than the gouge law's slack at drill
             // diameters - and the law would read that tessellation as
             // tool bite. The hole's parameters are the truth here.
-            let base = slice::project(&material.facets, FOOTPRINT_SAMPLES).map_err(from_slice)?;
-            if holes.is_empty() {
-                return Ok(base);
-            }
-            let mut loops: Vec<Loop> = base
-                .loops()
-                .iter()
-                // #5189: nor is an opening under a hole a wall of it.
-                .filter(|l| !holes.iter().any(|h| rim_is(l, *h) || super::hole_openings::opens_under(l, *h, &material.facets)))
-                .cloned()
-                .collect();
-            for hole in holes {
-                loops.push(rim_loop(*hole)?);
-            }
-            Ok(Region::new(loops)?)
+            rimmed(slice::project(&material.facets, FOOTPRINT_SAMPLES).map_err(from_slice)?, holes, &material.facets)
         }
         // The boring ride and the thread mill take the drill's rim
         // law verbatim (M2.4 C): the wall the model shows IS the
         // region, so the gouge test's tangency stands at the circle
         // the ring rides. No cross list - these are mill kinds.
         OpParams::Bore { holes, .. } | OpParams::Thread { holes, .. } => {
-            let base = slice::project(&material.facets, FOOTPRINT_SAMPLES).map_err(from_slice)?;
-            if holes.is_empty() {
-                return Ok(base);
-            }
-            let mut loops: Vec<Loop> = base
-                .loops()
-                .iter()
-                // #5189: nor is an opening under a hole a wall of it.
-                .filter(|l| !holes.iter().any(|h| rim_is(l, *h) || super::hole_openings::opens_under(l, *h, &material.facets)))
-                .cloned()
-                .collect();
-            for hole in holes {
-                loops.push(rim_loop(*hole)?);
-            }
-            Ok(Region::new(loops)?)
+            rimmed(slice::project(&material.facets, FOOTPRINT_SAMPLES).map_err(from_slice)?, holes, &material.facets)
         }
     }
+}
+
+/// `base` - the material's silhouette - with a rim loop for every declared
+/// hole. A silhouette loop tracing a rim gives way to it ([`rim_is`]). So
+/// does - #5158 - a silhouette HOLE wholly inside a declared rim: a smaller
+/// hole that runs on through the part under a counterbore's or a pocket's
+/// floor is air inside the declared hole, and nested inside the rim loop
+/// it read as an island of material, convicting a matched drill or bore at
+/// every cutting move. An island there (a core in a trepanned ring, wound
+/// the other way) is material and stays; what stands under the declared
+/// hole in Z is the containment solid law's to judge, not this region's.
+/// #5189: nor is an opening under a hole a wall of it.
+fn rimmed(base: Region, holes: &[Hole], facets: &[Triangle]) -> Result<Region, GenError> {
+    if holes.is_empty() {
+        return Ok(base);
+    }
+    let air_in = |l: &Loop, h: &Hole| {
+        !l.is_ccw()
+            && l.points()
+                .iter()
+                .all(|p| (p.x - h.xy.x).hypot(p.y - h.xy.y) <= h.radius)
+    };
+    let mut loops: Vec<Loop> = base
+        .loops()
+        .iter()
+        .filter(|l| {
+            !holes.iter().any(|h| {
+                rim_is(l, *h) || air_in(l, h) || super::hole_openings::opens_under(l, *h, facets)
+            })
+        })
+        .cloned()
+        .collect();
+    for hole in holes {
+        loops.push(rim_loop(*hole)?);
+    }
+    Ok(Region::new(loops)?)
 }
 
 /// Rim loop segments: enough that the chord sag below the circle,
