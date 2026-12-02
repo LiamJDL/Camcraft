@@ -4,9 +4,9 @@
 //! before it and M10 after it when the rotaryBrake option is on), and
 //! each indexed section in the turned frame. It refuses by name what it
 //! cannot state: a tilt the A axis cannot reach, an A past travel, an arc
-//! or a cycle on an indexed A, a tilt on a machine with no A about X, an A
-//! that changes inside an operation (no G93 output), and an index on a
-//! machine that states no safe Z.
+//! or a cycle on an indexed A, a tilt on a machine with no A about X, and
+//! an index on a machine that states no safe Z. An A that changes inside
+//! an operation (G93) is `haas_wrapped_a.rs`.
 //! #5201: after each tool change (and at program start) the first
 //! traverse lifts to the machine's safe Z, moves X Y, and only then brings
 //! Z down (on the 4th-axis machine every section turns A at that lift,
@@ -416,20 +416,6 @@ fn an_a_past_travel_is_refused() {
     refused(&m, &tilted_stream([180.0, 0.0, 0.0]), "A-180. in operation TILTED is beyond the A axis travel -100 to 100 degrees");
     let ok = run(&m, &tilted_stream([90.0, 0.0, 0.0]));
     assert!(ok.warnings.is_empty(), "A-90 is inside: {:?}", ok.warnings);
-}
-
-/// No G93 output yet: an A that changes inside an operation is refused,
-/// never posted as a straight G1 with the part turning under it.
-#[test]
-fn an_a_that_changes_inside_an_operation_is_refused() {
-    let mut recs = head();
-    open_section(&mut recs, "WRAP");
-    for (i, (k, l, f)) in face_local().into_iter().enumerate() {
-        let a = i as f64 * 10.0 + 10.0;
-        recs.push(mv(k, world(a, l), f, Some([a, 0.0, 0.0])));
-    }
-    recs.push(cnc::Record::Section { begin: false });
-    refused(&mirrored(HRT), &cnc::serialize(&recs), "simultaneous 4-axis motion in operation WRAP");
 }
 
 /// #2473: a move with no A word inside an operation indexed away from A0

@@ -5,7 +5,7 @@
 // vendor script text; original work. Where a public convention leaves
 // a hole, the house style (see fanuc.cps) decides, and the conformance
 // goldens lock that decision, not any vendor's.
-description = "Haas (3-axis mill, A indexing about X (3+1), G73/G81/G82/G83/G84/G86/G89, G2/G3, G99)";
+description = "Haas (3-axis mill, A indexing and wrapped A about X (G93), G73/G81/G82/G83/G84/G86/G89, G2/G3, G99)";
 vendor = "CamCraft (independent, unaffiliated)";
 legal = "Original clean-room work; public documentation only";
 certificationLevel = 1;
@@ -349,14 +349,51 @@ function spindleStopped(what) {  // true: refused, nothing is posted
 //   indexed A (a tilted path is chords; drilling and probing are
 //   upright), a tilted move on a machine with no A about X, a move with
 //   no A word inside an operation indexed away from A0 (#2473), and an A
-//   that changes inside an operation (simultaneous 4-axis: no G93 output
-//   yet). A tilted move in a rotated work offset never gets here: the
-//   engine refuses it (`wcs_rotate`), so no G68 turns an indexed frame.
+//   that changes on an arc, a canned cycle or a probe move. A tilted move
+//   in a rotated work offset never gets here: the engine refuses it
+//   (`wcs_rotate`), so no G68 turns an indexed frame.
 // A machine with an A states it at every section's first motion (G0 A0
 // for an upright section): a program never assumes where the last run -
 // or the last section - left the table. The rotary words are modal, so a
 // program that leaves A turned turns it back to 0 at its end (and at a
 // "home" after an operation), after the Z lift (aHome).
+// #5191, simultaneous A: an A that turns inside an operation (Rotary Parallel, a
+// wrapped contour), after the PathPilot post's #796, with Haas's rules:
+// - G93 inverse time. Haas Mill Operator's Manual 96-8000 rev V, G93:
+//   "all F (feedrate) values are interpreted as strokes per minute. In
+//   other words the F code value, when divided into 60, is the number of
+//   seconds that the motion takes to complete", and "each non-rapid motion
+//   block must have its own feedrate specification". The Haas Mill NGC
+//   Operator's Manual (2024) says the same, and: "Settings 34 and 79 (4th
+//   & 5th axis diameter) are not necessary when using G93"; "Limit the
+//   post processor (CAD/CAM software) to a maximum G93 F value of 45000."
+//   So every move that turns A, a turn of A alone too, is G93 G1 with
+//   F = 1 / its time in minutes, floored and capped at 45000 (both only
+//   slow a move). No G94 rotary feed (Setting 34) is relied on.
+// - The time is the longer of the tool tip's path RELATIVE TO THE PART at
+//   the programmed feed and the A turn at the machine's stated A rate
+//   (`rotaryRate`, the A axis's max_normal_speed); a machine that states
+//   no A rate is refused by name.
+// - A rapid that turns A is a G93 G1 timed the same way at the machine's
+//   fastest stated linear feed (feedRateMax), never a G0. 96-8000 rev V:
+//   "When in the rapid mode, the axes will arrive at the programmed
+//   position at different times ... A high feed rate will force the axes
+//   to arrive at the commanded position at the same time avoiding the
+//   possibility of a crash."
+// - The machine moves X Y Z in a straight line while A turns, so the tip
+//   relative to the part bows off the stream's straight segment: each
+//   turning move is split into 2^k equal pieces until that bow is within
+//   TURN_TOL (at most TURN_MAX pieces, else refused by name).
+// - Inside an operation A counts on through 360 (cumulative words, as
+//   the index's short way), bounded by the stated travel.
+// - With the rotaryBrake option, M11 comes before the first G93 block and
+//   M10 after the G94 that ends it. The NGC manual: "the machine pauses
+//   between blocks. This pause is due to the Rotary Axes brakes
+//   releasing. To avoid this dwell and allow for smoother program
+//   execution, program an M11 and/or M13 before the G93."
+// - G94 is restated before any motion that does not turn A, and at the
+//   section's end, so no section leaves G93 behind. Cutter compensation
+//   on a move that turns A is refused by name.
 var A_EPS = 1e-6;
 var aAxis;               // undefined: not judged; null: no A about X stated
 var aNow = null;         // the A word the control holds (null: unknown)
@@ -365,6 +402,12 @@ var aRefused = false;    // one named 4th-axis refusal per program
 var aNoted = false;      // the operator note, at the first index
 var aLast = null;        // the last A word written, kept across sections for the end
 var aLifted = false;     // the index left Z at the safe Z, and X Y are not stated yet
+var aNext = null;        // the tool angle a move that turns A ends at (null: no turn)
+var g93 = false;         // the control is in G93 (inverse time)
+var aFree = false;       // M11 released the brake for G93 moves (rotaryBrake)
+var TURN_TOL = 0.005;    // mm: the most a turning move's tip may bow off its path
+var TURN_MAX = 256;      // pieces at most per turning move
+var G93_F_MAX = 45000;   // the NGC manual's largest G93 F
 function mName() { return (typeof machine !== "undefined" && machine.name) || "this machine"; }
 function inOp() { return coolantOp ? " in operation " + coolantOp : ""; }
 function aRotary() {
@@ -407,6 +450,7 @@ function toolAngle(a0, b0, c0) {
 // Called before every motion: true when the record may post. Indexes the
 // table at the section's first motion, when its word is not the held one.
 function indexFor(p, what) {
+  aNext = null;
   var tilted = has(p.A);
   var ax = aRotary();
   if (!ax) {
@@ -433,9 +477,20 @@ function indexFor(p, what) {
     // reads a move without an axis as "keep the pose" (post::dump), so a
     // turn to A0 here would swing the part under the tool.
     if (!tilted) {
-      return aRefuse((what || "move") + inOp() + " states no A angle while the operation holds A" + fa(ax.sign * aSection) + " - the post turns A only between operations");
+      return aRefuse((what || "move") + inOp() + " states no A angle while the operation holds A" + fa(ax.sign * aSection) + " - the post turns A inside an operation only on a move that states its A angle");
     }
-    return aRefuse("simultaneous 4-axis motion" + inOp() + " (A changes inside the operation) - the Haas post indexes A between operations only (3+1) and writes no G93 inverse-time feed");
+    if (what) {
+      return aRefuse(what + inOp() + " turns A - the post turns A inside an operation on straight G0 / G1 moves only");
+    }
+    if (!(rotaryRate("A") > 0)) {
+      return aRefuse("simultaneous 4-axis motion" + inOp() + " (A changes inside the operation) - " + mName() + " states no A feed rate (the A axis's max_normal_speed), so the post cannot time the G93 move");
+    }
+    var to = a + 360 * Math.round((aSection + d - a) / 360), tw = ax.sign * to;
+    if (ax.travel && (tw < ax.travel[0] - A_EPS || tw > ax.travel[1] + A_EPS)) {
+      return aRefuse("A" + fa(tw) + inOp() + " is beyond the A axis travel " + trimNum(ax.travel[0].toFixed(3)) + " to " + trimNum(ax.travel[1].toFixed(3)) + " degrees - inside an operation A counts on through 360");
+    }
+    aNext = to;
+    return true;
   }
   var word = ax.sign * a;
   if (Math.abs(word) < 1e-9) word = 0;
@@ -460,7 +515,7 @@ function indexFor(p, what) {
     xyUnknown = true;                    // the next move restates X Y first
     aLifted = true;                      // ... at the safe Z, upright sections too
   }
-  aSection = a;
+  aSection = ax.sign * word;  // the tool angle the word stands for, 360s and all
   return true;
 }
 // The turn alone on its line, the brake released around it when asked.
@@ -480,19 +535,154 @@ function aHome() {
 // refused by name on an indexed A.
 function uprightFor(p, what) {
   if (!indexFor(p, what)) return false;
+  g94();
   if (indexed()) return aRefuse(what + " on an indexed A" + inOp() + " - the post writes it upright (A0) only; on an indexed A it writes straight moves");
   return true;
 }
 // The tip relative to the work offset, in the section's indexed frame:
 // turned by -A about X (the part's turn that stands the tool axis
 // (0, -sin A, cos A) up along Z). An upright section is the plain offset.
-function tip(x, y, z) {
+function tip(x, y, z) { return tipAt(x, y, z, aSection || 0); }
+function indexed() { return !!aSection; }
+
+// ---------------------------------------------- simultaneous A
+// tipAt, partAt, lerp3, dist3, turnBow and turnLength as in tormach.cps
+// (#796): the same pose law and the same bounds.
+// tip() at an explicit tool angle, and its inverse (machine words back
+// to the part frame, world coordinates).
+function tipAt(x, y, z, ang) {
   var rx = x - orgX, ry = y - orgY, rz = z - orgZ;
-  if (!aSection) return [rx, ry, rz];
-  var t = aSection * Math.PI / 180, c = Math.cos(t), s = Math.sin(t);
+  var t = ang * Math.PI / 180, c = Math.cos(t), s = Math.sin(t);
   return [rx, ry * c + rz * s, -ry * s + rz * c];
 }
-function indexed() { return !!aSection; }
+function partAt(m, ang) {
+  var t = ang * Math.PI / 180, c = Math.cos(t), s = Math.sin(t);
+  return [m[0] + orgX, m[1] * c - m[2] * s + orgY, m[1] * s + m[2] * c + orgZ];
+}
+function lerp3(a, b, u) { return [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u]; }
+function dist3(a, b) {
+  var dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];
+  return Math.sqrt(dx * dx + dy * dy + dz * dz);
+}
+// The largest bow (mm) of the move s -> e turning a0 -> a1, split in n.
+function turnBow(s, e, a0, a1, n) {
+  var worst = 0;
+  for (var i = 0; i < n; i++) {
+    var u0 = i / n, u1 = (i + 1) / n;
+    var p0 = lerp3(s, e, u0), p1 = lerp3(s, e, u1);
+    var b0 = a0 + (a1 - a0) * u0, b1 = a0 + (a1 - a0) * u1;
+    var m0 = tipAt(p0[0], p0[1], p0[2], b0), m1 = tipAt(p1[0], p1[1], p1[2], b1);
+    for (var k = 1; k <= 3; k++) {
+      var tau = k / 4;
+      var q = partAt(lerp3(m0, m1, tau), b0 + (b1 - b0) * tau);
+      var d = dist3(q, lerp3(p0, p1, tau));
+      if (!(d <= worst)) worst = d;   // a NaN reads as the worst
+    }
+  }
+  return worst;
+}
+// Bound the length of q(u) = R(b0 + w*u) * (m0 + v*u), 0 <= u <= 1,
+// in the part frame. Rotation preserves norms. Its second derivative is
+// R(2*w*J*v + w*w*J*J*m), so |q''| <= M below (the radius of a straight
+// segment is at most its largest endpoint radius). Hence
+// |q'(u)| <= |q'(1/2)| + M*|u-1/2|, whose integral is |q'(1/2)| + M/4.
+// Use the actual rounded words, including the machine's A sign and inch
+// conversion: neither a stream chord nor a rounding allowance bounds
+// the curved trajectory when the stream endpoints nearly coincide.
+function turnLength(x0, y0, z0, x1, y1, z1, b0, b1) {
+  var unit = inch ? 25.4 : 1;
+  var m0 = [Number(x0.slice(1)) * unit, Number(y0.slice(1)) * unit, Number(z0.slice(1)) * unit];
+  var m1 = [Number(x1.slice(1)) * unit, Number(y1.slice(1)) * unit, Number(z1.slice(1)) * unit];
+  var vx = m1[0] - m0[0], vy = m1[1] - m0[1], vz = m1[2] - m0[2];
+  var w = (b1 - b0) * Math.PI / 180;
+  var dy = vy - w * (m0[2] + m1[2]) / 2;
+  var dz = vz + w * (m0[1] + m1[1]) / 2;
+  var r0 = Math.sqrt(m0[1] * m0[1] + m0[2] * m0[2]);
+  var r1 = Math.sqrt(m1[1] * m1[1] + m1[2] * m1[2]);
+  var bound = 2 * Math.abs(w) * Math.sqrt(vy * vy + vz * vz) + w * w * Math.max(r0, r1);
+  return Math.sqrt(vx * vx + dy * dy + dz * dz) + bound / 4;
+}
+// A G93 F word: floored to 0.001 and capped at G93_F_MAX; "" when under
+// 0.001 (a move of over 1000 minutes). It carries its point (Setting 77).
+function g93F(v) {
+  var t = Math.floor(Math.min(Number(v), G93_F_MAX) * 1000 + 1e-9) / 1000;
+  return (t >= 0.001 && isFinite(t)) ? "F" + pt(trimNum(t.toFixed(3))) : "";
+}
+// Back to G94 (and the brake on again) before a move that does not turn A.
+function g94() {
+  if (!g93) return;
+  block(["G94"]);
+  g93 = false;
+  if (aFree) { block(["M10"]); aFree = false; }
+}
+// The gate of a straight move: indexFor, then G94 for one that will not turn A.
+function motionFor(p, what) {
+  if (!indexFor(p, what)) return false;
+  if (aNext === null) g94();
+  else if (inCycle) { block(["G80"]); inCycle = false; }  // a move that turns A is no hole's chain
+  return true;
+}
+// Posts a move that turns A to aNext as G93 G1 pieces. False when refused by name.
+function turnMove(p, rapid) {
+  var ax = aRotary();
+  if (xyUnknown || !ax || !(has(p.StartX) && has(p.StartY) && has(p.StartZ) && has(p.X) && has(p.Y) && has(p.Z))) {
+    return aRefuse("a move that turns A" + inOp() + " from a start point the post does not know - its path and time cannot be judged");
+  }
+  if (compG || compOn) {
+    return aRefuse("cutter compensation on a move that turns A" + inOp() + " - the post writes G41 / G42 on moves that hold A only");
+  }
+  var f = rapid ? Number(machine.feedRateMax) : Number(p.FeedRate);
+  if (!(f > 0)) {
+    return aRefuse(rapid ? "a rapid that turns A" + inOp() + " - " + mName() + " states no linear feed rate (max_normal_speed) to time its G93 move with" : "a feed that turns A" + inOp() + " has no feed rate");
+  }
+  var s = [Number(p.StartX), Number(p.StartY), Number(p.StartZ)], e = [Number(p.X), Number(p.Y), Number(p.Z)];
+  var a0 = aSection, a1 = aNext;
+  var n = 1;
+  while (n < TURN_MAX && !(turnBow(s, e, a0, a1, n) <= TURN_TOL)) n *= 2;
+  var bow = turnBow(s, e, a0, a1, n);
+  if (!(bow <= TURN_TOL)) {
+    return aRefuse("a move that turns A" + inOp() + " still bows " + fu(bow) + " off its path split " + TURN_MAX + " times - shorten the toolpath's segments");
+  }
+  var rate = rotaryRate("A");
+  var slack = (inch ? 0.00254 : 0.001) * Math.sqrt(3);
+  var brake = optBool("rotaryBrake", false);
+  var bPrev = a0;
+  var m0 = tipAt(s[0], s[1], s[2], a0);
+  var xw0 = "X" + fu(m0[0]), yw0 = "Y" + fu(m0[1]), zw0 = "Z" + fu(m0[2]);
+  for (var i = 1; i <= n; i++) {
+    var u = i / n;
+    var p1 = i === n ? e : lerp3(s, e, u);
+    var b1 = i === n ? a1 : a0 + (a1 - a0) * u;
+    var m = tipAt(p1[0], p1[1], p1[2], b1);
+    var xw = "X" + fu(m[0]), yw = "Y" + fu(m[1]), zw = "Z" + fu(m[2]);
+    var aw = "A" + fa(ax.sign * b1);
+    var dA = Math.abs(Number(fa(ax.sign * b1)) - Number(fa(ax.sign * bPrev)));
+    if (!(dA > 0)) {                          // the turn rounds away: a plain move
+      g94();
+      block(rapid ? ["G0", xw, yw, zw] : ["G1", xw, yw, zw, fw(f)]);
+    } else {
+      var length = turnLength(xw0, yw0, zw0, xw, yw, zw,
+        Number(fa(ax.sign * bPrev)) / ax.sign, Number(fa(ax.sign * b1)) / ax.sign);
+      var t = Math.max((length + slack) / f, dA / rate);  // minutes
+      var word = g93F(1 / t);
+      if (!word) {
+        return aRefuse("a move that turns A" + inOp() + " would take over 1000 minutes - its F word cannot be written");
+      }
+      if (!g93) {
+        if (brake && !aFree) { block(["M11"]); aFree = true; }
+        block(["G93", "G1", xw, yw, zw, aw, word]);
+        g93 = true;
+      } else {
+        block(["G1", xw, yw, zw, aw, word]);
+      }
+    }
+    bPrev = b1; xw0 = xw; yw0 = yw; zw0 = zw;
+  }
+  aSection = a1;
+  aNow = ax.sign * a1;
+  aLast = aNow;
+  return true;
+}
 
 // The .mch tool-station coolant list carries names + M-codes. A
 // flood ask takes the machine's Flood entry; failing one, the first
@@ -930,6 +1120,7 @@ function afterOp() {
 
 function endPreamble() {
   if (!sectionOpen) return;
+  g94();                     // #5191: no section leaves G93 behind
   restorePlane();            // M11.2 A: the plane never leaks past its section
   sectionOpen = false;
   aSection = null;           // #1984: the next section indexes afresh
@@ -1084,14 +1275,16 @@ function xyFirst(x, y, z, descend) {
 function onRapid() {
   startPreamble();
   compRefuse("a rapid");
-  if (!indexFor(properties, "") || chainRapid()) return;
+  if (!motionFor(properties, "") || chainRapid()) return;
+  if (aNext !== null) { turnMove(properties, true); return; }  // #5191: a rapid that turns A
   if (!xyFirst(properties.X, properties.Y, properties.Z, false)) return;  // #1633: refused - the move is not written
   block(["G0"].concat(xyz(properties)));
 }
 function onLinear() {
   startPreamble();
-  if (!indexFor(properties, "") || chainCut()) return;
+  if (!motionFor(properties, "") || chainCut()) return;
   if (spindleStopped("feed move G1")) return;
+  if (aNext !== null) { turnMove(properties, false); return; }  // #5191: a feed that turns A
   if (!xyFirst(properties.StartX, properties.StartY, properties.StartZ, true)) return;  // #1633: refused - the move is not written
   // The pending comp word rides this straight block (#39).
   var cg = compG, cd = compD;
