@@ -7,6 +7,9 @@
 //! them. Without the option the same stream is refused as feeds with the
 //! spindle stopped (#1359): the option is what lets it by. The command-line
 //! post states the program's number and comment (#258), as the app does.
+//! The test runs in its own work offset, G154 P19 (offset 25), clear of every
+//! job's G54..G59: a G154 offset is written on a line of its own, and a probe
+//! measured in one is refused (its variables are #14001.., not built).
 //!
 //! Provenance: our own synthetic stream on the shipped HRT210 machine.
 //!
@@ -40,9 +43,13 @@ fn stream(head: &str) -> String {
 }
 
 fn post(head: &str, air: bool) -> Result<engine::PostOutput, String> {
+    post_text(&stream(head), air)
+}
+
+fn post_text(text: &str, air: bool) -> Result<engine::PostOutput, String> {
     let m = parse_mch(&read("assets/machines/haas-vf2-hrt210.mch")).expect("the machine");
     let opts = json!({ "Units": "mm", "airTest": air });
-    engine::run_with(&read("assets/posts/haas.cps"), &machine::mirror(&m), &stream(head), &opts)
+    engine::run_with(&read("assets/posts/haas.cps"), &machine::mirror(&m), text, &opts)
         .map_err(|e| e.to_string())
 }
 
@@ -120,4 +127,22 @@ fn the_command_line_post_states_the_program_number_and_comment() {
     assert!(program.lines().nth(1) == Some("O02960 (BALL TRACK AIR)"), "{program}");
     let bad = Command::new(env!("CARGO_BIN_EXE_post")).args(["--program", "two", "a", "b", "c"]).output().expect("run post");
     assert!(!bad.status.success() && String::from_utf8_lossy(&bad.stderr).contains("whole number"));
+}
+
+#[test]
+fn a_g154_offset_goes_on_its_own_line() {
+    let out = post_text(&stream("").replace("PARAM WorkOffset 1\n", "PARAM WorkOffset 25\n"), true).expect("posts");
+    assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+    let lines: Vec<&str> = out.program.lines().collect();
+    let at = lines.iter().position(|l| *l == "G17 G90 G94 G40 G49 G80").expect("the safe start without the offset");
+    assert_eq!(lines.get(at + 1), Some(&"G154 P19"), "{}", out.program);
+    assert!(!out.program.contains("G54"), "{}", out.program);
+}
+
+#[test]
+fn a_probe_measured_in_a_g154_offset_is_refused() {
+    let rec = read("crates/post/tests/recorded/streams/probe.cnc");
+    assert!(rec.contains("PARAM WorkOffset 1.000000\n"));
+    let e = post_text(&rec.replace("PARAM WorkOffset 1.000000\n", "PARAM WorkOffset 25\n"), false).err().expect("refused");
+    assert!(e.contains("measured in a G154 work offset is not built"), "{e}");
 }

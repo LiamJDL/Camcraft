@@ -46,6 +46,7 @@ fn expected(file: &str, n: u32) -> String {
         "sinumerik.cps" if n > 4 => format!("G{}", 500 + n),
         "tormach.cps" | "tormach-plasma.cps" if n > 9 => format!("G54.1 P{n}"),
         "tormach.cps" | "tormach-lathe.cps" | "tormach-plasma.cps" if n > 6 => format!("G59.{}", n - 6),
+        "haas.cps" if n > 6 => format!("G154 P{}", n - 6),
         _ => format!("G{}", 53 + n),
     }
 }
@@ -54,6 +55,7 @@ fn max_of(file: &str) -> u32 {
     match file {
         "tormach.cps" | "tormach-plasma.cps" => 500,
         "tormach-lathe.cps" => 9,
+        "haas.cps" => 105,
         _ => 6,
     }
 }

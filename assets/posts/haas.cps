@@ -20,7 +20,8 @@ fineBoring = true; // #1445: writes G76 with the I and J shift words (Haas Mill 
 axisInversion = true; // verified on the engine's mirrored stream for an inverted X/Y (#374): goldens + equivalence test
 probeAxisInversion = true; // probing blocks verified on the mirrored stream (#392): macro interpreter on a simulated inverted machine
 workOffsetIndex = true; // reads PARAM WorkOffset as the 1-based offset number (#931)
-workOffsetMax = 6;      // G54..G59; G154 P extended offsets not verified against Haas' manual here (#931)
+workOffsetMax = 105;    // G54..G59, then G154 P1-P99 (Haas 96-8000 rev V, G154: "99 additional work offsets";
+                        // G110-G129 are P1-P20, and the Second Home button rapids to P20) (#931)
 wcsRotation = true;        // #760: writes G68 X0. Y0. R / G69 in Control mode from PARAM WcsYaw & WcsRotationMode
 rotariesBeforeTraverse = true; // #1984: each section turns A at the safe Z (G53 G0 Z, then G0 A) before its first X/Y traverse (indexFor, xyFirst)
 uprightReturn = true; // #1984: the same G53 G0 Z, then G0 A turn writes A0 at a section after a tilted section
@@ -1183,7 +1184,8 @@ function compRefuse(what) {
 // #931: PARAM WorkOffset arrives as the 1-based offset number (the engine
 // refuses one above workOffsetMax by setup name); the word is ours to write.
 function workOffsetName(n) {  // offset n -> this control's word; "" when it has none
-  return n >= 1 && n <= 6 && n === Math.floor(n) ? "G" + (53 + n) : "";
+  if (n !== Math.floor(n) || n < 1 || n > workOffsetMax) return "";
+  return n <= 6 ? "G" + (53 + n) : "G154 P" + (n - 6);
 }
 function offsetWord(value) {
   var n = Number(value), w = workOffsetName(n);
@@ -1278,7 +1280,9 @@ function startPreamble() {
   // #1977: G94 (feed per minute) joins the safe-start block: a G93 or
   // G95 that an earlier program left modal never reads this program's F
   // words (Haas Mill NGC Operator's Manual 2025, G94 p. 386).
-  block(["G17", "G90", "G94", wcsWord, "G40", "G49", "G80"]);
+  // A G154 offset goes on a line of its own, as the shop's programs write it.
+  block(["G17", "G90", "G94"].concat(wcsIndex > 6 ? [] : [wcsWord], ["G40", "G49", "G80"]));
+  if (wcsIndex > 6) block([wcsWord]);
   planeG = 17;              // the preamble states the plane
   if (toolWait) {
     if (secStarted > 0 && optBool("optionalStop", false)) block(["M1"]);
@@ -1848,6 +1852,8 @@ function onProbeResult() {
     block(["IF[ABS[#" + (dev + i) + "]GT" + fn(p.Tolerance) + "]THEN#3000=1(PROBE " + a.Axis + " OUT OF TOLERANCE)"]);
   }
   if (has(p.SetWorkOffset) && p.SetWorkOffset >= 0) {
+    // #5221 + 20 x (n - 1) are G54..G59's own; a G154 offset's are #14001.. (the stream sets G54..G59 only).
+    if (wcsIndex > 6) throw new Error("probe: a result measured in a G154 work offset is not built - probe in G54-G59");
     var act = 5221 + 20 * (wcsIndex - 1);
     var words = ["G10", "L2", "P" + (Number(p.SetWorkOffset) + 1)];
     for (var j = 0; j < axes.length; j++) {
