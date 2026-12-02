@@ -275,6 +275,8 @@ pub fn parse_mch_with(text: &str, holders: Option<super::HolderLookup>) -> Resul
             m.spindle_len = scale(rate(sp.and_then(|s| s.get("body_length"))), f);
             m.coolants = parse_coolants(ts.and_then(|t| t.get("coolants")));
             m.live_tool = parse_live_tool(ts.and_then(|t| t.get("live_tool")));
+            m.change_drop = changer_length(ts, "change_drop", f)?;
+            m.change_reach = changer_length(ts, "change_reach", f)?;
         }
         if m.coolants.is_empty() {
             // Some files keep the option list at the tooling root
@@ -425,6 +427,20 @@ fn safe_retract(name: &str, part: &serde_json::Value, rotary: bool, f: f64) -> R
 
 fn text_of(v: Option<&serde_json::Value>) -> String {
     v.and_then(|x| x.as_str()).unwrap_or("unknown").to_owned()
+}
+
+/// A changer length on the tool station (`change_drop`, `change_reach`):
+/// absent or null states nothing; a number of 0 or more is a length in
+/// the file's unit (scaled by `f` to mm); anything else refuses the file
+/// by name - a garbled safety figure never reads as unstated.
+fn changer_length(ts: Option<&serde_json::Value>, key: &str, f: f64) -> Result<Option<f64>, String> {
+    match ts.and_then(|t| t.get(key)) {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(v) => match v.as_f64().map(|x| x * f) {
+            Some(x) if x.is_finite() && x >= 0.0 => Ok(Some(x)),
+            _ => Err(format!("machine file: tool_station.{key} must be a length of 0 or more, not {v}")),
+        },
+    }
 }
 
 pub(super) fn scale(v: Option<f64>, f: f64) -> Option<f64> {

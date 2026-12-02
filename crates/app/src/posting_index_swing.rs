@@ -50,6 +50,14 @@
 //!   less the setup's own stack. No stack and no stated figure: judged
 //!   as before, word for word.
 //! - **The margin.** [`MARGIN_MM`] between the tip and the swept radius.
+//! - **The tool change** (ours). A machine whose tool station states
+//!   `change_drop` (a side-mount arm pulls the tool down out of the taper
+//!   before it turns) has each change judged too: the table is where the
+//!   last op left it, so the incoming tool's tip, that far below the
+//!   nose - or the changer's own steel, `change_reach` below it, when
+//!   lower - must clear the same sweep by the same margin. Once per
+//!   change (an op whose tool is not the last op's), on the whole sweep:
+//!   where over the work the change happens is not known.
 //! - **What stands still** (#1107): the same swept work against the
 //!   face the rotary stands on and the fixed fixtures is the sibling
 //!   clause `posting_swing_standing.rs`.
@@ -270,8 +278,12 @@ pub(super) fn index_swing_problems(world: &World) -> Vec<String> {
         return Vec::new(); // the post refuses the program by name first
     };
     let mut out = Vec::new();
+    let mut last_tool: Option<String> = None;
     for (name, e) in ops {
         let Some(op) = model::operation_of(world, &e) else { continue };
+        // A tool change comes before each op whose tool is not the last op's.
+        let changed = last_tool.as_deref() != Some(op.tool.as_str());
+        last_tool = Some(op.tool.clone());
         let Some(m) = crate::machine::of_setup(world, op.setup.as_deref()).1 else { continue };
         let (letter, line, nose, stacked) = match verdict(&m) {
             None => continue,
@@ -390,6 +402,31 @@ pub(super) fn index_swing_problems(world: &World) -> Vec<String> {
                 op.tool,
                 if stacked { " (from the WCS origin: more than one rotary turns the work)" } else { "" }
             ));
+        }
+        // The changer pulls the tool, and brings its own steel, below the
+        // nose at the change, with the table where the last op left it.
+        // ponytail: judged on the whole sweep, as if the change were over
+        // the work's highest point; a change position off the work would
+        // judge less, once a machine file can state one.
+        if let (true, Some(drop)) = (changed, m.change_drop) {
+            let reach = m.change_reach.unwrap_or(0.0);
+            let at = nose - (drop + len).max(reach);
+            let clearance = at - swept;
+            if !(clearance.is_finite() && clearance >= MARGIN_MM) {
+                let what = if reach > drop + len {
+                    format!("the changer's own steel, {reach:.3} mm below the nose,")
+                } else {
+                    format!("its tip ({len:.3} mm long)")
+                };
+                out.push(format!(
+                    "{name}: the tool change to {} pulls it {drop:.3} mm below the spindle nose over the work - \
+                     {what} is then {at:.3} mm above the {letter} centerline, the stock, part and turning fixtures \
+                     sweep {swept:.3} mm{}, a clearance of {clearance:.3} mm against the {MARGIN_MM:.1} mm \
+                     needed{from} (a shorter tool, or a lower setup)",
+                    op.tool,
+                    if stacked { " (from the WCS origin: more than one rotary turns the work)" } else { "" }
+                ));
+            }
         }
     }
     out
