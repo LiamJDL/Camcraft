@@ -82,6 +82,7 @@ pub mod tool_law;
 pub mod tool_gate;
 mod params;
 mod hole_digest;
+mod hole_openings;
 mod slot_fit;
 pub mod slot_floor;
 mod trochoid_op;
