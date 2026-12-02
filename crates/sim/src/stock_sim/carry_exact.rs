@@ -10,6 +10,11 @@ use super::dexel::Dexel;
 use super::kernel::{cells_across, MAX_CELLS_PER_AXIS};
 use crate::geometry::Point3;
 
+/// The exact read's refusal past its whole-lattice budget: the side-on
+/// carry falls back to the column hull on it ([`Body::carry_side`]).
+pub(super) const READ_BUDGET: &str =
+    "exact side-on carry exceeds its read budget - use a coarser stock grid";
+
 /// A signed permutation and translation, from an object's frame to the reader.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Frame {
@@ -122,7 +127,7 @@ impl History {
         let (nx, ny) = (count(hi.x - lo.x)?, count(hi.y - lo.y)?);
         let n = nx.checked_mul(ny).ok_or("exact side-on carry lattice is too large")?;
         if n.saturating_mul(self.cuts.len().saturating_add(self.clips.len()).saturating_add(1)) > 10_000_000 {
-            return Err("exact side-on carry exceeds its read budget - use a coarser stock grid".into());
+            return Err(READ_BUDGET.into());
         }
         let (x0, y0) = (
             lo.x - (nx as f64 * self.cell - (hi.x - lo.x)) * 0.5,
