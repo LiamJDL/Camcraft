@@ -342,3 +342,39 @@ fn a_face_mill_restarts_each_pass_from_its_open_side() {
         assert!(warns.is_empty(), "{entry:?}: {warns:?}");
     }
 }
+
+/// A made-up 100 x 130 x 20 plate with two 40 x 20 lugs standing to Z 70,
+/// 25 mm either side of centre, in a 108 x 141 x 72 stock: the lugs part
+/// each level's rings at the stock's sides, so passes restart there.
+fn world_with_lugs() -> (World, History) {
+    let world = new_world();
+    let mut h = History::default();
+    let mut f = cube(Point3::new(-50.0, -65.0, 0.0), Point3::new(50.0, 65.0, 20.0)).facets.to_vec();
+    for (y0, y1) in [(25.0, 45.0), (-45.0, -25.0)] {
+        f.extend(cube(Point3::new(-20.0, y0, 20.0), Point3::new(20.0, y1, 70.0)).facets.iter().cloned());
+    }
+    h.execute(&world, ImportModel::from_mesh("part", camcraft_app::geometry::Mesh::from_facets(f)));
+    let stock = StockShape::Box { dx: 110.0, dy: 140.0, dz: BLOCK_STOCK_TOP };
+    h.execute(&world, SetStock::new(&world, stock, Location::default()).expect("stock"));
+    let t = catalog().into_iter().find(|(n, _)| *n == TOOL).map(|(_, t)| t).expect("catalog");
+    h.execute(&world, AddTool::new(&world, FM, Tool { center_cutting: false, diameter: 50.0, corner_r: 4.0, flute_len: 6.0, shank_d: 50.0, shank_len: 44.0, holder_d: 63.0, holder_len: 70.1, ..t }).expect("tool"));
+    (world, h)
+}
+
+/// A restarted pass's dive link and the join after it share a level: the
+/// join is held to the feeds the level has made, as to its planned passes,
+/// so it flies over the link instead of crossing it (verify's Crossing).
+#[test]
+fn a_join_never_crosses_a_restarted_passs_link() {
+    let (world, mut h) = world_with_lugs();
+    let mut params = rough(PocketStrategy::OffsetRings, Entry3D::Plunge, PassStart::Outside, 0.3);
+    if let OpParams::Pocket3D { stepover, stepdown, top_z, bottom_z, clearance_z, helix_radius, feed, plunge_feed, .. } = &mut params {
+        // The restart's ramp runs two helix radii: 10 lands its link on the join.
+        (*stepover, *stepdown, *helix_radius) = (35.0, 4.0, 10.0);
+        (*top_z, *bottom_z) = (Height::fixed(BLOCK_STOCK_TOP), Height::fixed(24.0));
+        *clearance_z = Height::fixed(BLOCK_STOCK_TOP + 25.0);
+        (*feed, *plunge_feed) = (3600.0, 1200.0);
+    }
+    let (_, warns) = generated(&world, &mut h, FM, params).expect("generate");
+    assert!(warns.is_empty(), "{warns:?}");
+}
