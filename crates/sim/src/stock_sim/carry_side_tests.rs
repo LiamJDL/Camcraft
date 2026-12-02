@@ -130,3 +130,45 @@ fn past_the_read_budget_a_side_turn_takes_the_column_hull() {
         hull.volume()
     );
 }
+
+#[test]
+fn past_the_read_budget_a_turned_body_cuts_its_columns() {
+    // Turned exactly, then one program whose sweeps pass the whole-lattice
+    // budget (40 x 20 columns x (cuts + 1) over 10 million): the columns
+    // take the cut instead of the read refusing the program.
+    let turned = machined()
+        .exact_side(&side())
+        .expect("retained cuts")
+        .expect("inside the budgets");
+    // What the fallback cuts: the columns the read wrote, which fill the
+    // turned slot and pocket (cavities) as the turn's hull does.
+    let mut columns = turned.clone();
+    std::sync::Arc::make_mut(columns.dex.history.as_mut().expect("retained cuts")).active = false;
+    let before = columns.volume();
+    let mut stock = CarriedStock::Column(turned);
+    // A 4 wide skim 1 deep across the turned top (new z 12).
+    let moves = vec![feed((-5.0, -5.0, 11.0), (25.0, -5.0, 11.0)); 13_000];
+    stock
+        .simulate(&[SimOp {
+            moves: &moves,
+            radius: 2.0,
+            ball: false,
+            cone: None,
+            corner: None,
+        }])
+        .expect("the columns take the cut");
+    let after = stock.into_body().expect("column body");
+    assert!(
+        !after.dex.history.as_ref().is_some_and(|h| h.active),
+        "the history is still read exactly"
+    );
+    assert!(
+        after.volume() < before - 60.0,
+        "the skim is lost: {before} -> {}",
+        after.volume()
+    );
+    // Under the skim's middle the top is down from 12 to 11.
+    let d = &after.dex;
+    let k = ((10.25 - d.x0) / d.cell) as usize + ((-5.25 - d.y0) / d.cell) as usize * d.nx;
+    assert!((d.top_at(k) - 11.0).abs() < 1e-6, "top under the skim {}", d.top_at(k));
+}
