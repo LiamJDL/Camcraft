@@ -4260,15 +4260,17 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
             // convicted against the raw block, and a feed plunge the
             // depth law convicted against this op's own floor (#3679),
             // are re-read against what the setup's earlier operations
-            // left standing. Cut only when one of the two laws
-            // convicted: the simulation is the costly half, and a
-            // clean path needs no second word.
-            if warns.iter().any(|w| matches!(w, Warning::RapidInStock { .. } | Warning::PlungeTooDeep { .. }))
+            // left standing - and so is a shank or holder law (c) held
+            // in material it read up to the stock top. Cut only when one
+            // of those laws convicted: the simulation is the costly
+            // half, and a clean path needs no second word.
+            if warns.iter().any(|w| matches!(w, Warning::RapidInStock { .. } | Warning::PlungeTooDeep { .. } | Warning::ShankHit { .. }))
                 && let Some(dex) = verify_prior.get()
             {
                 let prior = crate::stock_sim::Columns::of_grid(dex);
                 verify::acquit_by_prior(&path, &prior, geom.radius, Z_TOL, &mut warns);
                 verify::acquit_plunge_by_prior(&path, &prior, geom.radius, Z_TOL, &mut warns);
+                verify::acquit_reach_by_prior(&path, &ctx, &prior, Z_TOL, &mut warns);
             }
             // #1444: an undercut answers to the part's solid with the
             // cutter's real head and neck (a stock source: the kept

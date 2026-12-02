@@ -1,6 +1,8 @@
 //! Issue #96 review: law (d)'s vertical dives read the stock the setup's earlier operations left standing (the re-machining rest grid), not only the raw block - our own reading of the shop rule "never traverse through uncut stock" on the dexel model; no vendor material consulted.
 
-use super::types::Warning;
+use super::reach_points::{reach_points, reach_step};
+use super::types::{VerifyContext, Warning};
+use super::upright::is_upright;
 
 use crate::cl::{MoveKind, Toolpath};
 use crate::geo2d::Point2;
@@ -74,6 +76,44 @@ pub fn acquit_plunge_by_prior(path: &Toolpath, prior: &Columns<'_>, tool_r: f64,
             Some(top) => (top - m.to.z).partial_cmp(&(limit_mm + z_tol)).is_none_or(|o| o.is_gt()),
             None => true,
         }
+    });
+}
+
+/// `warns` without law (c)'s shank and holder convictions that the
+/// material standing before this operation cannot make. Law (c) holds a
+/// part sample as material up to the stock top - it cannot know how high
+/// the part stands there - so beside any wall a band below that top
+/// convicts on every pass, whatever the program ahead cleared over it: a
+/// deep bore under air an earlier rough (or a carried stock) already
+/// cleared convicted on every level. The program ahead's grid `prior`
+/// bounds every material from above, the part's included: at each point
+/// law (c) reads ([`reach_points`]), a band whose bottom stands over the
+/// HIGHEST prior column under its whole disc - the flutes' own kerf
+/// included - meets nothing there. A conviction stands while any band at
+/// any point does not, on a rapid or a leaning move, on a cycle's first
+/// move (the cycle depth law's word, not the band law's), and wherever
+/// [`prior_surface`] cannot read a disc - an unknown prior is the raw
+/// stock. The grid reads as the rapid law's acquittal reads it: a sliver
+/// thinner than a cell between two cut column centres is below it.
+pub fn acquit_reach_by_prior(path: &Toolpath, cx: &VerifyContext, prior: &Columns<'_>, z_tol: f64, warns: &mut Vec<Warning>) {
+    let cutter = super::Cutter::judged(cx.tool, cx.cutter);
+    let r = cx.tool.radius;
+    // The bands law (c) judges upright: a length, and wider than the cutter.
+    let bands: Vec<(f64, f64, f64)> =
+        cutter.shank_bands().into_iter().chain(cutter.holder_bands()).filter(|b| b.2 > 0.0 && b.1 > r).collect();
+    let (chord_tol, grow) = (cx.gouge_tol, cx.band_growth());
+    let step = reach_step(r, &bands, chord_tol);
+    warns.retain(|w| {
+        let Warning::ShankHit { at, .. } = *w else { return true };
+        let Some(m) = path.moves.get(at) else { return true };
+        if m.kind == MoveKind::Rapid || m.axis.is_some_and(|a| !is_upright(&a)) || path.cycles.iter().any(|c| c.first_move == at) {
+            return true;
+        }
+        !reach_points(m, chord_tol, step).iter().all(|&(p, z)| {
+            bands.iter().all(|&(above, band_r, _)| {
+                prior_surface(prior, p, band_r + grow).is_some_and(|top| z + above >= top + z_tol)
+            })
+        })
     });
 }
 

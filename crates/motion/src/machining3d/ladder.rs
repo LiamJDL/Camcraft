@@ -333,7 +333,13 @@ pub(super) fn ladder(
             let link = if lp.hsm { Link::Retract } else { p.links.pass };
             let plane = match link {
                 Link::KeepDown => {
-                    let proved = chord_clears(&center, p2, next_entry) && !chord_hits_plan(p2, next_entry, passes);
+                    // A plane chord is held to what this level has already
+                    // fed too (a restart's dive link, an earlier join):
+                    // crossing one is the Crossing `verify` reports. A shell
+                    // leg hops each crossing chord itself (`feed_leg`).
+                    let fed = lvl.field.is_none()
+                        && crate::machining2d::seg_crosses_prior(p2, next_entry, lvl.z, lvl.z, b.moves());
+                    let proved = chord_clears(&center, p2, next_entry) && !chord_hits_plan(p2, next_entry, passes) && !fed;
                     if proved && p.links.within_stay_down((next_entry.x - p2.x).hypot(next_entry.y - p2.y)) {
                         None
                     } else {

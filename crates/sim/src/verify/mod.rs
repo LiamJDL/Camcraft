@@ -276,7 +276,7 @@ pub use engine::{verify, verify_bodies};
 pub use flute_reach::{flute_note, flute_reach};
 pub use thread_bore::{CHORD_CREDIT, ThreadBore};
 pub use air::cuts_no_material;
-pub use prior::{acquit_by_prior, acquit_plunge_by_prior, prior_surface};
+pub use prior::{acquit_by_prior, acquit_plunge_by_prior, acquit_reach_by_prior, prior_surface};
 pub use undercut::acquit_undercut_by_prior;
 pub use prior_traverse::{acquit_traverses_by_prior, Traverse};
 pub use traverse_solids::acquit_traverses_by_solids;

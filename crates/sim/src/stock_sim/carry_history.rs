@@ -15,6 +15,10 @@ use crate::cl::MoveKind;
 use crate::fixture_mesh::FixtureMesh;
 use crate::geometry::Point3;
 
+/// One exact ray's refusal past its budget: the side-on carry falls back
+/// to the column hull on it, as on [`super::carry_exact::READ_BUDGET`].
+pub(super) const RAY_SPENT: &str = "exact side-on carry exhausted its ray budget";
+
 pub(super) type Span = (f64, f64);
 const RAY_EPS: f64 = 0.0001;
 const RAY_BUDGET: usize = 100_000;
@@ -181,7 +185,7 @@ impl History {
                 return Ok(spans);
             }
             if budget == 0 {
-                return Err("exact side-on carry exhausted its ray budget".into());
+                return Err(RAY_SPENT.into());
             }
             budget -= 1;
             let mut kept = Vec::new();
@@ -207,7 +211,7 @@ impl History {
                         return Ok(spans);
                     }
                     if budget == 0 {
-                        return Err("exact side-on carry exhausted its ray budget".into());
+                        return Err(RAY_SPENT.into());
                     }
                     budget -= 1;
                     let top = clip.grid.top_at(ix + iy * clip.grid.nx);
@@ -265,7 +269,7 @@ impl Cut {
         let mut pending = vec![span];
         while let Some((lo, hi)) = pending.pop() {
             if *budget == 0 {
-                return Err("exact side-on carry exhausted its ray budget".into());
+                return Err(RAY_SPENT.into());
             }
             *budget -= 1;
             let mid = lo + (hi - lo) * 0.5;

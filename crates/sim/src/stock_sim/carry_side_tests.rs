@@ -1,0 +1,132 @@
+//! The side-on carry's budget fallback: past the exact read's budgets a
+//! side-on turn takes the column hull, and that hull holds everything
+//! the exact read would hold - the module law's "never smaller".
+//! Provenance: our own block and slot fixtures, cut through `simulate`.
+
+use super::super::carried::CarriedStock;
+use super::super::cut::SimOp;
+use super::*;
+use crate::cl::{Move, MoveKind};
+
+fn side() -> SideTurn {
+    SideTurn::from_matrix(
+        [[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]],
+        [0.0; 3],
+    )
+    .expect("side turn")
+}
+
+fn feed(a: (f64, f64, f64), b: (f64, f64, f64)) -> Move {
+    Move::new(
+        MoveKind::Feed,
+        Point3::new(a.0, a.1, a.2),
+        Point3::new(b.0, b.1, b.2),
+        Some(300.0),
+    )
+}
+
+/// A 20 x 12 x 10 block with a slot across it, a pocket in one end and a
+/// step along its y = 0 face: cut columns, and retained cuts the exact read
+/// can still answer. Turned, the slot and pocket are cavities the hull
+/// fills; the step opens onto a face, so the hull must show it.
+fn machined() -> Body {
+    let mut stock = CarriedStock::Column(Body::on_floor(
+        Dexel::block(0.0, 0.0, 20.0, 12.0, 10.0, 0.5).expect("block"),
+        0.0,
+    ));
+    let slot = [feed((-5.0, 6.0, 6.0), (25.0, 6.0, 6.0))];
+    let step = [feed((-5.0, 0.0, 5.0), (25.0, 0.0, 5.0))];
+    let pocket = [
+        feed((3.0, 3.0, 4.0), (3.0, 9.0, 4.0)),
+        feed((3.0, 9.0, 4.0), (6.0, 9.0, 4.0)),
+    ];
+    for moves in [&slot[..], &pocket[..], &step[..]] {
+        stock
+            .simulate(&[SimOp {
+                moves,
+                radius: 2.0,
+                ball: false,
+                cone: None,
+                corner: None,
+            }])
+            .expect("cut");
+    }
+    stock.into_body().expect("column body")
+}
+
+/// The floor of the column holding new point (`x`, `y`).
+fn floor_at(b: &Body, x: f64, y: f64) -> f64 {
+    let d = &b.dex;
+    let (ix, iy) = ((x - d.x0) / d.cell, (y - d.y0) / d.cell);
+    assert!(
+        ix >= 0.0 && iy >= 0.0 && (ix as usize) < d.nx && (iy as usize) < d.ny,
+        "({x}, {y}) is off the lattice"
+    );
+    b.floor_at(ix as usize + iy as usize * d.nx)
+}
+
+#[test]
+fn the_column_hull_carries_the_cut_not_the_uncut_block() {
+    let body = machined();
+    let exact = body
+        .exact_side(&side())
+        .expect("retained cuts")
+        .expect("inside the budgets");
+    let hull = body.column_side(&side()).expect("column hull");
+    // The step opens onto a face: the hull shows it, the uncut block
+    // (2400) would not. The turned slot and pocket are cavities it fills.
+    assert!(
+        hull.volume() < 2400.0 - 100.0,
+        "the hull lost the step: {}",
+        hull.volume()
+    );
+    assert!(
+        hull.volume() >= exact.volume(),
+        "hull {} under exact {}",
+        hull.volume(),
+        exact.volume()
+    );
+    // Clear of the pocket (old x 10.25, old z 9.75 = new y -9.75) the
+    // step's face is old y 2; the hull's lands within a cell under it.
+    let (e, h) = (
+        floor_at(&exact, 10.25, -9.75),
+        floor_at(&hull, 10.25, -9.75),
+    );
+    assert!((e - 2.0).abs() < 1e-6, "exact floor {e}");
+    assert!(
+        h <= e + 1e-9 && h >= e - 0.5 - 1e-9,
+        "hull floor {h} against exact {e}"
+    );
+}
+
+#[test]
+fn past_the_read_budget_a_side_turn_takes_the_column_hull() {
+    let body = machined();
+    // The same body, its retained cuts repeated past the whole-lattice budget.
+    let mut over = body.clone();
+    let h = std::sync::Arc::make_mut(over.dex.history.as_mut().expect("retained cuts"));
+    let cuts = h.cuts.clone();
+    // The turned lattice is 40 x 20 columns: 800 x (cuts + 1) reads must pass 10 million.
+    while h.cuts.len() <= 20_000 {
+        h.cuts.extend(cuts.iter().cloned());
+    }
+    assert_eq!(
+        over.exact_side(&side())
+            .expect("retained cuts")
+            .err()
+            .as_deref(),
+        Some(READ_BUDGET)
+    );
+    let carried = over
+        .carry_side(&side())
+        .expect("the column hull, not a refusal");
+    let hull = body.column_side(&side()).expect("column hull");
+    assert_eq!(carried.dex.nx, hull.dex.nx);
+    assert_eq!(carried.dex.ny, hull.dex.ny);
+    assert!(
+        (carried.volume() - hull.volume()).abs() < 1e-9,
+        "{} against {}",
+        carried.volume(),
+        hull.volume()
+    );
+}
