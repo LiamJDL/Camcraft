@@ -15,6 +15,7 @@ use crate::geo2d::{Point2, Region};
 use crate::geometry::Point3;
 use crate::machining2d::{Seg, chord_clears, push_segs};
 use crate::plunge_law;
+use crate::stock_sim::Columns;
 
 /// The level a dive lands on, bundled once per iteration for the link
 /// and substitute arms: the cutter-center region, the level's planned
@@ -30,6 +31,14 @@ pub(super) struct LevelCtx<'a> {
     /// The offset shell's memory of the model; None on the plain
     /// ladder, where every tip is the plane itself.
     pub(super) field: Option<&'a Field>,
+    /// The stock this ladder run starts from, for the plunge law
+    /// ([`rest_top`]): the rest leg's post-coarse state, or the program
+    /// ahead's mask on the coarse run; None when neither is known.
+    pub(super) rest: Option<&'a Columns<'a>>,
+    /// `rest` is the program's own stock, whose lattice holds all of it, so
+    /// a column off the lattice is air. A rest leg's grid may span only the
+    /// footprint (nothing ahead), so off it nothing is proved.
+    pub(super) rest_whole: bool,
     /// The plane this level's descent traverses at (M11.2 D): clearance
     /// (every pre-M11.2 path), the retract plane, or - after a proved
     /// keep-down link - the level above itself.
@@ -103,7 +112,7 @@ fn hop_over_leg(b: &mut PathBuilder, lvl: &LevelCtx, q: Point2, zq: f64) {
         lvl.p.tool_diameter * 0.5,
         q,
         zq,
-        top,
+        rest_top(lvl, q, zq, top),
         "a crossing hop",
     );
     b.push(MoveKind::Plunge, Point3::new(q.x, q.y, zq), Some(lvl.p.plunge_feed));
@@ -234,8 +243,153 @@ pub(super) fn plunge_from_top(b: &mut PathBuilder, lvl: &LevelCtx, xy: Point2, f
     // The centre-cutting law (`plunge_law`): the top of the cut is the
     // highest the material can stand, so the check errs to solid.
     let cc = lvl.p.links.approach.center_cutting;
-    plunge_law::guard(b, cc, lvl.p.tool_diameter * 0.5, xy, z, top, "a plunge");
+    plunge_law::guard(b, cc, lvl.p.tool_diameter * 0.5, xy, z, rest_top(lvl, xy, z, top), "a plunge");
     b.push(MoveKind::Plunge, Point3::new(xy.x, xy.y, z), Some(feed));
+}
+
+/// The plunge law's material top where the run knows the stock it starts
+/// from ([`LevelCtx::rest`]): where every column centred under the tool's
+/// disc at `xy` stands no higher than `z`, the plunge bores into nothing
+/// left standing, so the top is `z` itself; else `top` - no stock known,
+/// material standing, a column with no verdict, or a disc reaching off a
+/// lattice that does not hold the whole stock ([`LevelCtx::rest_whole`]).
+/// The whole disc, not only the law's uncut core: a face mill's inserts
+/// may not plunge into metal either. A column reads the stock at its
+/// centre, the resolution a rest pass cuts by; a ring riding a wall keeps
+/// the part's columns out of its disc. A face mill finishing after a rough
+/// dives where the rough cleared, beside the wall it then rides, which its
+/// own path cannot show.
+pub(super) fn rest_top(lvl: &LevelCtx, xy: Point2, z: f64, top: f64) -> f64 {
+    let Some(m) = lvl.rest else { return top };
+    let (c, r) = (m.cell(), lvl.p.tool_diameter * 0.5);
+    if !(c > 0.0 && r > 0.0 && r.is_finite() && xy.x.is_finite() && xy.y.is_finite() && z.is_finite()) {
+        return top;
+    }
+    let o = m.origin();
+    let span = |v: f64, o: f64, n: usize| {
+        let (a, b) = (((v - r - o) / c).floor(), ((v + r - o) / c).ceil());
+        (lvl.rest_whole || (a >= 0.0 && b <= n as f64)).then(|| ((a.max(0.0) as usize).min(n), (b.max(0.0) as usize).min(n)))
+    };
+    let (Some((x0, x1)), Some((y0, y1))) = (span(xy.x, o.x, m.nx()), span(xy.y, o.y, m.ny())) else {
+        return top;
+    };
+    for iy in y0..y1 {
+        for ix in x0..x1 {
+            let q = m.center(ix, iy);
+            if (q.x - xy.x).hypot(q.y - xy.y) < r && !(m.top_at(ix, iy) <= z + 1e-9) {
+                return top;
+            }
+        }
+    }
+    z
+}
+
+#[cfg(test)]
+mod rest_plunge_tests {
+    //! A face mill's plunge over a well the program ahead cut: not into
+    //! solid while its disc stands over the well, or off a lattice that
+    //! holds the whole stock; with its rim over the well's wall, with no
+    //! stock known, or off a lattice that may not hold it all, refused.
+
+    use super::super::params::Entry3D;
+    use super::*;
+    use crate::approach::CENTER_CUT_REFUSAL;
+    use crate::cl::Move;
+    use crate::machining2d::PocketStrategy;
+    use super::super::feed::subtract_upright;
+    use crate::stock_sim::{Backend, Stock};
+
+    /// A 40 x 40 block 20 tall with a well cut to Z2 over x, y 10..30, and
+    /// a slot cut to Z2 out through its -X side over y 13..27.
+    fn well() -> Stock {
+        let mut st = Stock::block(Backend::Column, 0.0, 0.0, 40.0, 40.0, 20.0, 0.5).expect("block");
+        let paths: [&[(f64, f64)]; 3] = [
+            &[(15.0, 15.0), (25.0, 15.0), (25.0, 25.0), (15.0, 25.0), (15.0, 15.0), (25.0, 20.0)],
+            &[(-3.0, 18.0), (10.0, 18.0)],
+            &[(-3.0, 22.0), (10.0, 22.0)],
+        ];
+        for pts in paths {
+            let feeds: Vec<Move> = pts
+                .windows(2)
+                .map(|w| Move::new(MoveKind::Feed, Point3::new(w[0].0, w[0].1, 2.0), Point3::new(w[1].0, w[1].1, 2.0), Some(500.0)))
+                .collect();
+            subtract_upright(&mut st, &feeds, 5.0).expect("cut");
+        }
+        st
+    }
+
+    fn refused(rest: Option<&Columns>, whole: bool, at: Point2) -> bool {
+        let mut p = Pocket3DParams {
+            pass_start: Default::default(),
+            tool_diameter: 10.0,
+            stepover: 5.0,
+            stock_to_leave: 0.0,
+            clearance_z: 25.0,
+            top_z: 20.0,
+            bottom_z: 0.0,
+            stepdown: 5.0,
+            feed: 1000.0,
+            plunge_feed: 300.0,
+            climb: true,
+            strategy: PocketStrategy::OffsetRings,
+            retract_z: None,
+            entry: Entry3D::Plunge,
+            helix_radius: 0.5,
+            optimal_load: crate::load::DEFAULT_OPTIMAL_LOAD,
+            links: crate::links::Links::ROUGH3D,
+        };
+        p.links.approach.center_cutting = false;
+        p.validate().expect("valid params");
+        let cen = Region::new(vec![
+            crate::geo2d::Loop::new(vec![
+                Point2::new(0.0, 0.0),
+                Point2::new(40.0, 0.0),
+                Point2::new(40.0, 40.0),
+                Point2::new(0.0, 40.0),
+            ])
+            .expect("loop"),
+        ])
+        .expect("region");
+        let lvl = LevelCtx {
+            cen: &cen,
+            passes: &[],
+            z: 5.0,
+            hop_z: 25.0,
+            p: &p,
+            field: None,
+            rest,
+            rest_whole: whole,
+            tz: 25.0,
+            kept: false,
+            settle: Cell::new(0.0),
+            arcs: None,
+        };
+        let mut b = PathBuilder::new(Point3::new(at.x, at.y, 25.0));
+        plunge_from_top(&mut b, &lvl, at, 300.0);
+        b.notes().iter().any(|n| n.starts_with(CENTER_CUT_REFUSAL))
+    }
+
+    #[test]
+    fn a_rest_plunge_over_a_cleared_well_is_not_into_solid() {
+        let st = well();
+        let cols = st.columns().expect("columns");
+        // The core over the well's middle stands over columns cut to Z2.
+        assert!(!refused(Some(&cols), false, Point2::new(20.0, 20.0)), "refused over the cleared well");
+        // Riding the well's wall (y 30): the disc grazes the block standing to Z20.
+        assert!(!refused(Some(&cols), false, Point2::new(20.0, 25.0)), "refused riding the wall");
+        // A millimetre over it the rim is in the block: a face mill's inserts
+        // may not plunge into metal, though its uncut core stands clear.
+        assert!(refused(Some(&cols), true, Point2::new(20.0, 26.0)), "plunged its rim into the block");
+        // With no stock known the law is as it was: the level's top, solid.
+        assert!(refused(None, true, Point2::new(20.0, 20.0)), "no stock, yet not refused");
+        // In the slot every column on the lattice is cut and the core hangs
+        // off the lattice: air where the lattice holds the whole stock, not
+        // proved where it may hold only the footprint.
+        assert!(refused(Some(&cols), false, Point2::new(2.0, 20.0)), "plunged off a footprint lattice");
+        assert!(!refused(Some(&cols), true, Point2::new(2.0, 20.0)), "refused off the whole stock's lattice");
+        assert!(!refused(Some(&cols), true, Point2::new(-10.0, 20.0)), "refused wholly off the whole stock's lattice");
+    }
+
 }
 
 /// The entry arm's honorable failure (M8.1): the stated motion could
