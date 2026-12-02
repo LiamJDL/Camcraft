@@ -229,6 +229,11 @@ pub(super) fn ladder(
             hop_z,
             p: &level_p,
             field: field.as_ref(),
+            // The stock this run starts from, for the plunge law: the rest
+            // leg's post-coarse state, else the program ahead's mask (no
+            // caller hands both), whose lattice holds the whole stock.
+            rest: rest.or(mask),
+            rest_whole: rest.is_none() && mask.is_some(),
             tz: p.clearance_z,
             kept: false,
             settle: std::cell::Cell::new(0.0),
