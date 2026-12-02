@@ -66,7 +66,8 @@ states a direction off Z) and does the following:
 | `fanuc.cps` | With `machine.rtcp` true, arms `G43.4 H<tool>` once per tool and writes the rotary words, modally. Refuses (counted warning, post blocked) a tilt on a machine with no tilting rotary, a letter the machine states no rotary for, a tilt inside a canned-cycle group, and a lone rotary stated along -X. |
 | `doosan-dnm.cps` | The same `G43.4` path when `machine.rtcp` is true. When it is false, a no-TCP path indexes an A table only: it needs rotary clamp and unclamp codes declared by the machine or post options, and refuses B or C words. |
 | `tormach.cps` | No TCP. A table about X is indexed between operations and A never changes inside one. See [Indexed work](@/guide/multi-axis/indexed.md). |
-| `haas.cps`, `heidenhain.cps`, `mazak.cps`, `sinumerik.cps` | Refuse every tilted move: these posts have no RTCP output. |
+| `haas.cps` | No TCP. An A table about X is indexed between operations and A never changes inside one; any other tilt is refused. See [Indexed work](@/guide/multi-axis/indexed.md). |
+| `heidenhain.cps`, `mazak.cps`, `sinumerik.cps` | Refuse every tilted move: these posts have no RTCP output. |
 | `carvera.cps` | Refuses every tilted move: the post is 3-axis. |
 | `fanuc-lathe.cps`, `tormach-lathe.cps` | Lathe posts; `fanuc-lathe.cps` handles C-axis live-tool sections, and refuses A/B words. |
 

@@ -22,7 +22,7 @@ or machine configuration. Check its travel, tools and clearance before use.
 | Post choice | Script | Control | Supplied machine files |
 |---|---|---|---|
 | Fanuc | `fanuc.cps` | Fanuc milling | No control-specific file; generic `vmc.mch` and `3axis-vmc.mch` templates |
-| Haas | `haas.cps` | Haas milling | `haas-vf2.mch`, `haas-vf2ss.mch`, `haas-vf2ssyt.mch`, `haas-mini-mill.mch`, `haas-dt1.mch`, `haas-dm1.mch`, `haas-vf7-classic.mch` |
+| Haas | `haas.cps` | Haas milling | `haas-vf2.mch`, `haas-vf2-hrt210.mch`, `haas-vf2ss.mch`, `haas-vf2ssyt.mch`, `haas-mini-mill.mch`, `haas-dt1.mch`, `haas-dm1.mch`, `haas-vf7-classic.mch` |
 | Siemens 840D | `sinumerik.cps` | Siemens Sinumerik 840D | None dedicated |
 | Siemens 810M | `sinumerik-810m.cps` | Siemens Sinumerik 810M / WinNC 810M | `emco-vmc-200.mch` (EMCO VMC-200) |
 | Heidenhain | `heidenhain.cps` | Heidenhain TNC DIN/ISO | None dedicated |
@@ -109,8 +109,18 @@ path in the label. Check this path when two scripts have similar names.
   before G5.1 Q0.
 - **Haas:** the safe-start block states G94. The program end restores G90
   before M30. The G53 retract cancels the tool length offset (G49) and
-  brings Y home. A reverse spindle starts with M4. Each coolant option
-  stops with its own off code (M89, M84, M74).
+  brings Y home. After each tool change, and at the start of the program,
+  a machine file that states its safe Z (every Haas file does) lifts there
+  first: `G53 G0 Z0.`, then X and Y at that height, then Z down to the
+  clearance height. A file without one goes to the clearance height first.
+  A reverse spindle starts with M4. Each coolant option
+  stops with its own off code (M89, M84, M74). On a machine with an A
+  rotary about X (`haas-vf2-hrt210.mch`), each operation starts with
+  `G53 G0 Z0.`, then `G0 A..` on its own line, and is written in the
+  turned frame (3+1): WCS Y0 Z0 must lie on the A centerline. The lift is
+  G53, never G28, which would cancel the tool length offset. The **Use
+  rotary brake codes** option writes M11 before the turn and M10 after it.
+  An A that changes inside an operation is refused (no G93 output yet).
   **Control generation** defaults to **From machine**. The Haas VF-7
   Classic machine selects Classic automatically. Machines that omit the
   control generation use NGC. An explicit NGC or Classic selection

@@ -5,7 +5,7 @@
 // vendor script text; original work. Where a public convention leaves
 // a hole, the house style (see fanuc.cps) decides, and the conformance
 // goldens lock that decision, not any vendor's.
-description = "Haas (3-axis mill, G73/G81/G82/G83/G84/G86/G89, G2/G3, G99)";
+description = "Haas (3-axis mill, A indexing about X (3+1), G73/G81/G82/G83/G84/G86/G89, G2/G3, G99)";
 vendor = "CamCraft (independent, unaffiliated)";
 legal = "Original clean-room work; public documentation only";
 certificationLevel = 1;
@@ -22,6 +22,8 @@ probeAxisInversion = true; // probing blocks verified on the mirrored stream (#3
 workOffsetIndex = true; // reads PARAM WorkOffset as the 1-based offset number (#931)
 workOffsetMax = 6;      // G54..G59; G154 P extended offsets not verified against Haas' manual here (#931)
 wcsRotation = true;        // #760: writes G68 X0. Y0. R / G69 in Control mode from PARAM WcsYaw & WcsRotationMode
+rotariesBeforeTraverse = true; // #1984: each section turns A at the safe Z (G53 G0 Z, then G0 A) before its first X/Y traverse (indexFor, xyFirst)
+uprightReturn = true; // #1984: the same G53 G0 Z, then G0 A turn writes A0 at a section after a tilted section
 programUnits = "mm inch"; // #902: writes the document's unit (postOptions.Units), G21 / G20
 endUnits = "note";        // #2189: G20/G21 alarms against Setting 9; notes once when asked to switch
 
@@ -71,6 +73,7 @@ declaredOptions = {
     default: "machine",
   },
   useRadiusArcs: { type: "boolean", title: "Use radius (R) arcs", group: "Cycles & arcs", description: "Write R word instead of I/J/K arc centers", default: false },
+  rotaryBrake: { type: "boolean", title: "Use rotary brake codes", group: "Rotary & 4th axis", description: "Write M11 (release the 4th-axis brake) before and M10 (engage it) after each A index", default: false },
 };
 
 // #1388: optional explanations; conservative house budgets, not control maxima.
@@ -270,7 +273,7 @@ function retractHome(xyToo) {
     // Manual 2025, "Completion" blocks, pp. 202 and 204: G53 G49 Z0, then
     // G53 Y0). The next section's tool call writes G43 again.
     block(["G53", "G49", "G0", w("Z", machine.safeRetractZ)]);
-    if (xyToo) block(["G53", "G0", "Y0."]);
+    if (xyToo) { aHome(); block(["G53", "G0", "Y0."]); }
     return;
   }
   // #1977: G91 is modal. G90 follows at once, so no later block and no
@@ -279,8 +282,15 @@ function retractHome(xyToo) {
   block(["G91", "G28", "Z0"]);
   if (xyToo) block(["G28", "X0", "Y0"]);
   block(["G90"]);
+  if (xyToo) aHome();  // #1984: after G90, so the A word is absolute
 }
-function xyz(p) { return [wo("X", p.X, orgX), wo("Y", p.Y, orgY), wo("Z", p.Z, orgZ)]; }
+function xyz(p) {
+  if (indexed()) {  // #1984: the whole tip, turned into the indexed frame
+    var q = tip(p.X, p.Y, p.Z);
+    return ["X" + fu(q[0]), "Y" + fu(q[1]), "Z" + fu(q[2])];
+  }
+  return [wo("X", p.X, orgX), wo("Y", p.Y, orgY), wo("Z", p.Z, orgZ)];
+}
 function wo(letter, v, o) { return has(v) ? letter + fu(v - o) : ""; }  // axis word, origin-relative
 function arcWord(k, v) { return wo(k, v, k === "X" ? orgX : (k === "Y" ? orgY : orgZ)); }  // #3442: a position word as written, for arcFate
 function msg(s) {  // counted warning where the host offers message()
@@ -309,12 +319,180 @@ function spindleStopped(what) {  // true: refused, nothing is posted
   }
   return true;
 }
-var tiltRefused = false;  // stage D: one named refusal per program, not per line
-function tiltOk(p) {  // RTCP words are Fanuc-family; this dialect refuses them
-  if (!has(p.A)) return true;
-  if (!tiltRefused) { tiltRefused = true; msg("tilted move - Haas post has no RTCP output"); }
+
+// ------------------------------------------------------- the 4th axis
+// #1984, after the PathPilot post's #785. A rotary table about X (a Haas
+// HRT on the table of a VMC) indexes the part between operations (3+1).
+// Nothing here is TCPC (G234) or a dynamic work offset (G254).
+// - The machine file states it: a rotary named A whose `axis` lies along
+//   X. The word is the tool angle signed the way the machine check signs
+//   it (`judge.rs` `x_rotary_problem`): negated for an axis along -X, and
+//   negated again for `table_rh`. Unstated, the convention is ISO 841's
+//   `tool_rh`: a + A turns the TOOL right-handed about the axis relative
+//   to the part, so the table turns the part the other way.
+// - On a table with no stated travel, a tilted face's word is the one
+//   nearest the last A written (360 apart is the same face), so the
+//   table turns the short way between faces; upright is always A0.
+// - Indexing only. At a section's first motion: G53 G0 Z to the
+//   machine's safe Z, then G0 A alone, with M11 before it and M10 after
+//   it when the rotaryBrake option is on. Haas Mill Operator's Manual
+//   96-8000 rev V (January 2009), M10/M11: "The brake is normally
+//   engaged, so the M10 command is only required when an M11 has been
+//   used to release the brake." The lift is G53, never G28: the same
+//   manual's G28 "cancels tool length offsets for the following lines of
+//   code", and the section's G43 must hold through the turn.
+// - The section's tilted path is then written in the indexed frame: the
+//   tip relative to the work offset turned by -A about X, so WCS Y0 Z0
+//   must lie on the A centerline (the note at the first index).
+// - Refused by name: a tilt the A axis cannot reach (any B or C), an A
+//   past the stated travel, an arc, a canned cycle or a probe move on an
+//   indexed A (a tilted path is chords; drilling and probing are
+//   upright), a tilted move on a machine with no A about X, a move with
+//   no A word inside an operation indexed away from A0 (#2473), and an A
+//   that changes inside an operation (simultaneous 4-axis: no G93 output
+//   yet). A tilted move in a rotated work offset never gets here: the
+//   engine refuses it (`wcs_rotate`), so no G68 turns an indexed frame.
+// A machine with an A states it at every section's first motion (G0 A0
+// for an upright section): a program never assumes where the last run -
+// or the last section - left the table. The rotary words are modal, so a
+// program that leaves A turned turns it back to 0 at its end (and at a
+// "home" after an operation), after the Z lift (aHome).
+var A_EPS = 1e-6;
+var aAxis;               // undefined: not judged; null: no A about X stated
+var aNow = null;         // the A word the control holds (null: unknown)
+var aSection = null;     // the tool angle this section is indexed to
+var aRefused = false;    // one named 4th-axis refusal per program
+var aNoted = false;      // the operator note, at the first index
+var aLast = null;        // the last A word written, kept across sections for the end
+var aLifted = false;     // the index left Z at the safe Z, and X Y are not stated yet
+function mName() { return (typeof machine !== "undefined" && machine.name) || "this machine"; }
+function inOp() { return coolantOp ? " in operation " + coolantOp : ""; }
+function aRotary() {
+  if (aAxis !== undefined) return aAxis;
+  aAxis = null;
+  var rs = (typeof machine !== "undefined" && machine.rotaries) || [];
+  for (var i = 0; i < rs.length; i++) {
+    var r = rs[i], d = r.direction;
+    if (String(r.name || "").toUpperCase() !== "A" || !d || d.length !== 3) continue;
+    if (!has(d[0]) || !has(d[1]) || !has(d[2])) continue;
+    var n2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+    if (!(n2 > 0) || d[0] * d[0] < 0.998 * n2) continue;  // not along X
+    var t = r.travel;
+    var travel = (t && t.length === 2 && has(t[0]) && has(t[1]) && t[1] > t[0]) ? [Number(t[0]), Number(t[1])] : null;
+    var sign = (d[0] > 0 ? 1 : -1) * (r.signConvention === "table_rh" ? -1 : 1);
+    aAxis = { sign: sign, travel: travel };
+    break;
+  }
+  return aAxis;
+}
+function aRefuse(s) {
+  if (!aRefused) { aRefused = true; msg(s); }
   return false;
 }
+// The tool angle about X a tilted record stands for, or null when no A
+// about X reaches it. The pose law (`cl::pose`): the tool axis is
+// Rz(C)·Ry(B)·Rx(A)·Z. An A about X reaches exactly the axes with no X
+// component, (0, -sin a, cos a), so the letters are read through the
+// axis: the pose's canonical A 0 B 180 (the face underneath) is a = 180.
+function toolAngle(a0, b0, c0) {
+  if (Math.abs(c0) > A_EPS) return null;
+  var r = Math.PI / 180;
+  var sa = Math.sin(a0 * r), ca = Math.cos(a0 * r), sb = Math.sin(b0 * r), cb = Math.cos(b0 * r);
+  var ax = ca * sb, ay = -sa, az = ca * cb;
+  if (Math.abs(ax) > 1e-9) return null;
+  var a = Math.atan2(-ay, az) / r;
+  if (a <= -180 + A_EPS) a = 180;     // one name for the face underneath
+  return Math.abs(a) < 1e-9 ? 0 : a;
+}
+// Called before every motion: true when the record may post. Indexes the
+// table at the section's first motion, when its word is not the held one.
+function indexFor(p, what) {
+  var tilted = has(p.A);
+  var ax = aRotary();
+  if (!ax) {
+    if (!tilted) return true;
+    return aRefuse("tilted move" + inOp() + " - " + mName() + " states no A rotary about X; the Haas post indexes only an A about X and has no RTCP output");
+  }
+  var a = 0;
+  if (tilted) {
+    var a0 = Number(p.A), b0 = has(p.B) ? Number(p.B) : 0, c0 = has(p.C) ? Number(p.C) : 0;
+    var t = toolAngle(a0, b0, c0);
+    if (t === null) {
+      return aRefuse("tilt A" + fa(a0) + " B" + fa(b0) + " C" + fa(c0) + inOp() + " - the A axis about X cannot reach it; " + mName() + " indexes A only");
+    }
+    if (!(has(p.X) && has(p.Y) && has(p.Z))) {
+      return aRefuse("indexed move" + inOp() + " without X Y Z - the indexed frame needs the whole tip");
+    }
+    a = t;
+  }
+  if (aSection !== null) {
+    var d = a - aSection;
+    d = d - 360 * Math.round(d / 360);
+    if (Math.abs(d) <= A_EPS) return true;
+    // #2473: a record with no A word does not state a turn. The stream
+    // reads a move without an axis as "keep the pose" (post::dump), so a
+    // turn to A0 here would swing the part under the tool.
+    if (!tilted) {
+      return aRefuse((what || "move") + inOp() + " states no A angle while the operation holds A" + fa(ax.sign * aSection) + " - the post turns A only between operations");
+    }
+    return aRefuse("simultaneous 4-axis motion" + inOp() + " (A changes inside the operation) - the Haas post indexes A between operations only (3+1) and writes no G93 inverse-time feed");
+  }
+  var word = ax.sign * a;
+  if (Math.abs(word) < 1e-9) word = 0;
+  // A table with no stated travel turns continuously, and a word 360 apart
+  // is the same face: a tilted face takes the word nearest the last one
+  // written, so the table turns the short way. Upright stays exactly A0.
+  if (word !== 0 && !ax.travel && aLast !== null) word += 360 * Math.round((aLast - word) / 360);
+  if (ax.travel && (word < ax.travel[0] - A_EPS || word > ax.travel[1] + A_EPS)) {
+    return aRefuse("A" + fa(word) + inOp() + " is beyond the A axis travel " + trimNum(ax.travel[0].toFixed(3)) + " to " + trimNum(ax.travel[1].toFixed(3)) + " degrees");
+  }
+  if (aNow === null || Math.abs(word - aNow) > A_EPS) {
+    if (typeof machine === "undefined" || !has(machine.safeRetractZ)) {
+      return aRefuse("A index" + inOp() + " - " + mName() + " states no safe Z retract; the post lifts Z with G53 G0 to it before the table turns (G28 would cancel the tool length offset); state the Z axis's safe_retract in the machine file");
+    }
+    if (!aNoted) {
+      aNoted = true;
+      note("4TH AXIS A ABOUT X - " + wcsWord + " Y0 Z0 ON THE A CENTERLINE");
+    }
+    block(["G53", "G0", w("Z", machine.safeRetractZ)]);  // straight up before the table turns
+    aTurn(word);
+    aNow = word;
+    xyUnknown = true;                    // the next move restates X Y first
+    aLifted = true;                      // ... at the safe Z, upright sections too
+  }
+  aSection = a;
+  return true;
+}
+// The turn alone on its line, the brake released around it when asked.
+function aTurn(word) {
+  var brake = optBool("rotaryBrake", false);
+  if (brake) block(["M11"]);
+  block(["G0", "A" + fa(word)]);
+  if (brake) block(["M10"]);
+  aLast = word;
+}
+// A back to 0 when the program left it turned; Z is already lifted.
+function aHome() {
+  if (aLast !== null && Math.abs(aLast) > A_EPS) aTurn(0);
+}
+// The gate of a move that this post writes upright only (an arc, a
+// canned cycle, a probe move): indexed to A0 like any first motion, and
+// refused by name on an indexed A.
+function uprightFor(p, what) {
+  if (!indexFor(p, what)) return false;
+  if (indexed()) return aRefuse(what + " on an indexed A" + inOp() + " - the post writes it upright (A0) only; on an indexed A it writes straight moves");
+  return true;
+}
+// The tip relative to the work offset, in the section's indexed frame:
+// turned by -A about X (the part's turn that stands the tool axis
+// (0, -sin A, cos A) up along Z). An upright section is the plain offset.
+function tip(x, y, z) {
+  var rx = x - orgX, ry = y - orgY, rz = z - orgZ;
+  if (!aSection) return [rx, ry, rz];
+  var t = aSection * Math.PI / 180, c = Math.cos(t), s = Math.sin(t);
+  return [rx, ry * c + rz * s, -ry * s + rz * c];
+}
+function indexed() { return !!aSection; }
 
 // The .mch tool-station coolant list carries names + M-codes. A
 // flood ask takes the machine's Flood entry; failing one, the first
@@ -754,6 +932,11 @@ function endPreamble() {
   if (!sectionOpen) return;
   restorePlane();            // M11.2 A: the plane never leaks past its section
   sectionOpen = false;
+  aSection = null;           // #1984: the next section indexes afresh
+  aNow = null;               // ... and restates A: a section boundary is
+                             // where an operator may stop and jog (M0/M1,
+                             // a probe check), so no section inherits A
+  aLifted = false;
   smoothOff();
   if (inCycle) block(["G80"]);
   inCycle = false;
@@ -836,8 +1019,9 @@ function probeSeat() {
 // that cannot reach that height is stopped by the control's Z limit
 // instead of rapiding through the part. A stream that states neither
 // plane has no verified height to traverse at: refused by name.
-// This dialect refuses tilted records (tiltOk), so the rapids are always
-// in the frame of the section's upright words.
+// #1984: an indexed section (A turned at its first motion, which leaves
+// Z at the machine's safe Z) makes its first traverse there instead: X Y
+// of the turned tip, then the move's Z along the tool axis (xyFirst).
 var clearZ = null;            // #1633: the section's ClearancePlane, null when unstated
 var xyUnknown = true;         // #1633: at the program's start and after each tool change
 var traverseRefused = false;  // #1633: once per program
@@ -855,6 +1039,19 @@ function traverseZ(z) {
 // so no combined X/Y/Z rapid from an unknown height reaches the text.
 function xyFirst(x, y, z, descend) {
   if (!xyUnknown || !has(x) || !has(y)) return true;
+  // #1984: after an index Z is at the safe Z, so X Y go first at that
+  // height (the turned tip; tip() is the plain offset upright), then Z.
+  // A clearance Z first would drop the tool at an unknown X Y, which on
+  // a 4th-axis machine can be over the rotary's body or the tailstock.
+  if (indexed() || aLifted) {
+    xyUnknown = false;
+    aLifted = false;
+    if (!has(z)) return true;  // the move itself states X Y at the safe Z
+    var q = tip(x, y, z);
+    block(["G0", "X" + fu(q[0]), "Y" + fu(q[1])]);
+    if (descend) block(["G0", "Z" + fu(q[2])]);
+    return true;
+  }
   var tz = traverseZ(z);
   if (tz === null) {
     if (!traverseRefused) {
@@ -863,9 +1060,23 @@ function xyFirst(x, y, z, descend) {
     }
     return false;
   }
-  block(["G0", wo("Z", tz, orgZ)]);
-  // A rapid already at the clearance is the traverse itself.
-  if (descend || !has(z) || Math.abs(Number(z) - tz) > 1e-9) block(["G0", wo("X", x, orgX), wo("Y", y, orgY)]);
+  // #5201: the same order after a tool change and at program start, on a
+  // machine that states its safe Z: lift there, X Y, then Z. A clearance
+  // Z first comes down at an X Y nobody chose, over a vice, a clamp or a
+  // riser the job may not model. Haas 96-8000 rev V: the control's own
+  // Second Home move returns "the Z axis ... to machine zero, then the X
+  // and Y axes are moved, then the Z axis"; Setting 49 skips an M06 for
+  // the tool already in the spindle, so the post states the lift itself.
+  if (typeof machine !== "undefined" && has(machine.safeRetractZ)) {
+    block(["G53", "G0", w("Z", machine.safeRetractZ)]);
+    block(["G0", wo("X", x, orgX), wo("Y", y, orgY)]);
+    // A rapid (or a cycle's R) at the clearance is the Z move itself.
+    if (descend || !has(z) || Math.abs(Number(z) - tz) > 1e-9) block(["G0", wo("Z", tz, orgZ)]);
+  } else {
+    block(["G0", wo("Z", tz, orgZ)]);
+    // A rapid already at the clearance is the traverse itself.
+    if (descend || !has(z) || Math.abs(Number(z) - tz) > 1e-9) block(["G0", wo("X", x, orgX), wo("Y", y, orgY)]);
+  }
   if (descend && has(z) && Number(z) < tz - 1e-9) block(["G0", wo("Z", z, orgZ)]);
   xyUnknown = false;
   return true;
@@ -873,13 +1084,13 @@ function xyFirst(x, y, z, descend) {
 function onRapid() {
   startPreamble();
   compRefuse("a rapid");
-  if (!tiltOk(properties) || chainRapid()) return;
+  if (!indexFor(properties, "") || chainRapid()) return;
   if (!xyFirst(properties.X, properties.Y, properties.Z, false)) return;  // #1633: refused - the move is not written
   block(["G0"].concat(xyz(properties)));
 }
 function onLinear() {
   startPreamble();
-  if (!tiltOk(properties) || chainCut()) return;
+  if (!indexFor(properties, "") || chainCut()) return;
   if (spindleStopped("feed move G1")) return;
   if (!xyFirst(properties.StartX, properties.StartY, properties.StartZ, true)) return;  // #1633: refused - the move is not written
   // The pending comp word rides this straight block (#39).
@@ -963,7 +1174,7 @@ function onCircular() {
   // #3442: an arc whose written ends coincide is no arc block (arcFate, PRELUDE).
   var fate = arcFate(arcWord, arcIncOf(fu));  // #3474: I J K are increments from the start
   if (fate !== "arc") { if (fate === "linear") onLinear(); return; }
-  if (!tiltOk(properties) || chainCut()) return;
+  if (!uprightFor(properties, "arc move") || chainCut()) return;
   if (spindleStopped("arc move " + (properties.CircularDirection === "CW" ? "G2" : "G3"))) return;
   var p = properties;
   if (compPlaneRefuse(planeOf(p))) return;
@@ -1029,6 +1240,7 @@ function onCycle() {
   startPreamble();
   restorePlane();            // M11.2 A: a cycle drills along G17's Z
   var p = properties;
+  if (!uprightFor(p, "canned cycle")) return;  // #1984: a cycle drills upright (A0 on a 4th axis)
   var ms = has(p.P) ? Math.round(p.P * 1000) : 0; // P is seconds
   var g = "G81";
   if (p.CycleType === "SPOT" || p.CycleType === "DRILL") g = ms > 0 ? "G82" : "G81";
@@ -1161,6 +1373,7 @@ function minusU(expr, v) {  // expr - v, the sign folded into the operator
 }
 function onProbeMove() {
   startPreamble();
+  if (!uprightFor(properties, "probe move")) return;  // #1984: probing is upright (A0 on a 4th axis)
   probeSeat();               // #1028
   compRefuse("a probing move");
   if (!xyFirst(properties.StartX, properties.StartY, properties.StartZ, true)) return;  // #1633: refused - the move is not written
@@ -1192,6 +1405,7 @@ function onProbeRetreat() {
 // stops the program instead of the stylus being driven into it.
 function onProbeGuard() {
   startPreamble();
+  if (!uprightFor(properties, "probe move")) return;  // #1984: probing is upright (A0 on a 4th axis)
   probeSeat();               // #1028
   compRefuse("a protected probe move");
   if (!xyFirst(properties.StartX, properties.StartY, properties.StartZ, true)) return;  // #1633: refused - the move is not written
