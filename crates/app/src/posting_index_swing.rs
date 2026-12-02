@@ -306,13 +306,29 @@ pub(super) fn index_swing_problems(world: &World) -> Vec<String> {
     let mut out = Vec::new();
     let mut last_tool: Option<String> = None;
     let mut last_setup: Option<Option<String>> = None;
+    // A stop or a trip home between two ops - the op's own, or the
+    // re-clamp stop at a setup change (#1532, the default) - leaves the
+    // table where the operator or the post put it: the post restates A
+    // after every section boundary for that reason (#1984). The change
+    // after one finds the table in any pose: the whole sweep, as the
+    // first op's does. Stops that cannot be read count as stops.
+    let afters = crate::program_entry::posted_afters(world, &ops, |e| {
+        model::operation_of(world, e)
+            .is_some_and(|op| crate::setup_post_options::of(world, op.setup.as_deref()).skip_stops)
+    })
+    .and_then(|mut a| super::setup_change::fold(world, &ops, &mut a, false).map(|_| a));
+    let stops_after =
+        |name: &str| afters.as_ref().map_or(true, |a| a.get(name).is_some_and(|x| *x != crate::post::AfterOperation::None));
+    let mut last_name: Option<String> = None;
     for (name, e) in ops {
+        let after_stop = last_name.replace(name.clone()).is_some_and(|p| stops_after(&p));
         let Some(op) = model::operation_of(world, &e) else { continue };
         // A tool change comes before each op whose tool is not the last op's.
         let changed = last_tool.as_deref() != Some(op.tool.as_str());
         last_tool = Some(op.tool.clone());
         // ...with the table where the last op's setup turned it (None: the first op).
         let left_in = last_setup.replace(op.setup.clone());
+        let left_in = if after_stop { None } else { left_in };
         let Some(m) = crate::machine::of_setup(world, op.setup.as_deref()).1 else { continue };
         let (letter, line, nose, stacked) = match verdict(&m) {
             None => continue,
@@ -451,8 +467,9 @@ pub(super) fn index_swing_problems(world: &World) -> Vec<String> {
                 None => (
                     swept,
                     format!(
-                        "sweep {swept:.3} mm{}",
-                        if stacked { " (from the WCS origin: more than one rotary turns the work)" } else { "" }
+                        "sweep {swept:.3} mm{}{}",
+                        if stacked { " (from the WCS origin: more than one rotary turns the work)" } else { "" },
+                        if after_stop { " (after a stop: the table may have moved)" } else { "" }
                     ),
                 ),
             };

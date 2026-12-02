@@ -11,14 +11,16 @@
 //! Provenance: our own tests over a made-up A B trunnion mill (round
 //! numbers, no real machine's data) and a made-up block of stock.
 
-use camcraft_app::commands::{AddTool, CreateOperation, CreateSetup, GenerateOperation, History, LoadMachine, SetStock};
+use camcraft_app::commands::{
+    AddTool, CreateOperation, CreateSetup, GenerateOperation, History, LoadMachine, SetPostOptions, SetStock,
+};
 use camcraft_app::geo2d::Point2;
 use camcraft_app::geometry::Point3;
 use camcraft_app::machine::parse_mch;
 use camcraft_app::machining3d::Entry3D;
 use camcraft_app::operation::{Height, OpParams, SrcRef};
-use camcraft_app::posting::{index_swing::MARGIN_MM, verification_gate};
-use camcraft_app::schema::Location;
+use camcraft_app::posting::{index_swing::MARGIN_MM, post_options, verification_gate};
+use camcraft_app::schema::{BetweenSetups, Location, PostOptions};
 use camcraft_app::stock::StockShape;
 use camcraft_app::tools::catalog;
 use flecs_ecs::prelude::World;
@@ -131,6 +133,12 @@ fn two_setups(h1: f64, h2: f64) -> World {
     world
 }
 
+/// Run straight on at the setup change: no re-clamp stop between them.
+fn run_on(world: &World) {
+    let next = PostOptions { between_setups: BetweenSetups::Continue, ..post_options(world) };
+    History::default().execute(world, SetPostOptions::new(world, next).expect("between setups"));
+}
+
 fn change_lines(world: &World) -> Vec<String> {
     verification_gate(world).into_iter().filter(|p| p.contains("tool change")).collect()
 }
@@ -192,15 +200,35 @@ fn a_change_is_judged_where_the_last_op_left_the_table() {
     // EM1's tip hangs 400 - 100 - 150 = 150 above the pivot at its change.
     // After Setup1's 50 mm block it clears by 100, though Setup2's 150 mm
     // block sweeps 165.8.
+    // Running straight on: no stop lets the table move before the change.
     let world = two_setups(50.0, 150.0);
+    run_on(&world);
     assert!(verification_gate(&world).is_empty(), "{:?}", verification_gate(&world));
     // After Setup1's 150 mm block it clears by nothing, though Setup2's
     // 50 mm block sweeps only 86.6.
     let world = two_setups(150.0, 50.0);
+    run_on(&world);
     let lines = verification_gate(&world);
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(lines[0].starts_with("OP1: the tool change to EM1"), "{}", lines[0]);
     assert!(lines[0].contains("stand 150.000 mm above it as setup Setup1 holds them, a clearance of 0.000 mm"), "{}", lines[0]);
+}
+
+#[test]
+fn a_change_after_a_stop_is_judged_on_the_whole_sweep() {
+    // The re-clamp stop at the setup change (the default) lets the
+    // operator move the table: EM1's change is judged on Setup2's whole
+    // sweep, 150 against 165.8, though Setup1's 50 mm block left it 100
+    // clear.
+    let world = two_setups(50.0, 150.0);
+    let lines = change_lines(&world);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].starts_with("OP1: the tool change to EM1"), "{}", lines[0]);
+    assert!(lines[0].contains(&format!("sweep {:.3} mm", sweep(150.0))), "{}", lines[0]);
+    assert!(lines[0].contains("(after a stop: the table may have moved)"), "{}", lines[0]);
+    // Running straight on, the table stays where Setup1 left it.
+    run_on(&world);
+    assert!(change_lines(&world).is_empty(), "{:?}", change_lines(&world));
 }
 
 #[test]
