@@ -820,9 +820,9 @@ function trunWords(R) {
   var u = tVec(tMul(tRot(kA, -phiA), R), kA);           // what is left turns about kB
   var phiB = Math.atan2(tDot(tCross(kA, u), kB), tDot(kA, u));
   var back = tMul(tRot(kA, phiA), tRot(kB, phiB));
-  var tr = 0;                                           // the angle between back and R
-  for (var i = 0; i < 9; i++) tr += back[i] * R[i];
-  var miss = Math.acos(Math.max(-1, Math.min(1, (tr - 1) / 2))) * r2d;
+  var d2 = 0;                                           // the angle between back and R: |back - R|^2 = 8 sin^2(miss/2),
+  for (var i = 0; i < 9; i++) d2 += (back[i] - R[i]) * (back[i] - R[i]);   // as acos of the trace R's 9-decimal words read up to 0.002
+  var miss = 2 * Math.asin(Math.min(1, Math.sqrt(d2 / 8))) * r2d;
   if (!(miss <= TRUN_DEG)) {
     return "the A tilt and the B platter cannot make this turn - the nearest they come misses it by " + trimNum(miss.toFixed(3)) + " degrees";
   }

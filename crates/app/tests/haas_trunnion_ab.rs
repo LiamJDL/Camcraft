@@ -296,6 +296,34 @@ fn a_turn_the_trunnion_cannot_make_is_refused() {
     refused(&out, "the A tilt and the B platter cannot make this turn");
 }
 
+/// Every turn the trunnion makes posts, whatever its angles. The part turn
+/// reaches the post as 9-decimal words, so the turn read back from A and B
+/// misses them by the rounding alone (about 1e-8 degrees); read as acos of
+/// the trace, that rounding came out at up to 0.002 degrees and refused
+/// about a third of these turns past the 0.001 the post allows.
+#[test]
+fn every_turn_the_trunnion_makes_posts_from_its_rounded_words() {
+    let mut setups = Vec::new();
+    for i in -109..110 {
+        for b in [0.0, 90.0, -45.0, 137.0] {
+            setups.push(turned(mul(rx(f64::from(i) + 0.2867), rz(b))));
+        }
+    }
+    let out = post(&mch("table_rh"), &stream(&setups), index_opts("index"));
+    assert!(out.warnings.is_empty(), "{} refused, the first: {:?}", out.warnings.len(), out.warnings.first());
+}
+
+/// The allowance still bites: a turn tipped about Y, which the A tilt and
+/// the B platter cannot make, is refused past 0.001 degrees and posts under.
+#[test]
+fn a_turn_a_little_off_the_trunnion_is_refused_past_the_allowance() {
+    let off = |deg: f64| turned(mul(ry(deg), mul(rx(30.0), rz(90.0))));
+    let out = post(&mch("table_rh"), &stream(&[off(0.003)]), index_opts("index"));
+    refused(&out, "the A tilt and the B platter cannot make this turn");
+    let out = post(&mch("table_rh"), &stream(&[off(0.0005)]), index_opts("index"));
+    assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+}
+
 #[test]
 fn an_a_past_travel_is_refused() {
     let out = post(&mch("table_rh"), &stream(&[turned(rx(150.0))]), index_opts("index"));
