@@ -1363,8 +1363,17 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
             // Adaptive, off the shell (whose rings the method never
             // replaces). Its loops are not planned from the air.
             let troch = matches!(strategy, PocketStrategy::Adaptive) && !*shell && *method == machining2d::AdaptiveMethod::Trochoidal;
-            let air = matches!(strategy, PocketStrategy::Adaptive) && !*shell && !*rest_rough && !troch;
-            let region = super::open_side::open_footprint(region, source_built, frame.is_some(), &src, &neighbour_parts, stock_region.as_ref(), d * 0.5, air)?;
+            // A tool that is not centre-cutting (an indexable face mill)
+            // on rings started Outside takes the same band: each level's
+            // start ring runs in the air past the stock edge and the level
+            // is entered there, never by a plunge or ramp into the stock.
+            let rings_air = matches!(strategy, PocketStrategy::OffsetRings | PocketStrategy::Waterline)
+                && *pass_start == machining2d::PassStart::Outside
+                && !tool.center_cutting
+                && !*shell
+                && !*rest_rough;
+            let air = (matches!(strategy, PocketStrategy::Adaptive) && !*shell && !*rest_rough && !troch) || rings_air;
+            let region = super::open_side::open_footprint(region, source_built, frame.is_some(), &src, &neighbour_parts, stock_region.as_ref(), d * 0.5, air, *stock_to_leave)?;
             let air_stock = if air && source_built && matches!(src, SrcRef::Entity(_)) { stock_region.as_ref() } else { None };
             // #4739: each level's fit is judged by the tip the verify trusts.
             // #4976: and by its flute length, where the tip's arc ends.
@@ -2386,7 +2395,7 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
                 frame.as_ref(),
             )?;
             // #1950: Multi-Axis Rough keeps the old band (an open choice).
-            let region = super::open_side::open_footprint(region, source_built, frame.is_some(), &src, &neighbour_parts, stock_region.as_ref(), d * 0.5, false)?;
+            let region = super::open_side::open_footprint(region, source_built, frame.is_some(), &src, &neighbour_parts, stock_region.as_ref(), d * 0.5, false, 0.0)?;
             let pp = Pocket3DParams {
                 links: lk,
                 tool_diameter: d,

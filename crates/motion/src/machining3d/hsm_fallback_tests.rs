@@ -81,7 +81,7 @@ fn a_refused_level_counts_as_one_rings_fallback() {
     let (notes, hsm, _) = plan(-2.0, None);
     assert!(!hsm, "{notes:?}");
     assert_eq!(crate::machining2d::rings_fallbacks(&notes), 1, "{notes:?}");
-    let kept = ["adaptive: the level is entered by a plunge in the air outside the stock".to_owned()];
+    let kept = [super::AIR_ENTRY.to_owned()];
     assert_eq!(crate::machining2d::rings_fallbacks(&kept), 0);
 }
 
@@ -95,7 +95,8 @@ fn a_developed_level_the_seam_cuts_is_named_by_its_radius() {
     assert!(notes.iter().any(|n| n.starts_with(super::SEAM_RINGS) && n.ends_with(&tag)), "{notes:?}");
 }
 
-/// Issue #2468: the air-entry note must follow the tool entry law.
+/// Issue #2468: the air-entry note must follow the tool entry law - and
+/// the law lets every tool take the air entry, so every tool gets it.
 #[test]
 fn air_entry_note_matches_center_cutting_tool() {
     let pt = |x, y| Point2::new(x, y);
@@ -117,7 +118,7 @@ fn air_entry_note_matches_center_cutting_tool() {
         assert_eq!(path.moves[0].to, Point3::new(0.0, 0.0, p.clearance_z));
         assert!(path.is_chained());
         let notes = path.notes;
-        assert_eq!(notes.iter().any(|n| n == super::AIR_ENTRY), center_cutting,
+        assert!(notes.iter().any(|n| n == super::AIR_ENTRY),
             "air-entry note must match the entry law for center_cutting={center_cutting}: {notes:?}");
     }
 }
