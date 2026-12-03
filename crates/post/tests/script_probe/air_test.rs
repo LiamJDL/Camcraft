@@ -1,5 +1,5 @@
-//! The Haas post's airTest option (Liam 03/12, the ball tracking test on
-//! machine 4: "First we will run a test with nothing in it"): an empty
+//! The Haas post's airTest option (a new program run once with nothing in
+//! the spindle, before anything is cut): an empty
 //! spindle moves X Y Z and A together and nothing cuts. No T.. M6, no G43,
 //! no spindle start and no coolant; M5 before the first move; feeds with the
 //! spindle stopped are posted, G93 where they turn A. A stream made for a
@@ -115,7 +115,7 @@ fn the_command_line_post_states_the_program_number_and_comment() {
     let r = Command::new(env!("CARGO_BIN_EXE_post"))
         .args(["--machine"])
         .arg(repo("assets/machines/haas-vf2-hrt210.mch"))
-        .args(["--units", "mm", "--option", "airTest=true", "--program", "2960", "--comment", "BALL TRACK AIR"])
+        .args(["--units", "mm", "--option", "airTest=true", "--program", "1234", "--comment", "AIR TEST"])
         .arg(repo("assets/posts/haas.cps"))
         .arg(&cnc)
         .arg(&nc)
@@ -124,7 +124,7 @@ fn the_command_line_post_states_the_program_number_and_comment() {
     let program = std::fs::read_to_string(&nc).unwrap_or_default();
     let _ = std::fs::remove_dir_all(&dir);
     assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
-    assert!(program.lines().nth(1) == Some("O02960 (BALL TRACK AIR)"), "{program}");
+    assert!(program.lines().nth(1) == Some("O01234 (AIR TEST)"), "{program}");
     let bad = Command::new(env!("CARGO_BIN_EXE_post")).args(["--program", "two", "a", "b", "c"]).output().expect("run post");
     assert!(!bad.status.success() && String::from_utf8_lossy(&bad.stderr).contains("whole number"));
 }

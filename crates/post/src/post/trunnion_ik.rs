@@ -23,6 +23,12 @@
 //! pose and its C winding; after a 3-axis pose, the move into the section is
 //! subdivided from there. After a tilted pose that the pass did not solve,
 //! the machine pose is not known, and the section is refused.
+//!
+//! A script that declares `trunnionIndexAtSectionStart = true` indexes to
+//! every section's first move itself (lift, turn, approach). The pass then
+//! starts each section at that move, linked from nowhere, and only a pose
+//! the pass solved seeds the solver's winding: a section may follow one
+//! whose part turn the post indexed, which ends in its own turned frame.
 
 use std::collections::BTreeMap;
 
@@ -49,6 +55,9 @@ pub const INVERSE_TIME_FEED: &str = "InverseTimeFeed";
 /// The script manifest flag that opts in.
 pub const MANIFEST: &str = "trunnionInverseKinematics";
 
+/// The script flag that says it indexes to each section's first move.
+pub const INDEX_AT_START: &str = "trunnionIndexAtSectionStart";
+
 /// Extra script properties for each returned record (same index).
 pub type Extra = Vec<Option<BTreeMap<String, Value>>>;
 
@@ -72,6 +81,8 @@ pub fn apply(records: Vec<Record>, mch: &Value, script: &mut Script) -> Result<(
         return Ok((records, Vec::new()));
     }
     let machine = machine_of(mch).map_err(PostError::Refused)?;
+    let src = format!("typeof {INDEX_AT_START} !== 'undefined' && {INDEX_AT_START} === true");
+    let index_at_start = is_true(&script.eval_src(&src)?);
     let mut out = Vec::with_capacity(records.len());
     let mut extra = Vec::with_capacity(records.len());
     let mut start = None;
@@ -80,7 +91,7 @@ pub fn apply(records: Vec<Record>, mch: &Value, script: &mut Script) -> Result<(
         let chunk = records.get(a..b).unwrap_or(&[]);
         work_origin(chunk, &mut origin, sim)?;
         let end = if sim {
-            section(chunk, &machine, start, &mut out, &mut extra)?
+            section(chunk, &machine, start, index_at_start, &mut out, &mut extra)?
         } else {
             out.extend(chunk.iter().cloned());
             extra.resize(out.len(), None);
@@ -218,6 +229,7 @@ fn section(
     chunk: &[Record],
     machine: &Machine,
     start: Option<Start>,
+    index_at_start: bool,
     out: &mut Vec<Record>,
     extra: &mut Extra,
 ) -> Result<Option<Start>, PostError> {
@@ -239,7 +251,12 @@ fn section(
         }
     }
     let (cfg, limits) = ac_trunnion(machine, &ov).map_err(refuse)?;
-    let (seed, mut prev) = entry(start, &cfg).map_err(refuse)?;
+    let (seed, mut prev) = match (index_at_start, start) {
+        // The post lifts, turns and approaches the first move itself.
+        (true, Some(Start::Solved { .. })) => (entry(start, &cfg).map_err(refuse)?.0, None),
+        (true, _) => (None, None),
+        (false, _) => entry(start, &cfg).map_err(refuse)?,
+    };
     let mut path = Vec::new();
     // For each record of the chunk: the index of its path move, if any.
     let mut slot = vec![None; chunk.len()];
