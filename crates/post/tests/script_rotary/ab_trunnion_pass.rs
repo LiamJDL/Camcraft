@@ -191,3 +191,45 @@ fn haas_refuses_a_solved_section_off_the_streams_origin() {
     let err = engine::run_with(HAAS, &trunnion("B", "tool_rh"), &text, &json!({ "Units": "mm" })).expect_err("refused");
     assert!(err.to_string().contains("work offset origin"), "{err}");
 }
+
+#[test]
+fn haas_writes_a_solved_rapid_z_first_going_up_and_xy_first_going_down() {
+    // A and B held through both rapids, the table tilted: a move along the
+    // part's own axes moves machine X Y and Z together, which one G0 would
+    // not run on a straight line (each axis at the same speed, Haas
+    // 96-8000). Up: Z, then X Y. Down: X Y, then Z.
+    let pose = [0.0, 20.0, 0.0];
+    let w = |p: [f64; 3]| {
+        let m = |v: f64| (v * 1000.0).round() as i64;
+        format!("X {} Y {} Z {} A {} B {} C {}", m(p[0]), m(p[1]), m(p[2]), m(pose[0]), m(pose[1]), m(pose[2]))
+    };
+    let text = format!(
+        "; HSMW-CNC v1\nPARAM OperationName S5\nPARAM SectionMode simultaneous 5-axis\nTOOL 1 BALL6\nPARAM SpindleSpeed 8000\nSECTION\n\
+         Rapid {}\nFeed {} F 500000\nRapid {}\nRapid {}\nFeed {} F 500000\nENDSECTION\n",
+        w([10.0, 5.0, 30.0]),
+        w([10.0, 5.0, 2.0]),
+        w([10.0, 5.0, 30.0]),
+        w([30.0, 0.0, 6.0]),
+        w([30.0, 0.0, 2.0])
+    );
+    let m = trunnion("B", "tool_rh");
+    let want = solved(&m, &text);
+    let kinds: Vec<bool> = want.iter().map(|s| s.0).collect();
+    assert_eq!(kinds, [true, false, true, true, false], "one solved record per stream move: {want:?}");
+    let (cut, up, down) = (want[1].1, want[2].1, want[3].1);
+    assert!(up[2] > cut[2] + 1.0 && down[2] < up[2] - 1.0, "the rapids rise, then fall: {want:?}");
+    for (from, to) in [(cut, up), (up, down)] {
+        assert!((to[0] - from[0]).abs() > 1.0 || (to[1] - from[1]).abs() > 1.0, "each rapid moves X or Y too: {want:?}");
+    }
+    let out = engine::run_with(HAAS, &m, &text, &json!({ "Units": "mm" })).expect("posts");
+    let b = blocks(&out.program);
+    let first = b.iter().position(|w| w.iter().any(|t| t == "G1")).expect("a feed");
+    let next = first + 1 + b[first + 1..].iter().position(|w| w.iter().any(|t| t == "G1")).expect("a second feed");
+    let g0: Vec<&Vec<String>> = b[first + 1..next].iter().filter(|w| w[0] == "G0").collect();
+    let near = |w: &[String], c: char, v: f64| num(w, c).is_some_and(|x| (x - v).abs() <= 0.0006);
+    let z_only = |w: &[String], z: f64| w.len() == 2 && near(w, 'Z', z);
+    let xy_only = |w: &[String], p: [f64; 5]| w.len() == 3 && near(w, 'X', p[0]) && near(w, 'Y', p[1]);
+    assert_eq!(g0.len(), 4, "{}", out.program);
+    assert!(z_only(g0[0], up[2]) && xy_only(g0[1], up), "up: Z first, then X Y\n{}", out.program);
+    assert!(xy_only(g0[2], down) && z_only(g0[3], down[2]), "down: X Y first, then Z\n{}", out.program);
+}

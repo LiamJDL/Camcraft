@@ -907,7 +907,10 @@ function trunTurn(words) {
 //   the safe Z, A and B in one block, X Y, then Z;
 // - a feed is G93 G1 X Y Z A B F, its F floored (g93F: it only slows),
 //   and G94 ends the section (rotaryBrake: M11 M13 before, M10 M12 after);
-// - a rapid that holds A and B is a G0.
+// - a rapid that holds A and B goes Z first when it rises and X Y first
+//   when it falls (#1633's order; the spindle stays vertical), never one
+//   G0 X Y Z: the classic moves each axis at the same speed and they
+//   finish apart, off the solved line (Haas 96-8000 rev V, G00).
 // Refused, the whole post (thrown, never a program with the motion left
 // out): a machine with no A along X carrying B along Z; a rapid that
 // turns A or B mid-section (a G0 lets each axis arrive in its own time,
@@ -915,6 +918,7 @@ function trunTurn(words) {
 // offset (WcsFlip, WcsRotation control, OriginX/Y/Z), which the pass's
 // machine X Y Z do not take.
 var trunnionInverseKinematics = true;
+var solvedAt = null;  // the last solved block's X, Y and Z words and its Z: a rapid's order reads it
 function solvedMove(p) {
   var who = "simultaneous A B move" + inOp() + ": ";
   if (!trunnion()) throw new Error(who + mName() + " has no A along X carrying B along Z, the only trunnion the Haas post writes solved moves for");
@@ -936,13 +940,18 @@ function solvedMove(p) {
     xyUnknown = false;
     aLifted = false;
     tSection = true;
+    solvedAt = [xw, yw, zw, Number(p.Z)];
     return;
   }
   var turns = !tNow || fa(words[0]) !== fa(tNow[0]) || fa(words[1]) !== fa(tNow[1]);
   if (!has(f)) {
     if (turns) throw new Error(who + "a rapid turns A or B - a G0 lets each axis arrive in its own time, off the solved line; state it as a feed");
     g94();
-    block(["G0", xw, yw, zw]);
+    var zMoves = zw !== solvedAt[2], up = zMoves && Number(p.Z) > solvedAt[3];
+    if (up) block(["G0", zw]);
+    if (xw !== solvedAt[0] || yw !== solvedAt[1]) block(["G0", xw, yw]);
+    if (zMoves && !up) block(["G0", zw]);
+    solvedAt = [xw, yw, zw, Number(p.Z)];
     return;
   }
   var word = g93F(f);
@@ -957,6 +966,7 @@ function solvedMove(p) {
   }
   tNow = words;
   tLast = words;
+  solvedAt = [xw, yw, zw, Number(p.Z)];
 }
 
 // The .mch tool-station coolant list carries names + M-codes. A
