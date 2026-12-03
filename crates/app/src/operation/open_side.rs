@@ -56,9 +56,12 @@ pub(super) fn open_footprint(
     machining3d::open_sides(&region, r, &keep_out, stock, band)
 }
 
-/// Issue #1950: the Adaptive air band (the footprint outside the stock
-/// outline, up to `stock_band(r, true)` past it) is cut, so steel that
-/// stands in it is struck. The generator does not route round it: a
+/// Issue #1950: the air band (the footprint outside the stock outline, up
+/// to `stock_band(r, true)` past it) is cut, so steel that stands in it is
+/// struck. The footprint is widened by the stock to leave for the plan
+/// (`open_footprint`); the cutter reaches that less the leave, and that
+/// is what is judged. `rings`: the band is the one of a tool that is not
+/// centre-cutting on rings started Outside, not the Adaptive's. The generator does not route round it: a
 /// fixture box that meets the band in XY and stands above the op's
 /// bottom refuses the op by name, before the post. The machine table is
 /// not judged here (it stands under the whole stock; the post gate's
@@ -69,11 +72,14 @@ pub(super) fn air_band_refusal(
     stock: &Region,
     fixtures: &[(&str, &crate::fixture::FixtureBox)],
     bottom_z: f64,
+    leave: f64,
+    rings: bool,
 ) -> Result<(), GenError> {
     if fixtures.is_empty() {
         return Ok(());
     }
-    let band = footprint.difference(stock)?;
+    let reach = if leave.is_finite() && leave > 0.0 { footprint.offset(-leave)? } else { footprint.clone() };
+    let band = reach.difference(stock)?;
     if band.is_empty() {
         return Ok(());
     }
@@ -85,7 +91,7 @@ pub(super) fn air_band_refusal(
         let (x0, x1) = (b.min.x.min(b.max.x) - t, b.max.x.max(b.min.x) + t);
         let (y0, y1) = (b.min.y.min(b.max.y) - t, b.max.y.max(b.min.y) + t);
         if ![x0, x1, y0, y1].iter().all(|v| v.is_finite()) {
-            return Err(GenError::Invalid(format!("the fixture '{name}' has a box that cannot be read, so the Adaptive air band cannot be judged against it")));
+            return Err(GenError::Invalid(format!("the fixture '{name}' has a box that cannot be read, so the air band cannot be judged against it")));
         }
         let rect = Region::new(vec![Loop::new(vec![
             Point2::new(x0, y0),
@@ -94,14 +100,19 @@ pub(super) fn air_band_refusal(
             Point2::new(x0, y1),
         ])?])?;
         if !band.intersect(&rect)?.is_empty() {
-            return Err(GenError::Invalid(format!("{AIR_BAND_FIXTURE} '{name}' - move the fixture out of that band, or select the Offset rings strategy")));
+            let (who, way) = if rings {
+                ("a tool that is not centre-cutting, on rings started Outside,", "use a centre-cutting tool, or set Pass start to Inside or Auto")
+            } else {
+                ("the Adaptive strategy", "select the Offset rings strategy")
+            };
+            return Err(GenError::Invalid(format!("{who} {AIR_BAND_FIXTURE} '{name}' - move the fixture out of that band, or {way}")));
         }
     }
     Ok(())
 }
 
-/// The named refusal of [`air_band_refusal`].
-pub const AIR_BAND_FIXTURE: &str = "the Adaptive strategy cuts the stock ring from the air up to 2 tool radii past the stock side, and that band meets the fixture";
+/// The named refusal of [`air_band_refusal`], after the plan that made the band.
+pub const AIR_BAND_FIXTURE: &str = "cuts the stock ring from the air up to 2 tool radii past the stock side, and that band meets the fixture";
 
 /// The XY growth of a fixture box for [`air_band_refusal`] (mm): steel
 /// contact is contact.

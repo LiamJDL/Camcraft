@@ -14,6 +14,7 @@
 //! (hsm, ladder, descent, reentry).
 
 use camcraft_app::commands::{AddTool, CreateOperation, GenerateOperation, History, ImportModel, SetStock, TagFixture};
+use camcraft_app::geo2d::Point2;
 use camcraft_app::geometry::{cube, Point3};
 use camcraft_app::links::Links;
 use camcraft_app::machining2d::{PassStart, PocketStrategy};
@@ -21,6 +22,7 @@ use camcraft_app::cl::MoveKind;
 use camcraft_app::machining3d::Entry3D;
 use camcraft_app::model;
 use camcraft_app::operation::{Height, OpParams, SrcRef};
+use camcraft_app::path_picks::PathPick;
 use camcraft_app::posting;
 use camcraft_app::schema::Location;
 use camcraft_app::stock::StockShape;
@@ -377,4 +379,54 @@ fn a_join_never_crosses_a_restarted_passs_link() {
     }
     let (_, warns) = generated(&world, &mut h, FM, params).expect("generate");
     assert!(warns.is_empty(), "{warns:?}");
+}
+
+/// #5173 review: a start pick seats each level's start off the plan's air
+/// point. Here the setup's other part keeps the band off the stock's +X
+/// side, and the pick at (10.7, 0) puts the start 4.3 mm inside the stock
+/// side. The face mill may not plunge there: it helixes in, and the note
+/// does not say the level is entered from the air.
+#[test]
+fn a_start_pick_in_the_stock_takes_no_air_entry() {
+    for strategy in [PocketStrategy::OffsetRings, PocketStrategy::Waterline] {
+        let what = format!("{strategy:?}");
+        let (world, mut h) = world_with_part();
+        add_face_mill(&world, &mut h);
+        h.execute(&world, ImportModel::from_mesh("neighbour", cube(Point3::new(16.0, -4.0, 0.0), Point3::new(30.0, 4.0, 40.0))));
+        let mut p = rough(strategy, Entry3D::Plunge, PassStart::Outside, 0.3);
+        if let OpParams::Pocket3D { picks, .. } = &mut p {
+            picks.start = vec![PathPick::xy(Point2::new(10.7, 0.0))];
+        }
+        let (path, _) = generated(&world, &mut h, FM, p).unwrap_or_else(|e| panic!("{what}: {e}"));
+        assert!(!path.notes.iter().any(|n| n == camcraft_app::machining3d::AIR_ENTRY), "{what}: {:?}", path.notes);
+        let plunges: Vec<_> = path.moves.iter().filter(|m| m.kind == MoveKind::Plunge && m.to.z < STOCK_TOP - 1e-6).collect();
+        for m in &plunges {
+            assert!(clear_of_stock(m.to.x, m.to.y), "{what}: a plunge into the stock at ({:.3}, {:.3}): {m:?}", m.to.x, m.to.y);
+        }
+    }
+}
+
+/// #5173 review: the band is widened by the stock to leave for the plan,
+/// but the cutter reaches only 2 radii past the stock side. Steel put
+/// 0.15 mm past that reach before generation does not refuse a rings op
+/// with a leave; steel in the reach refuses it with a remedy for rings.
+#[test]
+fn a_clamp_past_the_reach_does_not_refuse_a_rings_op_with_a_leave() {
+    let (world, mut h) = world_with_part();
+    add_face_mill(&world, &mut h);
+    add_steel(&world, &mut h, 2.0 * R + 0.15);
+    let op = rough(PocketStrategy::OffsetRings, Entry3D::Plunge, PassStart::Outside, 0.3);
+    let (path, warns) = generated(&world, &mut h, FM, op).expect("steel past the reach does not refuse the op");
+    assert!(path.notes.iter().any(|n| n == camcraft_app::machining3d::AIR_ENTRY), "{:?}", path.notes);
+    assert!(warns.is_empty(), "{warns:?}");
+    let problems = posting::verification_gate(&world);
+    assert!(!problems.iter().any(|p| p.contains("strikes a fixture")), "{problems:?}");
+
+    let (world, mut h) = world_with_part();
+    add_face_mill(&world, &mut h);
+    add_steel(&world, &mut h, GAP);
+    let op = rough(PocketStrategy::OffsetRings, Entry3D::Plunge, PassStart::Outside, 0.3);
+    let why = generated(&world, &mut h, FM, op).expect_err("steel in the reach refuses the op");
+    assert!(why.contains(camcraft_app::operation::AIR_BAND_FIXTURE) && why.contains("'clamp'"), "{why}");
+    assert!(why.contains("centre-cutting tool") && !why.contains("Adaptive"), "{why}");
 }
