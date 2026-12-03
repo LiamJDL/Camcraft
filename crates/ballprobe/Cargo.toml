@@ -1,0 +1,6 @@
+[package]
+name = "camcraft-ballprobe"
+description = "Rotary-axis calibration from a probed reference ball: sphere fit from touches, A and A-with-B pivot fits, station planning, fresh checks of a frozen model. Dependency-free numerics; no motion, NC or I/O."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true

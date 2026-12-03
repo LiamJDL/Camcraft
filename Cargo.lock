@@ -782,6 +782,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "camcraft-ballprobe"
+version = "0.29.0"
+
+[[package]]
 name = "camcraft-cl"
 version = "0.29.0"
 dependencies = [
