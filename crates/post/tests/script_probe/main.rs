@@ -17,4 +17,5 @@ mod probe_report;
 mod probe_rotated_wcs;
 mod probe_spindle;
 mod probe_spindle_stop;
+mod probe_stale_result; // a result from a refused touch, or onto the trunnion pivot, is refused
 mod probe_tormach;

@@ -1374,7 +1374,7 @@ function endPreamble() {
 }
 
 function onSection() { seatKnown = false; startPreamble(); }
-function onSectionEnd() { endPreamble(); hopZ = null; clearZ = null; tTurn = null; tShift = null; }  // #1028, #1633: the next section states its own planes
+function onSectionEnd() { endPreamble(); hopZ = null; clearZ = null; tTurn = null; tShift = null; probeKept = {}; }  // #1028, #1633: the next section states its own planes
 
 // ------------------------------------------------------------- motions
 // While a canned-cycle group is open its expanded hole chain is the
@@ -1777,6 +1777,11 @@ function onCycle() {
 // the written correction is the physical one. Nothing here is
 // inversion-aware; inverted_probe runs it on a simulated inverted machine.
 var probeBase = 100;
+// The touches this section wrote, by measure. #100.. keep their values
+// through power off (Haas Mill Operator's Manual 96-8000 rev V), so a
+// result that reads a touch refused above would read an old trip and
+// could write a work offset from it. Such a result is refused instead.
+var probeKept = {};
 function axisIx(a) { return a === "X" ? 0 : (a === "Y" ? 1 : 2); }
 function travelAxis(p) {  // where the target and the nominal trip differ most
   var d = [Math.abs(p.X - p.ExpectX), Math.abs(p.Y - p.ExpectY), Math.abs(p.Z - p.ExpectZ)];
@@ -1803,6 +1808,7 @@ function onProbeMove() {
     block(["#" + b + "=#5061"]);
     block(["#" + (b + 1) + "=#5062"]);
     block(["#" + (b + 2) + "=#5063"]);
+    probeKept[p.Measure] = true;
   }
 }
 function onProbeRetreat() {
@@ -1838,6 +1844,12 @@ function onProbeResult() {
   var org = [orgX, orgY, orgZ];
   var axes = p.Axes || [];
   var dev = 190;  // #190.. hold each axis's deviation, found - expected
+  for (var q = 0; q < axes.length; q++) {
+    for (var r = 0; r < axes[q].Measures.length; r++) {
+      var m = axes[q].Measures[r];
+      if (!probeKept[m]) throw new Error("probe: the result" + inOp() + " reads touch " + m + ", which was not written (refused above) - #" + (probeBase + 3 * m) + ".. hold an old trip, so nothing is set or checked from it");
+    }
+  }
   for (var i = 0; i < axes.length; i++) {
     var a = axes[i];
     var ai = axisIx(a.Axis);
@@ -1852,6 +1864,11 @@ function onProbeResult() {
     block(["IF[ABS[#" + (dev + i) + "]GT" + fn(p.Tolerance) + "]THEN#3000=1(PROBE " + a.Axis + " OUT OF TOLERANCE)"]);
   }
   if (has(p.SetWorkOffset) && p.SetWorkOffset >= 0) {
+    // With trunnionSetups index one offset sits on the A B pivot for every
+    // setup. A part off its place on the platter reads off by a different
+    // amount at each turn, so a correction measured at one turn moves the
+    // others wrong: no offset is set, the result is only checked.
+    if (trunnion() && optStr("trunnionSetups", "refuse") === "index") throw new Error("probe: " + mName() + " holds one work offset on the A B pivot for every setup (trunnionSetups index) - a correction measured at one turn is wrong at another, so the result sets no offset; probe with no offset to set and check #190..");
     // #5221 + 20 x (n - 1) are G54..G59's own; a G154 offset's are #14001.. (the stream sets G54..G59 only).
     if (wcsIndex > 6) throw new Error("probe: a result measured in a G154 work offset is not built - probe in G54-G59");
     var act = 5221 + 20 * (wcsIndex - 1);
