@@ -918,6 +918,9 @@ function trunTurn(words) {
 // offset (WcsFlip, WcsRotation control, OriginX/Y/Z), which the pass's
 // machine X Y Z do not take.
 var trunnionInverseKinematics = true;
+// ... so the pass starts each section at its first move, linked from nowhere: a solved section may follow a
+// turned setup's section (trunnionSetups index), whose moves end in that setup's own turned frame.
+var trunnionIndexAtSectionStart = true;
 var solvedAt = null;  // the last solved block's X, Y and Z words and its Z: a rapid's order reads it
 function solvedMove(p) {
   var who = "simultaneous A B move" + inOp() + ": ";
