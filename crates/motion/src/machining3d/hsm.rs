@@ -159,7 +159,7 @@ pub(super) fn plan_level(
         // ring stands off the stock, so the level is entered from the air,
         // as the Adaptive air plan is.
         let passes = side_rings(b, center, p, p.strategy, &side, z)?;
-        let air_entry = air_start(b, stock, seam, &passes, p.tool_diameter * 0.5);
+        let air_entry = air_start(stock, seam, &passes, p.tool_diameter * 0.5);
         return Ok(LevelPlan { air_entry, ..LevelPlan::rings(passes, p.helix_radius) });
     }
     if rest || shell {
@@ -250,7 +250,7 @@ pub(super) fn plan_level(
             None => b.note(format!("Z {z:.3}: {n}")),
         }
     }
-    let air_entry = air_start(b, stock, seam, &passes, p.tool_diameter * 0.5);
+    let air_entry = air_start(stock, seam, &passes, p.tool_diameter * 0.5);
     Ok(LevelPlan { passes, joins, arcs: Some(runs), helix_r, hsm: true, air_entry })
 }
 
@@ -259,8 +259,16 @@ pub(super) fn plan_level(
 /// clear of the stock outline (a prism: clear at every height). That
 /// plunge bores into nothing, so every tool takes it - one that is not
 /// centre-cutting too. Else the ladder's own entry law, as before.
-fn air_start(b: &mut PathBuilder, stock: Option<&Region>, seam: Option<&Seam>, passes: &[Vec<Point2>], r: f64) -> bool {
-    let air = seam.is_none() && stock.is_some_and(|s| passes.first().and_then(|w| w.first()).is_some_and(|&e| in_air(s, e, r)));
+fn air_start(stock: Option<&Region>, seam: Option<&Seam>, passes: &[Vec<Point2>], r: f64) -> bool {
+    seam.is_none() && stock.is_some_and(|s| passes.first().and_then(|w| w.first()).is_some_and(|&e| in_air(s, e, r)))
+}
+
+/// Whether the level is entered from the air at `entry`, the point where
+/// the tool goes down: the plan's air entry (`planned`), proved again
+/// there. The picks (`level_seam::seat_plan`) can move the start off the
+/// plan's own air point and into the stock. Says [`AIR_ENTRY`] when true.
+pub(super) fn air_at(b: &mut PathBuilder, planned: bool, stock: Option<&Region>, entry: Point2, r: f64) -> bool {
+    let air = planned && stock.is_some_and(|s| in_air(s, entry, r));
     if air {
         b.note_once(AIR_ENTRY);
     }

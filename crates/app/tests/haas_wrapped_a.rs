@@ -5,8 +5,11 @@
 //!   over its time in minutes (Haas Mill Operator's Manual 96-8000 rev V,
 //!   G93: "the F code value, when divided into 60, is the number of
 //!   seconds that the motion takes to complete");
-//! - that time is the longer of the tip's path relative to the part at the
-//!   programmed feed and the turn at the machine's stated A rate;
+//! - that time is the longest of the tip's path relative to the part at the
+//!   programmed feed, the turn at the machine's stated A rate and the X Y Z
+//!   the block prints at the machine's linear feed;
+//! - each move is split until the path its printed words run stays within
+//!   the post's tolerance of the segment;
 //! - a rapid that turns A is a G93 G1 at the machine's linear feed, never
 //!   a G0 (the same manual: in rapid "the axes will arrive at the
 //!   programmed position at different times");
@@ -524,5 +527,63 @@ fn posted_trajectory_length_obeys_the_feed_even_for_coincident_world_endpoints()
             }
             assert!(checked > 0, "no turning feed: {}", out.program);
         }
+    }
+}
+
+/// A point of the part held under the tool while A turns 10 degrees,
+/// `r` off the axis: the tip's own path is nil, so the A rate alone
+/// would time each block, while the printed Y and Z sweep a chord round
+/// the axis.
+fn held_point_stream(r: f64) -> String {
+    let (s, c) = 10f64.to_radians().sin_cos();
+    let mut recs = head();
+    let w = vec![
+        mv(MoveKind::Rapid, 0.0, [0.0, 0.0, r + 40.0], None),
+        mv(MoveKind::Rapid, 0.0, [0.0, 0.0, r + 5.0], None),
+        mv(MoveKind::Plunge, 0.0, [0.0, 0.0, r], Some(200.0)),
+        mv(MoveKind::Feed, 10.0, [0.0, r * s, r * c], Some(600.0)),
+    ];
+    section(&mut recs, "HELD", w);
+    cnc::serialize(&recs)
+}
+
+/// The turning blocks after the plunge onto the held point.
+fn held_turns(nc: &str) -> Vec<&str> {
+    let turns: Vec<&str> =
+        after(nc, "G1 X0. Y0. Z335. F200.")[1..].iter().copied().take_while(|l| l.contains(" A")).collect();
+    assert!(turns.len() >= 2 && turns[0].starts_with("G93 G1 "), "{turns:?}\n{nc}");
+    turns
+}
+
+#[test]
+fn a_turning_block_never_drives_x_y_z_past_the_machines_feed() {
+    // 335 mm off the axis at the A rate, Y would run about 26,000 mm/min.
+    let out = run(&mirrored(), &held_point_stream(335.0));
+    assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+    let mut xyz0 = [0.0, 0.0, 335.0];
+    for l in held_turns(&out.program) {
+        let xyz = [word(l, 'X'), word(l, 'Y'), word(l, 'Z')];
+        let speed = (0..3).map(|i| (xyz[i] - xyz0[i]).powi(2)).sum::<f64>().sqrt() * f_of(l);
+        assert!(speed <= LINEAR_FEED + 1e-9, "X Y Z at {speed} mm/min: {l}\n{}", out.program);
+        xyz0 = xyz;
+    }
+}
+
+#[test]
+fn a_turning_move_holds_its_tolerance_in_the_words_it_prints() {
+    // Split in 16, the held point bows 0.00498 mm unrounded; the printed
+    // words add up to 0.0009 more. The control runs the words.
+    let out = run(&mirrored(), &held_point_stream(335.0));
+    assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+    let (mut xyz0, mut a0) = ([0.0, 0.0, 335.0], 0.0);
+    for l in held_turns(&out.program) {
+        let (xyz, a) = ([word(l, 'X'), word(l, 'Y'), word(l, 'Z')], tool_angle(l));
+        for j in 0..=64 {
+            let u = f64::from(j) / 64.0;
+            let q = world(a0 + (a - a0) * u, std::array::from_fn(|i| xyz0[i] + (xyz[i] - xyz0[i]) * u));
+            let off = (q[0].powi(2) + q[1].powi(2) + (q[2] - 335.0).powi(2)).sqrt();
+            assert!(off <= 0.005, "the tip strays {off} mm at {u} of {l}\n{}", out.program);
+        }
+        (xyz0, a0) = (xyz, a);
     }
 }

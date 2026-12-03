@@ -94,9 +94,7 @@ pub(super) fn feed_down(b: &mut PathBuilder, lvl: &LevelCtx, a: &Ask, xy: Point2
         b.push(MoveKind::Rapid, Point3::new(xy.x, xy.y, hz), None);
     }
     let ap = &lvl.p.links.approach;
-    // An air entry's disc is proved clear of the stock (`a.air`): the
-    // plunge bores into nothing, which the path's own cleared columns
-    // cannot show, so the guard does not judge it.
+    // `a.air`: the disc is proved clear of the stock here (`hsm::air_at`), which the cleared columns cannot show.
     if !a.air {
         plunge_law::guard(b, ap.center_cutting, lvl.p.tool_diameter * 0.5, xy, z_tip, rest_top(lvl, xy, z_tip, top), "a plunge");
     }

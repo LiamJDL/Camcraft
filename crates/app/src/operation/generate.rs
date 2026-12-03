@@ -1445,7 +1445,7 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
             // #1950: steel in the air band refuses the op by name.
             if let Some(st) = air_stock {
                 let named: Vec<_> = fixture_names.iter().map(String::as_str).zip(fixtures.iter()).collect();
-                super::open_side::air_band_refusal(&region, st, &named, pp.bottom_z)?;
+                super::open_side::air_band_refusal(&region, st, &named, pp.bottom_z, *stock_to_leave, rings_air)?;
             }
             // Re-machining (M3.1 D): what the program ahead of this
             // pocket left standing bounds the coarse run, so it cuts

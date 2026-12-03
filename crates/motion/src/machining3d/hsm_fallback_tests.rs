@@ -3,7 +3,7 @@
 //! the plane by its Z - with the planner's reason. Our own regression;
 //! no vendor material consulted.
 
-use super::{Seam, plan_level, rings_tag};
+use super::{Seam, air_at, plan_level, rings_tag};
 use crate::cl::{MoveKind, PathBuilder};
 use crate::entry::Entry3D;
 use crate::geo2d::{Loop, Point2, Region};
@@ -111,6 +111,7 @@ fn air_entry_note_matches_center_cutting_tool() {
         let lp = plan_level(&mut b, &center, &p, -2.0, 1.0, false, false, None, Some(&stock))
             .expect("air-side HSM plan");
         assert!(lp.hsm && lp.air_entry, "fixture must plan an air entry");
+        assert!(air_at(&mut b, lp.air_entry, Some(&stock), lp.passes[0][0], p.tool_diameter * 0.5), "the plan's own start is in the air");
         b.push(MoveKind::Plunge, Point3::new(0.0, 0.0, -2.0), Some(p.plunge_feed));
         let path = b.finish();
         assert_eq!(path.moves[0].kind, MoveKind::Rapid, "air-entry fixture must obey the approach law");
@@ -121,4 +122,22 @@ fn air_entry_note_matches_center_cutting_tool() {
         assert!(notes.iter().any(|n| n == super::AIR_ENTRY),
             "air-entry note must match the entry law for center_cutting={center_cutting}: {notes:?}");
     }
+}
+
+/// #5173: a pick can seat the level's start off the plan's air point. The
+/// air entry is proved again at the seated start, and not said when the
+/// disc there meets the stock.
+#[test]
+fn an_air_entry_is_proved_at_the_seated_start() {
+    let pt = |x, y| Point2::new(x, y);
+    let stock = Region::new(vec![Loop::new(vec![
+        pt(-10.0, -10.0), pt(10.0, -10.0), pt(10.0, 10.0), pt(-10.0, 10.0),
+    ]).expect("stock loop")]).expect("stock region");
+    let mut b = PathBuilder::approached(Point3::new(0.0, 0.0, 10.0));
+    assert!(!air_at(&mut b, true, Some(&stock), pt(8.0, 0.0), 5.0), "a start whose disc meets the stock is no air entry");
+    assert!(!air_at(&mut b, false, Some(&stock), pt(16.0, 0.0), 5.0), "nor is one that the plan did not make");
+    assert!(b.finish().notes.iter().all(|n| n != super::AIR_ENTRY), "and the note is not said");
+    let mut b = PathBuilder::approached(Point3::new(0.0, 0.0, 10.0));
+    assert!(air_at(&mut b, true, Some(&stock), pt(16.0, 0.0), 5.0), "a planned start clear of the stock is");
+    assert!(b.finish().notes.iter().any(|n| n == super::AIR_ENTRY));
 }

@@ -218,9 +218,8 @@ pub(super) fn ladder(
             first_pass,
             prev_z,
             prev_cut: prev_state.as_ref().map(|(q, _)| *q),
-            // #1950: the air entry is proved clear of the stock, so every
-            // tool takes it - one that is not centre-cutting too.
-            air: lp.air_entry,
+            // #1950: every tool takes the air entry, proved at the seated start.
+            air: hsm::air_at(&mut b, lp.air_entry, stock, entry, r),
             restart: false,
         };
         let mut lvl = LevelCtx {

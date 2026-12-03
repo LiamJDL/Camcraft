@@ -22,6 +22,17 @@ solid from the path's own cleared columns, so it reads an air plunge outside
 the stock as solid. The `in_air` proof already shows that the disc is clear
 of the stock prism at every height.
 
+The proof is made where the tool goes down (`hsm::air_at`, in the ladder
+after `level_seam::seat_plan`), not carried from the plan. A start pick can
+move a level's start off the plan's air point and into the stock. That level
+then takes the tool's own entry law (a helix for a tool that is not
+centre-cutting), and the air-entry note is not said for it.
+
+The fixture check of the band (`open_side::air_band_refusal`) judges what the
+cutter reaches: the planning footprint less the leave. Steel just past the
+cutter's reach does not refuse an op with a leave. The refusal names the plan
+that made the band and a remedy that fits that plan.
+
 **Why.** The shop's order for an indexable face mill's entry (the tool is
 not centre-cutting): 1. start in the air, clear of the part, wherever that
 can be done, then feed in sideways; 2. where it cannot, ramp; 3. never
