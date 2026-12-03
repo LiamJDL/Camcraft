@@ -31,7 +31,7 @@ function onLinear() { w("L"); }
 
 /// The AC test trunnion (rtcp false), its platter named `letter`, each
 /// rotary stating `sign`.
-fn trunnion(letter: &str, sign: &str) -> Value {
+pub(crate) fn trunnion(letter: &str, sign: &str) -> Value {
     trunnion_rated(letter, sign, true)
 }
 
@@ -64,12 +64,12 @@ fn haas_text(body: &str) -> String {
 }
 
 /// A word's number: `X12.5` -> 12.5.
-fn num(block: &[String], letter: char) -> Option<f64> {
+pub(crate) fn num(block: &[String], letter: char) -> Option<f64> {
     block.iter().find(|w| w.starts_with(letter)).and_then(|w| w[1..].parse().ok())
 }
 
 /// The program's blocks as words, comments and N numbers dropped.
-fn blocks(program: &str) -> Vec<Vec<String>> {
+pub(crate) fn blocks(program: &str) -> Vec<Vec<String>> {
     program
         .lines()
         .map(|l| {
