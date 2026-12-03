@@ -626,6 +626,8 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
             helix_radius,
             blend_turns, blend_radius,
             picks,
+            finish,
+            finish_feed,
             ..
         } => {
             // Backstop for a committed file that carries Inside on a
@@ -657,6 +659,30 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
                 return Err(GenError::Invalid(format!(
                     "{comp_name} compensation does not ride a 3+2 tilt - choose In computer"
                 )));
+            }
+            // #4303: the finish sequence rides picked closed rings cut in
+            // computer, without tabs; every other form is refused by name.
+            if finish.is_some() {
+                let why = if sketch_contour.is_some() {
+                    Some("a DXF sketch source".to_string())
+                } else if contour_open {
+                    Some("an open boundary".into())
+                } else if !matches!(&src, SrcRef::Selection(_)) {
+                    Some("a whole-model source - pick the closed rings".into())
+                } else if control_comp {
+                    Some(format!("{comp_name} compensation - choose In computer"))
+                } else if *tab_count > 0 {
+                    Some("tabs - set the tab count to 0".into())
+                } else if avoid_spec.as_ref().is_some_and(|s| !s.is_empty()) {
+                    Some("'Do not touch' items".into())
+                } else {
+                    None
+                };
+                if let Some(why) = why {
+                    return Err(GenError::Invalid(format!(
+                        "the finish sequence cuts picked closed rings only, not {why}; turn the finish sequence off"
+                    )));
+                }
             }
             let cp = ContourParams {
                 tool_diameter: d,
@@ -767,9 +793,18 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
                                         && m.ends_with("no safe cutting room remains")
                             )
                     };
+                    if finish.is_some() && !runs.is_empty() {
+                        return Err(GenError::Invalid(
+                            "the finish sequence cuts picked closed rings only, not open runs; turn the finish sequence off".into(),
+                        ));
+                    }
                     let rings = |cp: &ContourParams| {
                         if region.is_empty() {
                             Ok(Toolpath::new(Vec::new()))
+                        } else if let Some(f) = finish {
+                            // #4303: one fresh contour for each radial band.
+                            let part = part_solid.then_some((&m_gen.facets[..], &m_gen.bodies[..]));
+                            machining2d::contour_finish_bands(&region, part, cp, f, *finish_feed)
                         } else if part_solid {
                             // Picked rings of a part: each walked only down
                             // to the floor of the wall it trims - the part
@@ -1347,6 +1382,15 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
                 m_gen,
                 frame.as_ref(),
             )?;
+            // #5184: a selection of faces limits the clearing to the
+            // footprint of the picked faces, inside the area controls'
+            // own region. A selection that cannot limit it is refused
+            // by name - never a silent whole-model clear.
+            let picked_faces = super::finish_picks::limit(finish_picks.take(), &m_gen.facets, "3D Pocket", true)?;
+            let (region, source_built) = match picked_faces.footprint.as_ref() {
+                Some(fp) => (super::finish_picks::keep_region(region, fp)?, false),
+                None => (region, source_built),
+            };
             // #1749: the silhouette's outside is air, so on a whole model
             // the centre rides up to the silhouette edge - an open-sided
             // notch is cleared past its open edge, never left as a ridge
@@ -1510,6 +1554,8 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
             } else {
                 path
             };
+            let mut path = path;
+            path.notes.extend(picked_faces.note);
             (region, path)
         }
         OpParams::Finish3D {
@@ -1599,7 +1645,7 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
             // #4734: picked faces limit the cut - the centre keeps within
             // a tool radius of their footprint, inside the area controls'
             // own area; a pick that cannot limit it is named in a note.
-            let picked = super::finish_picks::limit(finish_picks.take(), &m_gen.facets)?;
+            let picked = super::finish_picks::limit(finish_picks.take(), &m_gen.facets, "3D Finish", false)?;
             let clip = super::finish_clip::within_picks(clip, picked.footprint.as_ref(), d * 0.5)?;
             let clip = super::avoid::finish_centre_area(
                 clip, &region, avoid_spec.as_ref(), &fp, yaw_ctx.as_ref().map(|(yaw, _)| *yaw),
@@ -3807,6 +3853,9 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
                 },
                 turn_stock,
             )?;
+            // #3331: the user's start and exit picks, in the lathe (Z, X) plane.
+            let law = crate::turning::PickLaw { kind: "Chamfering", nose: tool.nose_radius, leave: 0.0, tolerance: *tolerance };
+            let path = crate::turning::with_picks(path, &material.facets, stock_facets.as_deref(), &params.path_picks(), &law)?;
             (region, path)
         }
         OpParams::TaperTurning {
@@ -3846,6 +3895,9 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
                 },
                 turn_stock,
             )?;
+            // #3331: the user's start and exit picks, in the lathe (Z, X) plane.
+            let law = crate::turning::PickLaw { kind: "Taper Turning", nose: tool.nose_radius, leave: 0.0, tolerance: *tolerance };
+            let path = crate::turning::with_picks(path, &material.facets, stock_facets.as_deref(), &params.path_picks(), &law)?;
             (region, path)
         }
         // Multi-pass spends stage B's ladder law verbatim: the same
@@ -3890,6 +3942,9 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
                 },
                 turn_stock,
             )?;
+            // #3331: the user's start and exit picks, in the lathe (Z, X) plane.
+            let law = crate::turning::PickLaw { kind: "Multi-Pass Turning", nose: tool.nose_radius, leave: *stock_to_leave, tolerance: *tolerance };
+            let path = crate::turning::with_picks(path, &material.facets, stock_facets.as_deref(), &params.path_picks(), &law)?;
             (region, path)
         }
         // M5.2 stage E2: form turning. The tool door names the form

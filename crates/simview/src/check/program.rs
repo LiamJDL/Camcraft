@@ -27,7 +27,9 @@ pub struct Section {
     /// G53 move in an offset with no `--wcs`, and the move after it.
     pub skip: Vec<bool>,
     /// The A index (degrees) of an indexed 4th axis while the section ran (#5091), when it
-    /// is not 0. Each move of such a section is in `skip`; [`Program::indexed`] names them.
+    /// is not 0. Its moves are then in the part frame, each with its tool axis (`Move::axis`):
+    /// the stock and limit checks judge them (#5120), the fixture and model checks leave the
+    /// section out, and [`Program::indexed`] names it.
     pub index_a: Option<f64>,
 }
 
@@ -54,14 +56,12 @@ impl Program {
             .collect()
     }
 
-    /// The lines of the moves that are skipped for a reference move, in order (the moves
-    /// of an A index are named by [`Program::indexed`]).
+    /// The lines of the moves that are skipped for a reference move, in order.
     #[must_use]
     pub fn skipped_lines(&self) -> Vec<usize> {
         let mut out: Vec<usize> = self
             .sections
             .iter()
-            .filter(|s| s.index_a.is_none())
             .flat_map(|s| s.skip.iter().zip(&s.lines).filter(|(k, _)| **k).map(|(_, l)| *l))
             .collect();
         out.dedup();
@@ -166,12 +166,10 @@ pub fn read_with(
         }
         last_frame = Some((offset, origin));
         let mut skip = Vec::with_capacity(s.toolpath.moves.len());
-        // #5091: a move cut at an A index is in the part frame; no check here judges it.
-        let indexed = s.index_a.is_some();
         for line in &s.move_lines {
             let reference = words_at(*line).iter().any(|g| [28.0, 30.0, 53.0].contains(g));
             let here = origin.is_none() && reference;
-            skip.push(here || end_unknown || indexed);
+            skip.push(here || end_unknown);
             end_unknown = here;
         }
         sections.push(Section {
@@ -188,8 +186,9 @@ pub fn read_with(
     // where; without it only the end is judged (the parser's start is a
     // guess).
     let mut first_sweep = None;
+    // `--start` is in the work frame: it cannot start a part-frame move (#5091).
     let first = sections.iter_mut().find_map(|s| {
-        let at = (s.lines.first().copied()?, s.skip.first().copied().unwrap_or(true));
+        let at = (s.lines.first().copied()?, s.skip.first().copied().unwrap_or(true) || s.index_a.is_some());
         s.moves.first_mut().map(|m| (m, at))
     });
     if let Some((mv, (line, skip))) = first {

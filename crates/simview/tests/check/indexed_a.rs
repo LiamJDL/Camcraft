@@ -1,6 +1,7 @@
 //! #5091: `camcraft-sim check --indexed-a +X|-X` states the machine's indexed A axis (about X,
-//! through the work offset's Y0 Z0). The moves cut at an A index other than 0 are named as not
-//! judged (the stock check judges a vertical tool); the moves at A0 are judged as before.
+//! through the work offset's Y0 Z0). The moves cut at an A index other than 0 are judged on
+//! the stock in the part frame (#5120) and named as not judged for the fixtures and the machine
+//! model; the moves at A0 are judged as before.
 //!
 //! Gate map: covers camcraft-simview src/check.
 //!
@@ -11,7 +12,7 @@ use super::{at, check, program, text, tmp, tree_mch, STOCK, TOOLS};
 /// The slot program, then a retract, an index to A90, two rapids at A90 (lines 14-15), and A0.
 /// The rapid to X0 Y-5 Z5 is clear of the stock in the machine frame, but in the part frame
 /// (turned +90 about X) it ends at (0, -5, -5), inside the stock: judged as a 3-axis move it
-/// would pass, judged in the part frame it would fail. Named as not judged, it does neither.
+/// would pass; judged in the part frame (#5120) it fails.
 fn run(name: &str, flags: &[&str]) -> (Option<i32>, String) {
     let nc = tmp(name, &program("G0 Z50.\nG0 A90.\nG0 X0 Y-5. Z5.\nG0 Z50.\nG0 A0.\n"));
     let mut args = vec![nc.as_str(), "--dialect", "fanuc", "--stock", STOCK, "--tools", TOOLS, "--wcs", "G54=0,0,50", "--start", "-30,0,100"];
@@ -21,13 +22,16 @@ fn run(name: &str, flags: &[&str]) -> (Option<i32>, String) {
 }
 
 #[test]
-fn check_names_the_indexed_moves_as_not_judged_and_judges_the_rest() {
+fn check_names_the_indexed_moves_and_judges_them_on_the_turned_stock() {
+    // #5120: the indexed rapid is judged on the turned stock, and runs through material. (A
+    // reversed A, -X, turns the part -90 about X: the rapid ends over the stock at (0, 5, 5),
+    // and the side of the tool, along +Y, passes about 1.5 mm into the corner of the stock top.)
     for sense in ["+X", "-X", "X"] {
         let (code, out) = run(&format!("index-{sense}.nc"), &["--indexed-a", sense]);
-        assert_eq!(code, Some(3), "--indexed-a {sense}:\n{out}");
+        assert_eq!(code, Some(2), "--indexed-a {sense}:\n{out}");
         assert!(out.contains("indexed A") && out.contains("A90") && out.contains("lines 14-15"), "--indexed-a {sense}:\n{out}");
-        assert!(out.contains("PASS        stock: "), "the A0 slot is still judged (--indexed-a {sense}):\n{out}");
-        assert!(!out.contains("FAIL"), "the indexed rapid is not judged (--indexed-a {sense}):\n{out}");
+        assert!(out.contains("FAIL        stock: line 14: the rapid runs T1 through material"), "--indexed-a {sense}:\n{out}");
+        assert!(!(8..=12).any(|l| out.contains(&format!(": line {l}:"))), "the A0 slot is clean (--indexed-a {sense}):\n{out}");
     }
 }
 
