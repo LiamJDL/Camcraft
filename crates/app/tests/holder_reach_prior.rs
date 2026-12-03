@@ -49,6 +49,8 @@ fn contour() -> OpParams {
         blend_radius: None,
         links: camcraft_app::links::Links::PLANAR,
         chain_overrides: Vec::new(),
+        finish: None,
+        finish_feed: None,
         picks: Default::default(),
     }
 }

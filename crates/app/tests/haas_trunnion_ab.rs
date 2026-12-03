@@ -412,6 +412,8 @@ fn app_stream(turn: bool) -> (Vec<cnc::Record>, Option<Location>) {
         tilt: None,
         links: camcraft_app::links::Links::PLANAR,
         chain_overrides: Vec::new(),
+        finish: None,
+        finish_feed: None,
         picks: Default::default(),
     };
     h.execute(&world, CreateOperation::new(&world, "Cut", TOOL, SrcRef::Entity("part".into()), params).expect("create"));
