@@ -32,6 +32,11 @@ function onLinear() { w("L"); }
 /// The AC test trunnion (rtcp false), its platter named `letter`, each
 /// rotary stating `sign`.
 fn trunnion(letter: &str, sign: &str) -> Value {
+    trunnion_rated(letter, sign, true)
+}
+
+/// As [`trunnion`]; `rotary_rates` false leaves A's and the platter's rates unstated.
+fn trunnion_rated(letter: &str, sign: &str, rotary_rates: bool) -> Value {
     let mut v: Value = serde_json::from_str(&trunnion_mch_json(&spec(Some(false)))).expect("json");
     let a = &mut v["kinematics"]["default"]["parts"][0]["parts"][0];
     a["sign_convention"] = json!(sign);
@@ -42,6 +47,14 @@ fn trunnion(letter: &str, sign: &str) -> Value {
     let speed = parts["C"].take();
     parts.as_object_mut().expect("parts").remove("C");
     parts[letter] = speed;
+    if !rotary_rates {
+        for k in ["A", letter] {
+            if let Some(o) = parts[k].as_object_mut() {
+                o.remove("max_normal_speed");
+                o.remove("max_rapid_speed");
+            }
+        }
+    }
     machine::mirror(&parse_mch(&v.to_string()).expect("parses"))
 }
 
@@ -68,7 +81,12 @@ fn blocks(program: &str) -> Vec<Vec<String>> {
 
 /// The pass's solved motion, as the WORDS script writes it: (rapid, x y z a b, F).
 fn solved(m: &Value, text: &str) -> Vec<(bool, [f64; 5], Option<f64>)> {
-    let out = engine::run_with(WORDS, m, text, &Value::Null).expect("posts").program;
+    solved_by(WORDS, m, text)
+}
+
+/// [`solved`], posted by `script`.
+fn solved_by(script: &str, m: &Value, text: &str) -> Vec<(bool, [f64; 5], Option<f64>)> {
+    let out = engine::run_with(script, m, text, &Value::Null).expect("posts").program;
     out.lines()
         .map(|l| {
             let w: Vec<String> = l.split_whitespace().map(str::to_owned).collect();
@@ -169,19 +187,61 @@ fn the_solved_words_stand_the_tool_axis_up_by_the_3_plus_2_law() {
     assert!(a.abs() > 1.0, "the last pose is tilted: A{a}");
 }
 
-#[test]
-fn haas_refuses_a_rapid_that_turns_a_or_b_in_a_solved_section() {
+/// A feed down to `POINTS[1]`, then a rapid to `POINTS[2]` that turns B 20.
+fn turning_rapid() -> String {
     let [p0, p1, p2, _] = POINTS;
     let w = |p: &([f64; 3], [f64; 3])| {
         let m = |v: f64| (v * 1000.0).round() as i64;
         format!("X {} Y {} Z {} A {} B {} C {}", m(p.0[0]), m(p.0[1]), m(p.0[2]), m(p.1[0]), m(p.1[1]), m(p.1[2]))
     };
-    let text = format!(
+    format!(
         "; HSMW-CNC v1\nPARAM OperationName S5\nPARAM SectionMode simultaneous 5-axis\nTOOL 1 BALL6\nPARAM SpindleSpeed 8000\nSECTION\n\
          Rapid {}\nFeed {} F 500000\nRapid {}\nENDSECTION\n",
         w(&p0), w(&p1), w(&p2)
-    );
-    let err = engine::run_with(HAAS, &trunnion("B", "tool_rh"), &text, &json!({ "Units": "mm" })).expect_err("refused");
+    )
+}
+
+#[test]
+fn haas_times_a_rapid_that_turns_a_or_b_by_the_stated_rates() {
+    // #5313: a G0 lets each axis arrive in its own time, off the solved
+    // line. Asked (trunnionTimedTurns), the pass times each sub-move of the
+    // turn by the slowest axis at its stated rate, and haas.cps writes them
+    // as G93 G1 blocks on the solved line.
+    let (m, text) = (trunnion("B", "tool_rh"), turning_rapid());
+    let untimed = solved(&m, &text);
+    let want = solved_by(&format!("{WORDS}var trunnionTimedTurns = true;\n"), &m, &text);
+    let feed = want.iter().rposition(|s| !s.0).expect("a feed");
+    let turn = &want[feed + 1..];
+    assert!(turn.len() > 1 && turn.iter().all(|s| s.0 && s.2.is_some()), "timed: {want:?}");
+    assert!(untimed[feed + 1..].iter().all(|s| s.0 && s.2.is_none()), "unasked, untimed: {untimed:?}");
+    // The test machine's rates: X Y 4000, Z 3000 mm/min, A 1500, B 2000 deg/min.
+    let rate = [4000.0, 4000.0, 3000.0, 1500.0, 2000.0];
+    let mut from = want[feed].1;
+    for s in turn {
+        let dt = (0..5).map(|k| (s.1[k] - from[k]).abs() / rate[k]).fold(0.0, f64::max);
+        let fi = s.2.expect("FI");
+        assert!((fi * dt - 1.0).abs() < 1e-9, "FI {fi} for {:?} -> {:?}", from, s.1);
+        from = s.1;
+    }
+    let out = engine::run_with(HAAS, &m, &text, &json!({ "Units": "mm" })).expect("posts");
+    assert!(out.warnings.is_empty(), "{:?}\n{}", out.warnings, out.program);
+    let b = blocks(&out.program);
+    let g1: Vec<&Vec<String>> = b.iter().filter(|w| w.iter().any(|t| t == "G1") && num(w, 'B').is_some()).collect();
+    assert_eq!(g1.len(), want.iter().filter(|s| !s.0).count() + turn.len(), "{}", out.program);
+    let near = |w: &[String], c: char, v: f64| num(w, c).is_some_and(|x| (x - v).abs() <= 0.0006);
+    for (w, s) in g1[g1.len() - turn.len()..].iter().zip(turn) {
+        for (k, c) in ['X', 'Y', 'Z', 'A', 'B'].into_iter().enumerate() {
+            assert!(near(w, c, s.1[k]), "{c} of {w:?} != {:?}\n{}", s.1, out.program);
+        }
+        let (f, fi) = (num(w, 'F').expect("F"), s.2.expect("FI"));
+        assert!(f <= fi + 1e-9 && f > fi - 0.001 - 1e-9, "F{f} for FI {fi}");
+    }
+}
+
+#[test]
+fn haas_refuses_a_rapid_that_turns_a_or_b_with_no_stated_rate() {
+    let m = trunnion_rated("B", "tool_rh", false);
+    let err = engine::run_with(HAAS, &m, &turning_rapid(), &json!({ "Units": "mm" })).expect_err("refused");
     assert!(err.to_string().contains("a rapid turns A or B"), "{err}");
 }
 
@@ -232,6 +292,38 @@ fn haas_writes_a_solved_rapid_z_first_going_up_and_xy_first_going_down() {
     assert_eq!(g0.len(), 4, "{}", out.program);
     assert!(z_only(g0[0], up[2]) && xy_only(g0[1], up), "up: Z first, then X Y\n{}", out.program);
     assert!(xy_only(g0[2], down) && z_only(g0[3], down[2]), "down: X Y first, then Z\n{}", out.program);
+}
+
+/// Two solved sections: S1 cuts down to `POINTS[1]` and on to `POINTS[2]`,
+/// ending tilted; S2 starts above `POINTS[2]` in that pose. The post indexes
+/// into S2 at its first move, and the pass keeps only S1's winding: linked
+/// from S1's end, S2 was refused at its first move (a discontinuous path).
+#[test]
+fn haas_posts_a_solved_section_after_a_solved_section() {
+    let w = |p: &([f64; 3], [f64; 3])| {
+        let m = |v: f64| (v * 1000.0).round() as i64;
+        format!("X {} Y {} Z {} A {} B {} C {}", m(p.0[0]), m(p.0[1]), m(p.0[2]), m(p.1[0]), m(p.1[1]), m(p.1[2]))
+    };
+    let section = |name: &str, a: ([f64; 3], [f64; 3]), b: ([f64; 3], [f64; 3])| {
+        format!(
+            "PARAM OperationName {name}\nPARAM SectionMode simultaneous 5-axis\nTOOL 1 BALL6\nPARAM SpindleSpeed 8000\nSECTION\n\
+             Rapid {}\nFeed {} F 500000\nFeed {} F 500000\nENDSECTION\n",
+            w(&([a.0[0], a.0[1], 30.0], a.1)), w(&a), w(&b)
+        )
+    };
+    let [_, p1, p2, p3] = POINTS;
+    let text = format!("; HSMW-CNC v1\n{}{}", section("S1", p1, p2), section("S2", p2, p3));
+    let out = engine::run_with(HAAS, &trunnion("B", "tool_rh"), &text, &json!({ "Units": "mm" })).expect("posts");
+    let b = blocks(&out.program);
+    let g93: Vec<usize> = b.iter().enumerate().filter(|(_, w)| w.iter().any(|t| t == "G93")).map(|(i, _)| i).collect();
+    assert_eq!(g93.len(), 2, "one G93 run a section\n{}", out.program);
+    let last = b[..g93[1]].iter().rposition(|w| w.iter().any(|t| t == "G1") && num(w, 'B').is_some()).expect("S1's last");
+    assert!(b[last..g93[1]].iter().any(|w| w.len() == 3 && w[..2] == ["G53", "G0"]), "a lift between\n{}", out.program);
+    // S2 starts in S1's last pose, on S1's winding.
+    for c in ['A', 'B'] {
+        let (s1, s2) = (num(&b[last], c).expect("S1"), num(&b[g93[1]], c).expect("S2"));
+        assert!((s1 - s2).abs() <= 0.0006, "{c}{s1} then {c}{s2}\n{}", out.program);
+    }
 }
 
 /// A setup whose part turn the post indexes (its moves in its own turned
@@ -341,4 +433,36 @@ fn letters_with_no_c_keep_the_winding_upright() {
     let s = solved(&m, &text);
     let (tilted, end) = (s[0].1, s[s.len() - 1].1);
     assert!(tilted[4].abs() > 1.0 && (end[4] - tilted[4]).abs() < 1e-9 && end[3].abs() < 1e-9, "{s:?}");
+}
+
+/// A solved section, then a turn of C upright: the post indexes into the
+/// second at its first move, and the pass keeps only the first one's
+/// winding and the platter the letters state there. The turn posts as it
+/// does alone.
+#[test]
+fn haas_indexes_into_a_turn_of_c_upright_after_a_solved_section() {
+    let [_, p1, p2, _] = POINTS;
+    let w = |p: ([f64; 3], [f64; 3])| {
+        let m = |v: f64| (v * 1000.0).round() as i64;
+        format!("X {} Y {} Z {} A {} B {} C {}", m(p.0[0]), m(p.0[1]), m(p.0[2]), m(p.1[0]), m(p.1[1]), m(p.1[2]))
+    };
+    let s1 = format!(
+        "PARAM OperationName S1\nPARAM SectionMode simultaneous 5-axis\nTOOL 1 BALL6\nPARAM SpindleSpeed 8000\nSECTION\n\
+         Rapid {}\nFeed {} F 500000\nFeed {} F 500000\nENDSECTION\n",
+        w(([p1.0[0], p1.0[1], 30.0], p1.1)),
+        w(p1),
+        w(p2)
+    );
+    let spin: Vec<(f64, f64)> = (3..=9).map(|k| (0.0, 10.0 * f64::from(k))).collect();
+    let s2 = turns([10.0, 5.0, 30.0], &spin);
+    let (m, opts) = (trunnion("B", "tool_rh"), json!({ "Units": "mm" }));
+    let alone = engine::run_with(HAAS, &m, &s2, &opts).expect("posts alone");
+    let text = s2.replacen("; HSMW-CNC v1\n", &format!("; HSMW-CNC v1\n{s1}"), 1);
+    let both = engine::run_with(HAAS, &m, &text, &opts).expect("posts after a solved section");
+    let g1 = |p: &str| -> Vec<Vec<String>> {
+        blocks(p).into_iter().filter(|w| w.iter().any(|t| t == "G1") && num(w, 'B').is_some()).collect()
+    };
+    let (a, b) = (g1(&alone.program), g1(&both.program));
+    assert!(a.len() >= 6 && num(&a[a.len() - 1], 'B') == Some(90.0), "{}", alone.program);
+    assert!(b.len() > a.len() && b[b.len() - a.len()..] == a[..], "{}", both.program);
 }
