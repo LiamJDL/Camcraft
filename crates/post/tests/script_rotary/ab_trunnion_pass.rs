@@ -274,3 +274,71 @@ fn haas_indexes_into_a_solved_section_after_a_turned_setup() {
     assert!(b[up + 2][0] == "G0" && num(&b[up + 2], 'X').is_some() && num(&b[up + 2], 'Y').is_some(), "{}", both.program);
     assert!(b[up + 3][0] == "G0" && num(&b[up + 3], 'Z').is_some() && b[up + 3].len() == 2, "{}", both.program);
 }
+
+/// A simultaneous section in the letters of a platter turn (A tilts, C
+/// turns, B 0), each move at `tip` (mm) with its A and C (degrees).
+fn turns(tip: [f64; 3], moves: &[(f64, f64)]) -> String {
+    let m = |v: f64| (v * 1000.0).round() as i64;
+    let w = |(a, c): &(f64, f64)| format!("X {} Y {} Z {} A {} B 0 C {}", m(tip[0]), m(tip[1]), m(tip[2]), m(*a), m(*c));
+    let mut s = "; HSMW-CNC v1\nPARAM OperationName S5\nPARAM SectionMode simultaneous 5-axis\nTOOL 1 BALL6\nPARAM SpindleSpeed 8000\nSECTION\n".to_owned();
+    s += &format!("Rapid {}\n", w(&moves[0]));
+    for mv in &moves[1..] {
+        s += &format!("Feed {} F 500000\n", w(mv));
+    }
+    s + "ENDSECTION\n"
+}
+
+/// Upright, the tool axis lies along the platter's and leaves the platter
+/// free; a stream that states its platter in C states it there. Turning C
+/// with the tip held on the part turns B, X and Y following the tip round
+/// the platter's centre (the work offset, on this trunnion). Read as the
+/// axis alone, every move was a zero-motion duplicate, and the section
+/// posted its first point and nothing else.
+#[test]
+fn a_turn_of_c_upright_turns_b_with_the_tip_held() {
+    let m = trunnion("B", "tool_rh");
+    let spin: Vec<(f64, f64)> = (0..=9).map(|k| (0.0, 10.0 * f64::from(k))).collect();
+    let text = turns([10.0, 5.0, 30.0], &spin);
+    let s = solved(&m, &text);
+    assert!(s.len() >= 10 && s[1..].iter().all(|x| !x.0 && x.2.is_some()), "one feed or more per turn of C: {s:?}");
+    let b: Vec<f64> = s.iter().map(|x| x.1[4]).collect();
+    assert!(b.windows(2).all(|w| w[1] > w[0]) && (b[b.len() - 1] - 90.0).abs() < 1e-9, "{b:?}");
+    for (_, p, _) in &s {
+        assert!(p[3].abs() < 1e-12 && (p[2] - 30.0).abs() < 1e-9, "A0, Z held: {s:?}");
+        assert!((p[0].hypot(p[1]) - 125f64.sqrt()).abs() < 1e-9, "the tip round the platter's centre: {s:?}");
+    }
+    // tool_rh: B90 turns the part's (10, 5) a quarter turn clockwise.
+    let end = s[s.len() - 1].1;
+    assert!((end[0] - 5.0).abs() < 1e-9 && (end[1] + 10.0).abs() < 1e-9, "{end:?}");
+    let out = engine::run_with(HAAS, &m, &text, &json!({ "Units": "mm" })).expect("posts");
+    let g1: Vec<Vec<String>> = blocks(&out.program).into_iter().filter(|w| w.iter().any(|t| t == "G1")).collect();
+    assert!(g1.len() == s.len() - 1 && g1[0][0] == "G93" && num(&g1[g1.len() - 1], 'B') == Some(90.0), "{}", out.program);
+}
+
+/// A turn back to upright ends at the B its C states: from A0.5 C0.5 to
+/// A0 C0, B ends at 0, not at the 0.5 the tilt left it.
+#[test]
+fn a_turn_back_upright_ends_at_the_b_its_c_states() {
+    let m = trunnion("B", "tool_rh");
+    let s = solved(&m, &turns([10.0, 5.0, 30.0], &[(0.5, 0.5), (0.25, 0.25), (0.0, 0.0)]));
+    let end = s[s.len() - 1].1;
+    assert!(end[3].abs() < 1e-12 && end[4].abs() < 1e-9, "ends at A0 B0: {s:?}");
+    assert!((end[0] - 10.0).abs() < 1e-9 && (end[1] - 5.0).abs() < 1e-9, "the tip at the part's (10, 5): {s:?}");
+}
+
+/// Letters that never state a C (the canonical form, `cl::pose`) leave the
+/// platter where the solver's winding has it when the axis comes upright.
+#[test]
+fn letters_with_no_c_keep_the_winding_upright() {
+    let m = trunnion("B", "tool_rh");
+    let w = |b: i64| format!("X 10000 Y 5000 Z 30000 A 0 B {b} C 0");
+    let text = format!(
+        "; HSMW-CNC v1\nPARAM OperationName S5\nPARAM SectionMode simultaneous 5-axis\nTOOL 1 BALL6\nPARAM SpindleSpeed 8000\nSECTION\n\
+         Rapid {}\nFeed {} F 500000\nENDSECTION\n",
+        w(20000),
+        w(0)
+    );
+    let s = solved(&m, &text);
+    let (tilted, end) = (s[0].1, s[s.len() - 1].1);
+    assert!(tilted[4].abs() > 1.0 && (end[4] - tilted[4]).abs() < 1e-9 && end[3].abs() < 1e-9, "{s:?}");
+}
