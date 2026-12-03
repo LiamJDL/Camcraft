@@ -234,6 +234,38 @@ fn haas_writes_a_solved_rapid_z_first_going_up_and_xy_first_going_down() {
     assert!(xy_only(g0[2], down) && z_only(g0[3], down[2]), "down: X Y first, then Z\n{}", out.program);
 }
 
+/// Two solved sections: S1 cuts down to `POINTS[1]` and on to `POINTS[2]`,
+/// ending tilted; S2 starts above `POINTS[2]` in that pose. The post indexes
+/// into S2 at its first move, and the pass keeps only S1's winding: linked
+/// from S1's end, S2 was refused at its first move (a discontinuous path).
+#[test]
+fn haas_posts_a_solved_section_after_a_solved_section() {
+    let w = |p: &([f64; 3], [f64; 3])| {
+        let m = |v: f64| (v * 1000.0).round() as i64;
+        format!("X {} Y {} Z {} A {} B {} C {}", m(p.0[0]), m(p.0[1]), m(p.0[2]), m(p.1[0]), m(p.1[1]), m(p.1[2]))
+    };
+    let section = |name: &str, a: ([f64; 3], [f64; 3]), b: ([f64; 3], [f64; 3])| {
+        format!(
+            "PARAM OperationName {name}\nPARAM SectionMode simultaneous 5-axis\nTOOL 1 BALL6\nPARAM SpindleSpeed 8000\nSECTION\n\
+             Rapid {}\nFeed {} F 500000\nFeed {} F 500000\nENDSECTION\n",
+            w(&([a.0[0], a.0[1], 30.0], a.1)), w(&a), w(&b)
+        )
+    };
+    let [_, p1, p2, p3] = POINTS;
+    let text = format!("; HSMW-CNC v1\n{}{}", section("S1", p1, p2), section("S2", p2, p3));
+    let out = engine::run_with(HAAS, &trunnion("B", "tool_rh"), &text, &json!({ "Units": "mm" })).expect("posts");
+    let b = blocks(&out.program);
+    let g93: Vec<usize> = b.iter().enumerate().filter(|(_, w)| w.iter().any(|t| t == "G93")).map(|(i, _)| i).collect();
+    assert_eq!(g93.len(), 2, "one G93 run a section\n{}", out.program);
+    let last = b[..g93[1]].iter().rposition(|w| w.iter().any(|t| t == "G1") && num(w, 'B').is_some()).expect("S1's last");
+    assert!(b[last..g93[1]].iter().any(|w| w.len() == 3 && w[..2] == ["G53", "G0"]), "a lift between\n{}", out.program);
+    // S2 starts in S1's last pose, on S1's winding.
+    for c in ['A', 'B'] {
+        let (s1, s2) = (num(&b[last], c).expect("S1"), num(&b[g93[1]], c).expect("S2"));
+        assert!((s1 - s2).abs() <= 0.0006, "{c}{s1} then {c}{s2}\n{}", out.program);
+    }
+}
+
 /// A setup whose part turn the post indexes (its moves in its own turned
 /// frame), then a simultaneous section that starts tilted: the post
 /// indexes into the solved section as it does at a program's start, and

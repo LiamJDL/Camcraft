@@ -45,7 +45,7 @@ use super::wcs_rotate::chunk_bounds;
 use super::PostError;
 use crate::cl::angles_to_axis;
 use crate::kinematics::{
-    forward_part, solve_g93_solved_moves, solve_path_platter, AcTrunnionConfig, G93Decision, G93Options,
+    forward_part, solve_g93_solved_moves, solve_path_platter, solve_path_wound, AcTrunnionConfig, G93Decision, G93Options,
     MachinePose, PathMove, PathOptions, SolvedMove,
 };
 use crate::machine::Machine;
@@ -307,7 +307,12 @@ fn section(
     // A rapid that turns A or C is subdivided as a feed is: else the tip
     // leaves the stated line during the block.
     let opts = PathOptions { subdivide_rapids: true, ..PathOptions::default() };
-    let solved = solve_path_platter(&cfg, seed, &path, &platter, &opts).map_err(|e| refuse(e.to_string()))?;
+    // Indexed by the post, a section after a solved one keeps only its winding.
+    let solved = match seed {
+        Some(w) if index_at_start => solve_path_wound(&cfg, w, &path, &platter, &opts),
+        _ => solve_path_platter(&cfg, seed, &path, &platter, &opts),
+    }
+    .map_err(|e| refuse(e.to_string()))?;
     within_travel(machine, &solved, &cfg.c.name).map_err(refuse)?;
     let feeds = solve_g93_solved_moves(&solved, &limits, &G93Options::default()).map_err(|e| refuse(e.to_string()))?;
     let mut segs = solved.iter().zip(feeds).peekable();
