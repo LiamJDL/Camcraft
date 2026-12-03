@@ -636,7 +636,7 @@ function g94() {
   if (!g93) return;
   block(["G94"]);
   g93 = false;
-  if (aFree) { block(["M10"]); aFree = false; }
+  if (aFree) { block(["M10"]); if (trunnion()) block(["M12"]); aFree = false; }
 }
 // The gate of a straight move: indexFor, then G94 for one that will not turn A.
 function motionFor(p, what) {
@@ -731,7 +731,8 @@ function turnMove(p, rapid) {
 //   rev V: "M12/M13 engages/disengages the B-axis brake"). An upright
 //   section states A0 B0: no section trusts where the last left the table.
 // - Refused by name: a tilted move (the stream's per-operation tilts are
-//   not posted on a trunnion), a turn the A tilt and the B platter cannot
+//   not posted on a trunnion; thrown, so no program is written without
+//   them), a turn the A tilt and the B platter cannot
 //   make, a word past the stated travel, no safe Z.
 // The words are the machine file's: a turn of phi about the axis vector
 // is the word zero_offset + phi for table_rh, zero_offset - phi for
@@ -839,7 +840,9 @@ function trunWords(R) {
 // indexFor on a trunnion: true when the record may post.
 function trunFor(p, what) {
   if (has(p.A) || has(p.B) || has(p.C)) {
-    return aRefuse((what || "tilted move") + inOp() + " - " + mName() + " turns the part by its setup's part turn on the A B trunnion; the post writes no per-operation tilt there");
+    // Thrown, never dropped: a section whose every move is tilted would
+    // post as a program with no motion and no error.
+    throw new Error((what || "tilted move") + inOp() + " - " + mName() + " turns the part by its setup's part turn on the A B trunnion; the post writes no per-operation tilt there (a simultaneous 5-axis section posts when the machine file states controller.rtcp false and the trunnion's A pivot and B offset)");
   }
   if (tSection) return true;
   if (tTurn === "bad") return aRefuse("the part turn" + inOp() + " is unreadable (PartTurn / PartShift) - refused rather than posted unturned");
@@ -885,6 +888,73 @@ function trunTurn(words) {
   if (brake) { block(["M11"]); block(["M13"]); }
   block(["G0", "A" + fa(words[0]), "B" + fa(words[1])]);
   if (brake) { block(["M10"]); block(["M12"]); }
+  tNow = words;
+  tLast = words;
+}
+
+// ------------------------------------------- simultaneous A B (the trunnion pass)
+// A section that states SectionMode "simultaneous 5-axis", on a machine
+// whose controller states rtcp false, reaches the post SOLVED by the
+// shared trunnion pass (post::trunnion_ik), which the flag below opts
+// into: X Y Z are the machine's, pre-compensated for the table (the
+// classic Haas has no tool-tip control) and standing on the pass's work
+// datum (the platter centre at A0 B0 unless the stream states
+// TrunnionWorkDatum); A and B are the machine words, by the law trunWords
+// writes; InverseTimeFeed is the block's G93 F (min^-1), from the slower
+// of the tip's feed and the axes' stated rates, null on a rapid and on
+// the section's first positioning block. So:
+// - the section's first move indexes as a 3+2 section does: G53 G0 Z to
+//   the safe Z, A and B in one block, X Y, then Z;
+// - a feed is G93 G1 X Y Z A B F, its F floored (g93F: it only slows),
+//   and G94 ends the section (rotaryBrake: M11 M13 before, M10 M12 after);
+// - a rapid that holds A and B is a G0.
+// Refused, the whole post (thrown, never a program with the motion left
+// out): a machine with no A along X carrying B along Z; a rapid that
+// turns A or B mid-section (a G0 lets each axis arrive in its own time,
+// off the solved line); and a mirrored, G68-turned or shifted work
+// offset (WcsFlip, WcsRotation control, OriginX/Y/Z), which the pass's
+// machine X Y Z do not take.
+var trunnionInverseKinematics = true;
+function solvedMove(p) {
+  var who = "simultaneous A B move" + inOp() + ": ";
+  if (!trunnion()) throw new Error(who + mName() + " has no A along X carrying B along Z, the only trunnion the Haas post writes solved moves for");
+  if (wcsFlip || wcsRotControl()) throw new Error(who + "the work offset is " + (wcsFlip ? "mirrored" : "turned by G68") + " - the trunnion pass's X Y Z are the machine's");
+  if (Math.abs(orgX) > 1e-9 || Math.abs(orgY) > 1e-9 || Math.abs(orgZ) > 1e-9) {
+    throw new Error(who + "the work offset origin is not the stream's own origin - the trunnion pass's X Y Z stand on its work datum (TrunnionWorkDatum)");
+  }
+  if (has(p.C) && Math.abs(Number(p.C)) > A_EPS) throw new Error(who + "it states C" + fa(p.C) + ", which " + mName() + " has not");
+  var words = [Number(p.A), Number(p.B)], f = p.InverseTimeFeed;
+  var xw = "X" + fu(p.X), yw = "Y" + fu(p.Y), zw = "Z" + fu(p.Z);
+  seatKnown = true;
+  if (!tSection) {
+    if (typeof machine === "undefined" || !has(machine.safeRetractZ)) throw new Error(who + mName() + " states no safe Z retract; the post lifts Z with G53 G0 to it before the table turns");
+    g94();
+    block(["G53", "G0", w("Z", machine.safeRetractZ)]);  // straight up before the table turns
+    trunTurn(words);
+    block(["G0", xw, yw]);
+    block(["G0", zw]);
+    xyUnknown = false;
+    aLifted = false;
+    tSection = true;
+    return;
+  }
+  var turns = !tNow || fa(words[0]) !== fa(tNow[0]) || fa(words[1]) !== fa(tNow[1]);
+  if (!has(f)) {
+    if (turns) throw new Error(who + "a rapid turns A or B - a G0 lets each axis arrive in its own time, off the solved line; state it as a feed");
+    g94();
+    block(["G0", xw, yw, zw]);
+    return;
+  }
+  var word = g93F(f);
+  if (!word) throw new Error(who + "it would take over 1000 minutes - its G93 F word cannot be written");
+  var aw = "A" + fa(words[0]), bw = "B" + fa(words[1]);
+  if (!g93) {
+    if (optBool("rotaryBrake", false) && !aFree) { block(["M11"]); block(["M13"]); aFree = true; }
+    block(["G93", "G1", xw, yw, zw, aw, bw, word]);
+    g93 = true;
+  } else {
+    block(["G1", xw, yw, zw, aw, bw, word]);
+  }
   tNow = words;
   tLast = words;
 }
@@ -1498,6 +1568,7 @@ function xyFirst(x, y, z, descend) {
 function onRapid() {
   startPreamble();
   compRefuse("a rapid");
+  if (properties.InverseTimeFeed !== undefined) { solvedMove(properties); return; }  // the trunnion pass solved it
   if (!motionFor(properties, "") || chainRapid()) return;
   if (aNext !== null) { turnMove(properties, true); return; }  // #5191: a rapid that turns A
   if (!xyFirst(properties.X, properties.Y, properties.Z, false)) return;  // #1633: refused - the move is not written
@@ -1505,6 +1576,10 @@ function onRapid() {
 }
 function onLinear() {
   startPreamble();
+  if (properties.InverseTimeFeed !== undefined) {  // the trunnion pass solved it
+    if (!spindleStopped("feed move G1")) solvedMove(properties);
+    return;
+  }
   if (!motionFor(properties, "") || chainCut()) return;
   if (spindleStopped("feed move G1")) return;
   if (aNext !== null) { turnMove(properties, false); return; }  // #5191: a feed that turns A

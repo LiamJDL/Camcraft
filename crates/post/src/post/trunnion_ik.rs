@@ -140,7 +140,7 @@ pub fn extend(p: &mut BTreeMap<String, Value>, extra: &Extra, i: usize) {
 /// #457), so the check reads the posted XYZ. A straight machine move between
 /// two poses in the travel box stays in that box, so the end points are
 /// sufficient. An axis that states no travel is not checked.
-fn within_travel(machine: &Machine, solved: &[SolvedMove]) -> Result<(), String> {
+fn within_travel(machine: &Machine, solved: &[SolvedMove], platter: &str) -> Result<(), String> {
     const TOL: f64 = 1e-6;
     let travel = ["X", "Y", "Z"].map(|n| machine.axes.iter().find(|a| !a.rotary && a.name == n).and_then(|a| a.travel));
     let poses = solved.first().map(|s| &s.from).into_iter().chain(solved.iter().map(|s| &s.to));
@@ -150,7 +150,7 @@ fn within_travel(machine: &Machine, solved: &[SolvedMove]) -> Result<(), String>
             let at = pose.xyz[k];
             if !(at >= lo - TOL && at <= hi + TOL) {
                 return Err(format!(
-                    "solved pose {n} (X {:.4} Y {:.4} Z {:.4} A {:.4} C {:.4}) puts {name} at {at:.4} mm in program coordinates, outside the {name} travel [{lo}, {hi}] - the part does not fit this trunnion at this datum",
+                    "solved pose {n} (X {:.4} Y {:.4} Z {:.4} A {:.4} {platter} {:.4}) puts {name} at {at:.4} mm in program coordinates, outside the {name} travel [{lo}, {hi}] - the part does not fit this trunnion at this datum",
                     pose.xyz[0], pose.xyz[1], pose.xyz[2], pose.a_deg, pose.c_deg
                 ));
             }
@@ -245,7 +245,7 @@ fn section(
     // leaves the stated line during the block.
     let opts = PathOptions { subdivide_rapids: true, ..PathOptions::default() };
     let solved = solve_path_from(&cfg, seed, &path, &opts).map_err(|e| refuse(e.to_string()))?;
-    within_travel(machine, &solved).map_err(refuse)?;
+    within_travel(machine, &solved, &cfg.c.name).map_err(refuse)?;
     let feeds = solve_g93_solved_moves(&solved, &limits, &G93Options::default()).map_err(|e| refuse(e.to_string()))?;
     let mut segs = solved.iter().zip(feeds).peekable();
     for (k, r) in chunk.iter().enumerate() {
@@ -268,7 +268,12 @@ fn section(
                 x: seg.to.xyz[0],
                 y: seg.to.xyz[1],
                 z: seg.to.xyz[2],
-                abc: Some([seg.to.a_deg, 0.0, seg.to.c_deg]),
+                // The platter's word in its own letter: C, or B on a Haas TR.
+                abc: Some(if cfg.c.name == "B" {
+                    [seg.to.a_deg, seg.to.c_deg, 0.0]
+                } else {
+                    [seg.to.a_deg, 0.0, seg.to.c_deg]
+                }),
                 ..m.clone()
             }));
             extra.push(Some(BTreeMap::from([(INVERSE_TIME_FEED.to_owned(), f)])));
