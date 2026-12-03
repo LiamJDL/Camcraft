@@ -434,3 +434,35 @@ fn letters_with_no_c_keep_the_winding_upright() {
     let (tilted, end) = (s[0].1, s[s.len() - 1].1);
     assert!(tilted[4].abs() > 1.0 && (end[4] - tilted[4]).abs() < 1e-9 && end[3].abs() < 1e-9, "{s:?}");
 }
+
+/// A solved section, then a turn of C upright: the post indexes into the
+/// second at its first move, and the pass keeps only the first one's
+/// winding and the platter the letters state there. The turn posts as it
+/// does alone.
+#[test]
+fn haas_indexes_into_a_turn_of_c_upright_after_a_solved_section() {
+    let [_, p1, p2, _] = POINTS;
+    let w = |p: ([f64; 3], [f64; 3])| {
+        let m = |v: f64| (v * 1000.0).round() as i64;
+        format!("X {} Y {} Z {} A {} B {} C {}", m(p.0[0]), m(p.0[1]), m(p.0[2]), m(p.1[0]), m(p.1[1]), m(p.1[2]))
+    };
+    let s1 = format!(
+        "PARAM OperationName S1\nPARAM SectionMode simultaneous 5-axis\nTOOL 1 BALL6\nPARAM SpindleSpeed 8000\nSECTION\n\
+         Rapid {}\nFeed {} F 500000\nFeed {} F 500000\nENDSECTION\n",
+        w(([p1.0[0], p1.0[1], 30.0], p1.1)),
+        w(p1),
+        w(p2)
+    );
+    let spin: Vec<(f64, f64)> = (3..=9).map(|k| (0.0, 10.0 * f64::from(k))).collect();
+    let s2 = turns([10.0, 5.0, 30.0], &spin);
+    let (m, opts) = (trunnion("B", "tool_rh"), json!({ "Units": "mm" }));
+    let alone = engine::run_with(HAAS, &m, &s2, &opts).expect("posts alone");
+    let text = s2.replacen("; HSMW-CNC v1\n", &format!("; HSMW-CNC v1\n{s1}"), 1);
+    let both = engine::run_with(HAAS, &m, &text, &opts).expect("posts after a solved section");
+    let g1 = |p: &str| -> Vec<Vec<String>> {
+        blocks(p).into_iter().filter(|w| w.iter().any(|t| t == "G1") && num(w, 'B').is_some()).collect()
+    };
+    let (a, b) = (g1(&alone.program), g1(&both.program));
+    assert!(a.len() >= 6 && num(&a[a.len() - 1], 'B') == Some(90.0), "{}", alone.program);
+    assert!(b.len() > a.len() && b[b.len() - a.len()..] == a[..], "{}", both.program);
+}
