@@ -87,7 +87,7 @@ declaredOptions = {
     ],
     default: "refuse",
   },
-  // Liam 03/12, the ball tracking test on machine 4: "First we will run a test with nothing in it".
+  // An air test: a new program run once with nothing in the spindle, before anything is cut.
   airTest: { type: "boolean", title: "Air test, spindle empty", group: "Behavior", description: "Move the machine with nothing in the spindle and nothing cut: no tool change and no G43 (Z is the spindle's gauge line), no coolant, the spindle stated stopped (M5). A stream that changes tools or starts the spindle is refused, not posted", default: false },
   rotaryBrake: { type: "boolean", title: "Use rotary brake codes", group: "Rotary & 4th axis", description: "Write M11 (release the 4th-axis brake) before and M10 (engage it) after each A index (on an A B trunnion also M13 and M12 for B)", default: false },
   // A touch probe's control: the skip Z it reports, the codes that arm it and
