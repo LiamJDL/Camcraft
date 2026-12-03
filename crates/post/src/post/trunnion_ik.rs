@@ -26,6 +26,11 @@
 //! subdivided from there. After a tilted pose that the pass did not solve,
 //! the machine pose is not known, and the section is refused.
 //!
+//! A script that declares `trunnionTimedTurns = true` has each rapid that
+//! turns A or C timed by the stated axis limits and carrying its `F`
+//! (#5313: a control whose G0 moves each axis at its own speed would leave
+//! the line); a rotary with no stated limit leaves it an untimed rapid.
+//!
 //! A script that declares `trunnionIndexAtSectionStart = true` indexes to
 //! every section's first move itself (lift, turn, approach). The pass then
 //! starts each section at that move, linked from nowhere, and only a pose
@@ -60,6 +65,9 @@ pub const MANIFEST: &str = "trunnionInverseKinematics";
 /// The script flag that says it indexes to each section's first move.
 pub const INDEX_AT_START: &str = "trunnionIndexAtSectionStart";
 
+/// The script flag that times a rapid that turns a rotary (#5313).
+pub const TIMED_TURNS: &str = "trunnionTimedTurns";
+
 /// Extra script properties for each returned record (same index).
 pub type Extra = Vec<Option<BTreeMap<String, Value>>>;
 
@@ -85,13 +93,15 @@ pub fn apply(records: Vec<Record>, mch: &Value, script: &mut Script) -> Result<(
     let machine = machine_of(mch).map_err(PostError::Refused)?;
     let src = format!("typeof {INDEX_AT_START} !== 'undefined' && {INDEX_AT_START} === true");
     let index_at_start = is_true(&script.eval_src(&src)?);
+    let src = format!("typeof {TIMED_TURNS} !== 'undefined' && {TIMED_TURNS} === true");
+    let g93 = G93Options { time_turning_rapids: is_true(&script.eval_src(&src)?), ..G93Options::default() };
     let mut out = Vec::with_capacity(records.len());
     let mut extra = Vec::with_capacity(records.len());
     let mut start = None;
     for (&(a, b), sim) in spans.iter().zip(simultaneous) {
         let chunk = records.get(a..b).unwrap_or(&[]);
         let end = if sim {
-            section(chunk, &machine, start, index_at_start, &mut out, &mut extra)?
+            section(chunk, &machine, start, index_at_start, &g93, &mut out, &mut extra)?
         } else {
             out.extend(chunk.iter().cloned());
             extra.resize(out.len(), None);
@@ -236,6 +246,7 @@ fn section(
     machine: &Machine,
     start: Option<Start>,
     index_at_start: bool,
+    g93: &G93Options,
     out: &mut Vec<Record>,
     extra: &mut Extra,
 ) -> Result<Option<Start>, PostError> {
@@ -314,7 +325,7 @@ fn section(
     }
     .map_err(|e| refuse(e.to_string()))?;
     within_travel(machine, &solved, &cfg.c.name).map_err(refuse)?;
-    let feeds = solve_g93_solved_moves(&solved, &limits, &G93Options::default()).map_err(|e| refuse(e.to_string()))?;
+    let feeds = solve_g93_solved_moves(&solved, &limits, g93).map_err(|e| refuse(e.to_string()))?;
     let mut segs = solved.iter().zip(feeds).peekable();
     for (k, r) in chunk.iter().enumerate() {
         let Record::Move(m) = r else {

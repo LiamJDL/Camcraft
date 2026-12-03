@@ -938,14 +938,18 @@ function trunTurn(words) {
 //   finish apart, off the solved line (Haas 96-8000 rev V, G00).
 // Refused, the whole post (thrown, never a program with the motion left
 // out): a machine with no A along X carrying B along Z; a rapid that
-// turns A or B mid-section (a G0 lets each axis arrive in its own time,
-// off the solved line); and a mirrored, G68-turned or shifted work
+// turns A or B mid-section on a machine that states no A or B rate (a G0
+// lets each axis arrive in its own time, off the solved line); and a mirrored, G68-turned or shifted work
 // offset (WcsFlip, WcsRotation control, OriginX/Y/Z), which the pass's
 // machine X Y Z do not take.
 var trunnionInverseKinematics = true;
 // ... so the pass starts each section at its first move, linked from nowhere: a solved section may follow a
 // turned setup's section (trunnionSetups index), whose moves end in that setup's own turned frame.
 var trunnionIndexAtSectionStart = true;
+// ... and has the pass time a rapid that turns A or B by the machine's
+// stated axis rates (#5313): it comes back with its InverseTimeFeed and is
+// written as G93 G1 blocks on the solved line, as a feed is.
+var trunnionTimedTurns = true;
 var solvedAt = null;  // the last solved block's X, Y and Z words and its Z: a rapid's order reads it
 function solvedMove(p) {
   var who = "simultaneous A B move" + inOp() + ": ";
@@ -973,7 +977,7 @@ function solvedMove(p) {
   }
   var turns = !tNow || fa(words[0]) !== fa(tNow[0]) || fa(words[1]) !== fa(tNow[1]);
   if (!has(f)) {
-    if (turns) throw new Error(who + "a rapid turns A or B - a G0 lets each axis arrive in its own time, off the solved line; state it as a feed");
+    if (turns) throw new Error(who + "a rapid turns A or B - a G0 lets each axis arrive in its own time, off the solved line; state it as a feed, or state the machine's A and B rates so the pass times it");
     g94();
     var zMoves = zw !== solvedAt[2], up = zMoves && Number(p.Z) > solvedAt[3];
     if (up) block(["G0", zw]);
