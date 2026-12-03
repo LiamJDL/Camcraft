@@ -9,6 +9,8 @@ use super::math::{
     forward_part_validated, lerp3, norm, normalize_finite, slerp_unit, sub,
 };
 use super::solve::AcSolver;
+use super::travel::{check_in_travel, travel_err_c};
+use crate::cl::unwrap_near;
 use super::types::{
     AcTrunnionConfig, KinematicsError, MachinePose, PartPose, PathMove, PathOptions,
     SectionBoundary, SolvedMove,
@@ -34,6 +36,23 @@ pub fn solve_path_from(
     cfg: &AcTrunnionConfig,
     start: Option<MachinePose>,
     moves: &[PathMove],
+    opts: &PathOptions,
+) -> Result<Vec<SolvedMove>, KinematicsError> {
+    solve_path_platter(cfg, start, moves, &[], opts)
+}
+
+/// [`solve_path_from`] with the `C` angle each move states for its end
+/// (`platter[i]`, deg; a shorter slice states none for the rest). Where the
+/// tool axis lies along the `C` axis (the pole) it leaves `C` free, and a
+/// stated angle sets it there: its turn nearest the solver's winding,
+/// turned with the tip on its line when the move starts at the pole too,
+/// else turned at the pole once the move has arrived; a path's first move
+/// that starts at the pole starts at it. Off the pole it is not read.
+pub fn solve_path_platter(
+    cfg: &AcTrunnionConfig,
+    start: Option<MachinePose>,
+    moves: &[PathMove],
+    platter: &[Option<f64>],
     opts: &PathOptions,
 ) -> Result<Vec<SolvedMove>, KinematicsError> {
     let chord_tol_mm = ensure_finite_scalar(opts.chord_tol_mm, "chord_tol_mm")?;
@@ -88,13 +107,45 @@ pub fn solve_path_from(
             _ => error,
         };
 
+        let stated = platter.get(source_index).copied().flatten().filter(|_| at_pole(&solver, p_to));
         let m_from = match prev_end {
             Some((prev_part, prev_mach)) if same_part_pose(prev_part, p_from) => prev_mach,
             Some(_) => return Err(KinematicsError::DiscontinuousPath { source_index }),
-            None => solver
-                .solve_pose(p_from, SectionBoundary::Continuous)
-                .map_err(at_move)?,
+            None => {
+                let m = solver
+                    .solve_pose(p_from, SectionBoundary::Continuous)
+                    .map_err(at_move)?;
+                match stated {
+                    Some(c) if at_pole(&solver, p_from) => {
+                        let c = platter_turn(&solver, c, m.c_deg).map_err(at_move)?;
+                        let (m, _) = forward_machine_validated(solver.trunnion(), p_from, m.a_deg, c)?;
+                        solver.set_modal_angles(m.a_deg, m.c_deg);
+                        m
+                    }
+                    _ => m,
+                }
+            }
         };
+
+        if let Some(c) = stated {
+            let m_end = if at_pole(&solver, p_from) {
+                let c = platter_turn(&solver, c, m_from.c_deg).map_err(at_move)?;
+                emit_pole_c_reorient(&mut solver, source_index, mv.kind, mv.feed, opts, p_from, m_from, p_to, c, &mut out)
+                    .map_err(at_move)?
+            } else {
+                let m = emit_continuous_segment(&mut solver, source_index, mv.kind, mv.feed, opts, p_from, m_from, p_to, 0, &mut out)
+                    .map_err(at_move)?;
+                let c = platter_turn(&solver, c, m.c_deg).map_err(at_move)?;
+                if (c - m.c_deg).abs() <= 1e-9 {
+                    m
+                } else {
+                    emit_pole_c_reorient(&mut solver, source_index, mv.kind, mv.feed, opts, p_to, m, p_to, c, &mut out)
+                        .map_err(at_move)?
+                }
+            };
+            prev_end = Some((p_to, m_end));
+            continue;
+        }
 
         // A clearance marker does not establish clearance before the lift finishes.
         // Keep the winding through the lift; refuse exhausted travel instead of
@@ -208,6 +259,7 @@ fn emit_continuous_segment(
             opts,
             p0,
             m0,
+            p0,
             m1.c_deg,
             out,
         )?;
@@ -290,6 +342,7 @@ fn emit_pole_c_reorient(
     opts: &PathOptions,
     p_pole: PartPose,
     m0: MachinePose,
+    p_end: PartPose,
     target_c_deg: f64,
     out: &mut Vec<SolvedMove>,
 ) -> Result<MachinePose, KinematicsError> {
@@ -297,16 +350,31 @@ fn emit_pole_c_reorient(
     let max_step = opts.max_angular_step_deg.unwrap_or(5.0).min(10.0);
     let mut steps = (total_dc / max_step).ceil().max(1.0) as usize;
     steps = steps.min(4096);
+    // The tip at step i of n: fixed for a turn in place, else on its line to
+    // `p_end` (both ends at the pole), and so checked at every step.
+    let fixed = p_pole.tip == p_end.tip;
+    let at = |i: usize, n: usize| PartPose {
+        tip: if fixed { p_pole.tip } else { lerp3(p_pole.tip, p_end.tip, i as f64 / n as f64) },
+        axis: p_pole.axis,
+    };
 
     // Refine step count until fixed-pole C-spin chords stay inside chord_tol_mm.
     loop {
         let dc = (target_c_deg - m0.c_deg) / (steps as f64);
-        let mid_c0 = m0.c_deg;
-        let mid_c1 = m0.c_deg + dc;
-        let (seg0, _) = forward_machine_validated(solver.trunnion(), p_pole, m0.a_deg, mid_c0)?;
-        let (seg1, _) = forward_machine_validated(solver.trunnion(), p_pole, m0.a_deg, mid_c1)?;
-        let needs_split = exceeds_angular_step(seg0, seg1, opts.max_angular_step_deg)
-            || exceeds_chord_tol(solver, p_pole, seg0, p_pole, seg1, opts.chord_tol_mm)?;
+        let mut needs_split = false;
+        let checked = if fixed { 1 } else { steps };
+        for i in 0..checked {
+            let mid_c0 = m0.c_deg + dc * i as f64;
+            let mid_c1 = m0.c_deg + dc * (i + 1) as f64;
+            let (seg0, _) = forward_machine_validated(solver.trunnion(), at(i, steps), m0.a_deg, mid_c0)?;
+            let (seg1, _) = forward_machine_validated(solver.trunnion(), at(i + 1, steps), m0.a_deg, mid_c1)?;
+            if exceeds_angular_step(seg0, seg1, opts.max_angular_step_deg)
+                || exceeds_chord_tol(solver, at(i, steps), seg0, at(i + 1, steps), seg1, opts.chord_tol_mm)?
+            {
+                needs_split = true;
+                break;
+            }
+        }
         if !needs_split {
             break;
         }
@@ -324,23 +392,36 @@ fn emit_pole_c_reorient(
         let t = (i as f64) / (steps as f64);
         let c_next = m0.c_deg + (target_c_deg - m0.c_deg) * t;
         let (next_m, _) =
-            forward_machine_validated(solver.trunnion(), p_pole, m0.a_deg, c_next)?;
+            forward_machine_validated(solver.trunnion(), at(i, steps), m0.a_deg, c_next)?;
         out.push(SolvedMove {
             source_index,
             kind,
             feed,
             from: cur_m,
             to: next_m,
-            tip_from: p_pole.tip,
-            tip_to: p_pole.tip,
+            tip_from: at(i - 1, steps).tip,
+            tip_to: at(i, steps).tip,
             axis_from: p_pole.axis,
-            axis_to: p_pole.axis,
+            axis_to: p_end.axis,
         });
         cur_m = next_m;
     }
 
     solver.set_modal_angles(cur_m.a_deg, cur_m.c_deg);
     Ok(cur_m)
+}
+
+/// Whether `p`'s tool axis lies along the `C` axis, where it leaves `C` free.
+fn at_pole(solver: &AcSolver, p: PartPose) -> bool {
+    norm(cross(solver.trunnion().c_unit, p.axis)) <= solver.trunnion().pole_sin_tol
+}
+
+/// The turn of a stated `C` angle nearest `near`, inside the `C` travel.
+fn platter_turn(solver: &AcSolver, c: f64, near: f64) -> Result<f64, KinematicsError> {
+    let c = unwrap_near(ensure_finite_scalar(c, "stated C angle")?, near);
+    check_in_travel(c, solver.trunnion().c.travel).ok_or_else(|| {
+        travel_err_c(&solver.trunnion().c, c, "the stated C angle has no turn near the winding inside C travel")
+    })
 }
 
 fn exceeds_angular_step(m0: MachinePose, m1: MachinePose, max_step: Option<f64>) -> bool {

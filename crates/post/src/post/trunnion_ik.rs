@@ -11,8 +11,12 @@
 //! "simultaneous 5-axis"`, and the script declares
 //! `trunnionInverseKinematics = true`. Every other stream comes back
 //! untouched. Inside the pass, the stream's A/B/C angles are read as the
-//! part-frame tool axis (`cl::angles_to_axis`); a zero-motion duplicate is
-//! dropped; a solved pose outside the stated linear travel, an arc, a canned cycle, cutter compensation or a probing,
+//! part-frame tool axis (`cl::angles_to_axis`). Where that axis lies along
+//! the platter's (the pole) it leaves the platter free: a section whose
+//! letters state a C other than zero states its platter there, as the
+//! turn the letters give the part (`stated_platter`), and a move that only
+//! turns it is a turn; otherwise the solver keeps its winding. A
+//! zero-motion duplicate is dropped; a solved pose outside the stated linear travel, an arc, a canned cycle, cutter compensation or a probing,
 //! threading, torch or jet record is refused by name, never guessed.
 //!
 //! Each move is chord-subdivided, rapids included, so the tip stays on the
@@ -41,7 +45,7 @@ use super::wcs_rotate::chunk_bounds;
 use super::PostError;
 use crate::cl::angles_to_axis;
 use crate::kinematics::{
-    forward_part, solve_g93_solved_moves, solve_path_from, AcTrunnionConfig, G93Decision, G93Options,
+    forward_part, solve_g93_solved_moves, solve_path_platter, AcTrunnionConfig, G93Decision, G93Options,
     MachinePose, PathMove, PathOptions, SolvedMove,
 };
 use crate::machine::Machine;
@@ -170,6 +174,42 @@ fn within_travel(machine: &Machine, solved: &[SolvedMove], platter: &str) -> Res
     Ok(())
 }
 
+/// The platter word that gives the part the turn the stream's letters state
+/// (`Rz(C)·Ry(B)·Rx(A)`, `cl::pose`) where the tool `axis` lies along the
+/// platter's, which leaves the word free: the A axis turned by the letters
+/// against the A axis turned by the platter alone (A at its zero, where the
+/// platter lies along the spindle). None off the pole, or where the platter
+/// does not lie along the spindle at A's zero.
+fn stated_platter(cfg: &AcTrunnionConfig, axis: [f64; 3], abc: [f64; 3]) -> Option<f64> {
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let cross = |a: [f64; 3], b: [f64; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    let unit = |v: [f64; 3]| v.map(|x| x / dot(v, v).sqrt());
+    let k = unit(cfg.c.axis);
+    let off = |v: [f64; 3]| dot(cross(k, v), cross(k, v)).sqrt();
+    if off(axis) > cfg.pole_sin_tol || off(unit(cfg.spindle_axis)) > 1e-9 {
+        return None;
+    }
+    // About X, Y or Z (i = 0, 1, 2) by `deg`.
+    let turn = |v: [f64; 3], i: usize, deg: f64| {
+        let (s, c) = deg.to_radians().sin_cos();
+        let (j, l) = ((i + 1) % 3, (i + 2) % 3);
+        let mut o = v;
+        o[j] = v[j] * c - v[l] * s;
+        o[l] = v[j] * s + v[l] * c;
+        o
+    };
+    let flat = |v: [f64; 3]| {
+        let d = dot(v, k);
+        [v[0] - d * k[0], v[1] - d * k[1], v[2] - d * k[2]]
+    };
+    let a = unit(cfg.a.axis);
+    let u = flat(turn(turn(turn(a, 0, abc[0]), 1, abc[1]), 2, abc[2]));
+    let a = flat(a);
+    // The platter turns the part by -phi about its axis: phi carries u back onto A.
+    let phi = dot(cross(k, u), a).atan2(dot(u, a)).to_degrees();
+    Some(cfg.c.zero_offset_deg + cfg.c.sign.unwrap_or(cfg.sign).factor() * phi)
+}
+
 fn same(a:([f64; 3], [f64; 3]), b: ([f64; 3], [f64; 3])) -> bool {
     let near = |p: [f64; 3], q: [f64; 3], tol: f64| p.iter().zip(q).all(|(x, y)| (x - y).abs() <= tol);
     near(a.0, b.0, 1e-9) && near(a.1, b.1, 1e-12)
@@ -224,6 +264,9 @@ fn section(
         (false, _) => entry(start, &cfg).map_err(refuse)?,
     };
     let mut path = Vec::new();
+    // A section whose letters state a C other than zero states its platter in C.
+    let by_c = chunk.iter().any(|r| matches!(r, Record::Move(m) if m.abc.is_some_and(|abc| abc[2] != 0.0)));
+    let (mut platter, mut prev_turn) = (Vec::new(), None);
     // For each record of the chunk: the index of its path move, if any.
     let mut slot = vec![None; chunk.len()];
     let mut ordinal = 0usize;
@@ -238,9 +281,10 @@ fn section(
         let axis = angles_to_axis(m.abc.unwrap_or([0.0; 3]))
             .ok_or_else(|| refuse(format!("move {ordinal} states a non-finite tool axis")))?;
         let now = ([m.x, m.y, m.z], axis);
+        let turn = m.abc.filter(|_| by_c).and_then(|abc| stated_platter(&cfg, axis, abc));
         let from = match prev {
             // The first move is kept: it positions the machine for the section.
-            Some(p) if same(p, now) && !path.is_empty() => continue,
+            Some(p) if same(p, now) && turn == prev_turn && !path.is_empty() => continue,
             Some(p) => p,
             None => now,
         };
@@ -256,12 +300,14 @@ fn section(
             feed: m.feed,
             safe_retract: false,
         });
+        platter.push(turn);
         prev = Some(now);
+        prev_turn = turn;
     }
     // A rapid that turns A or C is subdivided as a feed is: else the tip
     // leaves the stated line during the block.
     let opts = PathOptions { subdivide_rapids: true, ..PathOptions::default() };
-    let solved = solve_path_from(&cfg, seed, &path, &opts).map_err(|e| refuse(e.to_string()))?;
+    let solved = solve_path_platter(&cfg, seed, &path, &platter, &opts).map_err(|e| refuse(e.to_string()))?;
     within_travel(machine, &solved, &cfg.c.name).map_err(refuse)?;
     let feeds = solve_g93_solved_moves(&solved, &limits, &G93Options::default()).map_err(|e| refuse(e.to_string()))?;
     let mut segs = solved.iter().zip(feeds).peekable();
