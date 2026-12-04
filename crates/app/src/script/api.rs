@@ -362,11 +362,17 @@ pub(crate) fn v_verify(env: &mut Env, args: Vec<Value>) -> Result<Value, String>
             g["not_judged"] = json!(line);
         }
         // #5449, #1565: what the whole program leaves, read in the
-        // block's frame - advisory, so it rides with the warnings.
+        // block's frame - advisory, so it rides with the warnings. It
+        // reads the whole program, so only a verify of the whole
+        // document pays for it; a verify of named operations says so.
         let mut warnings = r.warnings;
-        match crate::stock_sim::left::left_findings(&env.world) {
-            Ok(left) => warnings.extend(left),
-            Err(why) => g["left_not_judged"] = json!(why),
+        if args.is_empty() {
+            match crate::stock_sim::left::left_findings(&env.world) {
+                Ok(left) => warnings.extend(left),
+                Err(why) => g["left_not_judged"] = json!(why),
+            }
+        } else {
+            g["left_not_judged"] = json!("the leftover is read on a verify of the whole document, not of named operations");
         }
         if !warnings.is_empty() {
             g["warnings"] = gate_warnings(env, &warnings, &mut operations);
