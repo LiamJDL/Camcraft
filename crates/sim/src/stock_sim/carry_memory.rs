@@ -91,12 +91,12 @@ impl Body {
                 let k = (ix >= 0.0 && iy >= 0.0 && ix < r.nx as f64 && iy < r.ny as f64)
                     .then(|| ix as usize + iy as usize * r.nx)
                     .filter(|&k| !read.empty_at(k));
-                match k {
-                    Some(k) => {
-                        self.dex.lower(j, r.top_at(k));
-                        self.floor[j] = self.floor[j].max(read.floor_at(k));
-                    }
-                    None => self.dex.lower(j, f64::NEG_INFINITY),
+                if let Some(k) = k {
+                    self.dex.lower(j, r.top_at(k));
+                    self.floor[j] = self.floor[j].max(read.floor_at(k));
+                }
+                if k.is_none() || self.empty_at(j) {
+                    self.clear(j);
                 }
             }
         }
@@ -136,14 +136,23 @@ impl Body {
                         }
                     }
                 }
-                if lo > hi {
-                    self.dex.lower(j, f64::NEG_INFINITY);
-                    continue;
+                if lo <= hi {
+                    let (a, b) = (z(lo), z(hi));
+                    self.dex.lower(j, a.max(b));
+                    self.floor[j] = self.floor[j].max(a.min(b));
                 }
-                let (a, b) = (z(lo), z(hi));
-                self.dex.lower(j, a.max(b));
-                self.floor[j] = self.floor[j].max(a.min(b));
+                if lo > hi || self.empty_at(j) {
+                    self.clear(j);
+                }
             }
         }
+    }
+
+    /// Column `j` holds no material: air at both ends. A floor left
+    /// under a cleared top would stand up as a top when the part is
+    /// turned over (`Body::carry` swaps them), and the checks read tops.
+    fn clear(&mut self, j: usize) {
+        self.dex.lower(j, f64::NEG_INFINITY);
+        self.floor[j] = f64::INFINITY;
     }
 }
