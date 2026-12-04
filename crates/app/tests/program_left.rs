@@ -42,6 +42,13 @@ fn block_stl(dir: &std::path::Path) -> std::path::PathBuf {
 
 /// Face the 20 mm stock down to `cut_z` over the block and read verify's findings.
 fn findings_facing_to(cut_z: f64, tag: &str) -> Vec<Value> {
+    let verify = verify_facing_to(cut_z, tag, json!({}));
+    assert!(verify["gate"]["left_not_judged"].is_null(), "the leftover was read: {verify}");
+    verify["findings"].as_array().cloned().unwrap_or_default()
+}
+
+/// The same program, verified with `args` (the whole document, or named operations).
+fn verify_facing_to(cut_z: f64, tag: &str, args: Value) -> Value {
     let dir = std::env::temp_dir().join(format!("camcraft-program-left-{tag}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("fixture dir");
     let stl = block_stl(&dir);
@@ -53,10 +60,9 @@ fn findings_facing_to(cut_z: f64, tag: &str) -> Vec<Value> {
         "params": { "top_z": { "reference": "fixed", "offset": 20.0 }, "stepdown": 2.0,
                     "cut_z": { "reference": "fixed", "offset": cut_z } } }));
     call(&mut s, 5, "generate", json!({ "name": "F" }));
-    let verify = call(&mut s, 6, "verify", json!({}));
+    let verify = call(&mut s, 6, "verify", args);
     std::fs::remove_dir_all(&dir).expect("clean fixture");
-    assert!(verify["gate"]["left_not_judged"].is_null(), "the leftover was read: {verify}");
-    verify["findings"].as_array().cloned().unwrap_or_default()
+    verify
 }
 
 fn left(findings: &[Value]) -> Vec<&Value> {
@@ -79,4 +85,13 @@ fn a_face_to_the_part_top_leaves_nothing() {
     let findings = findings_facing_to(10.0, "flush");
     assert!(left(&findings).is_empty(), "{findings:?}");
     assert!(!findings.iter().any(|f| f["kind"] == json!("piece_freed")), "{findings:?}");
+}
+
+#[test]
+fn a_verify_of_named_operations_leaves_the_leftover_to_the_whole_document() {
+    let verify = verify_facing_to(12.0, "named", json!({ "name": "F" }));
+    let findings = verify["findings"].as_array().cloned().unwrap_or_default();
+    assert!(left(&findings).is_empty(), "the reading is the whole program's, not one operation's: {findings:?}");
+    let why = verify["gate"]["left_not_judged"].as_str().unwrap_or_default();
+    assert!(why.contains("whole document"), "a named verify says where the leftover is read: {verify}");
 }
