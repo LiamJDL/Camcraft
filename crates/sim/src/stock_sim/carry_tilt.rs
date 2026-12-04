@@ -19,14 +19,19 @@
 //!   the old frame, runs slanted; the stock box, a bar's wall, every
 //!   swept tool and every clip are read along it.
 //! - **Otherwise the column hull**: with no retained cuts, past the read's
-//!   budgets, or over a stock mesh (read along an axis only). Each old
-//!   column is a prism, its cell from floor to top; each new column's
-//!   centre line is walked through the cells its plan crosses, its floor
-//!   the first material met and its top the last. Never smaller than what
-//!   the columns hold along that line; a face level in the old frame
-//!   lands exact (a part seated on a riser reads its contact); a wall
-//!   moves out at most half a cell. A lattice past the per-axis limit is
-//!   refused by name.
+//!   budgets, or over a stock mesh (read along an axis only). The real
+//!   face between a column that holds material and one cut away stands
+//!   anywhere up to the cut one's centre (#874's rule), so each old
+//!   column is a prism, its cell from the lowest floor to the highest top
+//!   of the material columns in its three by three block. Each new
+//!   column's centre line is walked through the cells its plan crosses,
+//!   its floor the first material met and its top the last. Never smaller
+//!   than the stock whose faces stand between the column centres (a
+//!   feather thinner than a cell between two cut centres is below the
+//!   grid, as before the turn); a face level in the old frame lands exact
+//!   (a part seated on a riser reads its contact); a wall moves out at
+//!   most one cell past its column's cell. A lattice past the per-axis
+//!   limit is refused by name.
 //! - **The tilted body keeps its columns, not the turned history.** The
 //!   sub-pitch boundary reads (#1580) take quarter-turn frames, so the
 //!   carried body is a floor and a top per column: a cavity inside a
@@ -115,11 +120,12 @@ impl Body {
     pub(super) fn column_tilted(&self, turn: &TiltTurn) -> Result<Body, String> {
         let d = &self.dex;
         let c = d.cell;
-        // The old material's box: every cell that holds some, floor to top.
+        let spans = self.reach();
+        // The material's box: every cell it reaches, floor to top.
         let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
-        for k in (0..d.nx * d.ny).filter(|&k| !self.empty_at(k)) {
+        for (k, &(f, t)) in spans.iter().enumerate().filter(|(_, s)| s.0 <= s.1) {
             let (x, y) = (d.x0 + (k % d.nx) as f64 * c, d.y0 + (k / d.nx) as f64 * c);
-            for (j, (a, b)) in [(x, x + c), (y, y + c), (self.floor_at(k), d.top_at(k))].into_iter().enumerate() {
+            for (j, (a, b)) in [(x, x + c), (y, y + c), (f, t)].into_iter().enumerate() {
                 lo[j] = lo[j].min(a);
                 hi[j] = hi[j].max(b);
             }
@@ -162,7 +168,7 @@ impl Body {
                 // The new column's centre line, back in the old frame.
                 let v = [x - t[0], y - t[1], -t[2]];
                 let a = [0, 1, 2].map(|i| r[0][i] * v[0] + r[1][i] * v[1] + r[2][i] * v[2]);
-                if let Some((f, tp)) = self.walk(a, r[2], (lo[2], hi[2])) {
+                if let Some((f, tp)) = self.walk(a, r[2], (lo[2], hi[2]), &spans) {
                     floor[j] = f;
                     top[j] = tp;
                 }
@@ -173,10 +179,31 @@ impl Body {
         Body::from_parts(Dexel::from_grid(x0, y0, c, nx, ny, stock_z, top), floor, false)
     }
 
+    /// Each column's prism reaching its eight neighbours' (the module
+    /// law): the lowest floor and the highest top of the material columns
+    /// in its three by three block, `(inf, -inf)` where none holds any.
+    fn reach(&self) -> Vec<(f64, f64)> {
+        let d = &self.dex;
+        let (nx, ny) = (d.nx as isize, d.ny as isize);
+        (0..d.nx * d.ny)
+            .map(|k| {
+                let (i, j) = ((k % d.nx) as isize, (k / d.nx) as isize);
+                let mut span = (f64::INFINITY, f64::NEG_INFINITY);
+                for (u, v) in (j - 1..=j + 1).flat_map(|v| (i - 1..=i + 1).map(move |u| (u, v))) {
+                    let n = (u + v * nx) as usize;
+                    if (0..nx).contains(&u) && (0..ny).contains(&v) && !self.empty_at(n) {
+                        span = (span.0.min(self.floor_at(n)), span.1.max(d.top_at(n)));
+                    }
+                }
+                span
+            })
+            .collect()
+    }
+
     /// The first and last material the line `a + s dir` meets in the
-    /// columns' prisms, walking the cells its plan crosses in order;
-    /// material stands between the heights `z`.
-    fn walk(&self, a: [f64; 3], dir: [f64; 3], z: (f64, f64)) -> Option<(f64, f64)> {
+    /// prisms `spans` (floor, top per column), walking the cells its plan
+    /// crosses in order; material stands between the heights `z`.
+    fn walk(&self, a: [f64; 3], dir: [f64; 3], z: (f64, f64), spans: &[(f64, f64)]) -> Option<(f64, f64)> {
         let d = &self.dex;
         let (c, n, g) = (d.cell, [d.nx, d.ny], [d.x0, d.y0]);
         // The stretch of the line over the lattice and between the heights.
@@ -206,8 +233,8 @@ impl Body {
             });
             let e = exit[0].min(exit[1]).min(end);
             let k = cell[0] + cell[1] * n[0];
-            if !self.empty_at(k) {
-                let (f, t) = (self.floor_at(k), d.top_at(k));
+            let (f, t) = spans[k];
+            if f <= t {
                 let (u, w) = if dir[2] == 0.0 {
                     if f <= a[2] && a[2] <= t { (s, e) } else { (f64::INFINITY, f64::NEG_INFINITY) }
                 } else {

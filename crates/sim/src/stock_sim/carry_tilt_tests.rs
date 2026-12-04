@@ -276,16 +276,24 @@ fn turned_box(turn: &TiltTurn, lo: [f64; 3], hi: [f64; 3]) -> ([f64; 3], [f64; 3
     (a, b)
 }
 
-/// A 20 x 12 x 10 block with a pocket 4 deep and a step 3 down along
-/// its front, its cuts retained.
-fn pocketed() -> Body {
-    let mut stock = CarriedStock::Column(Body::on_floor(Dexel::block(0.0, 0.0, 20.0, 12.0, 10.0, 0.5).expect("block"), 0.0));
-    let pocket = [feed((5.0, 4.0, 6.0), (5.0, 8.0, 6.0)), feed((5.0, 8.0, 6.0), (14.0, 8.0, 6.0))];
-    let step = [feed((-5.0, 0.0, 7.0), (25.0, 0.0, 7.0))];
-    for moves in [&pocket[..], &step[..]] {
+/// A 20 x 12 x 10 block of `cell` columns, each pass cut by a flat 4 mm
+/// end mill, its cuts retained.
+fn cut_block(cell: f64, passes: &[&[Move]]) -> Body {
+    let mut stock = CarriedStock::Column(Body::on_floor(Dexel::block(0.0, 0.0, 20.0, 12.0, 10.0, cell).expect("block"), 0.0));
+    for moves in passes {
         stock.simulate(&[SimOp { moves, radius: 2.0, ball: false, cone: None, corner: None }]).expect("cut");
     }
     stock.into_body().expect("column body")
+}
+
+/// An L pocket 4 deep, its ends round.
+fn pocket() -> [Move; 2] {
+    [feed((5.0, 4.0, 6.0), (5.0, 8.0, 6.0)), feed((5.0, 8.0, 6.0), (14.0, 8.0, 6.0))]
+}
+
+/// The block with the L pocket and a step 3 down along its front.
+fn pocketed() -> Body {
+    cut_block(0.5, &[&pocket(), &[feed((-5.0, 0.0, 7.0), (25.0, 0.0, 7.0))]])
 }
 
 fn bare(mut body: Body) -> Body {
@@ -436,5 +444,58 @@ fn spent_budget_takes_the_hull() {
         let carried = body.carry_tilted(&turn).unwrap_or_else(|e| panic!("{name}: the column hull, not {e}"));
         assert_eq!((carried.dex.nx, carried.dex.ny), (hull.dex.nx, hull.dex.ny), "{name}");
         assert!((carried.volume() - hull.volume()).abs() < 1e-9, "{name}: {} against {}", carried.volume(), hull.volume());
+    }
+}
+
+/// A 20 x 12 x 10 block, 1 mm cells, with a slot cut 5 down whose near
+/// wall stands 0.4 past a cell edge, between a full column's centre and a
+/// cut one's (#5435 review): along Y the wall is at x 10.4, along X at y 6.4.
+fn walled(along_x: bool) -> Body {
+    let slot = if along_x { feed((-5.0, 8.4, 5.0), (25.0, 8.4, 5.0)) } else { feed((12.4, -5.0, 5.0), (12.4, 17.0, 5.0)) };
+    cut_block(1.0, &[&[slot]])
+}
+
+/// Along every new column's centre line the hull holds what the exact
+/// read of the same cuts holds: a wall whose real face stands between two
+/// column centres, turned about Z and tilted about X, and the L pocket's
+/// round ends and inside corner under the compound turn. The exact read
+/// may sit up to its ray step (0.0001) outside the face. A feather
+/// thinner than a cell between two cut centres is below the grid, as
+/// before the turn: the pocketed block's step meets the pocket's round end
+/// in such a cusp, so it is not judged here.
+#[test]
+fn hull_holds_the_exact_read() {
+    let about_z = |a: f64| {
+        let (s, c) = a.sin_cos();
+        [[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]]
+    };
+    let tol = 0.0001 + 1e-9;
+    for (name, body, (r, t)) in [
+        ("the wall along Y turned 30 about Z", walled(false), (about_z(D30), [2.0, -1.0, 0.0])),
+        ("the wall along X tilted 30 about X", walled(true), (about_x(D30), [0.0, 0.0, 3.0])),
+        ("the L pocket under the compound turn", cut_block(0.5, &[&pocket()]), compound()),
+    ] {
+        let turn = tilt(r, t);
+        let exact = body.carry_tilted(&turn).expect("exact read");
+        let hull = bare(body).carry_tilted(&turn).expect("column hull");
+        let lattice = |b: &Body| (b.dex.x0, b.dex.y0, b.dex.nx, b.dex.ny);
+        assert_eq!(lattice(&exact), lattice(&hull), "{name}: one lattice");
+        let mut read = 0;
+        for k in 0..exact.dex.nx * exact.dex.ny {
+            if exact.empty_at(k) {
+                continue;
+            }
+            read += 1;
+            let (f, top) = (exact.floor_at(k), exact.dex.top_at(k));
+            assert!(
+                !hull.empty_at(k) && hull.floor_at(k) <= f + tol && top <= hull.dex.top_at(k) + tol,
+                "{name}: column ({}, {}) holds {}..{} in the hull, {f}..{top} read exact",
+                k % exact.dex.nx,
+                k / exact.dex.nx,
+                hull.floor_at(k),
+                hull.dex.top_at(k)
+            );
+        }
+        assert!(read > 200, "{name}: {read} columns read");
     }
 }
