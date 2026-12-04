@@ -219,7 +219,7 @@ impl Body {
                 end = end.min(u.max(w));
             }
         }
-        if !(s <= end) {
+        if s > end || s.is_nan() || end.is_nan() {
             return None;
         }
         let mut cell = [0, 1].map(|i| (((a[i] + s * dir[i] - g[i]) / c).floor().max(0.0) as usize).min(n[i] - 1));
