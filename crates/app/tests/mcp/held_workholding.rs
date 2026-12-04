@@ -38,7 +38,7 @@ fn mesh<'a>(work: &'a Value, kind: &str, name: &str) -> &'a Value {
 /// The span of coordinate `k` (0 x, 1 y, 2 z) over a flat triangle list.
 fn span(row: &Value, k: usize) -> (f64, f64) {
     let v: Vec<f64> = row["triangles"].as_array().expect("triangles").iter().map(|n| n.as_f64().expect("a number")).collect();
-    assert!(!v.is_empty() && v.len() % 9 == 0, "{row}");
+    assert!(!v.is_empty() && v.len().is_multiple_of(9), "{row}");
     v.iter().skip(k).step_by(3).fold((f64::MAX, f64::MIN), |(lo, hi), x| (lo.min(*x), hi.max(*x)))
 }
 
