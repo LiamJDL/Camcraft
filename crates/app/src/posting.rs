@@ -384,6 +384,14 @@ pub(crate) use wcs_slot::same_placement;
 mod mounts;
 #[path = "posting_setup_change.rs"]
 mod setup_change;
+
+/// The setups of each file the program posts, in program order: a run per
+/// hold under one file per hold (#5437), one per setup under one file per
+/// setup, else one per mount. A file posts with its first setup's options.
+#[must_use]
+pub(crate) fn file_runs(world: &flecs_ecs::prelude::World) -> Vec<Vec<String>> {
+    setup_change::split(world, crate::setup_mount::program_mounts(world, true)).into_iter().map(|m| m.setups).collect()
+}
 #[path = "posting_pattern.rs"]
 mod pattern;
 #[path = "posting_program.rs"]

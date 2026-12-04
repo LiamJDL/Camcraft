@@ -4,18 +4,21 @@
 //!
 //! Provenance: our own fixtures over our own commands; made-up parts only.
 
+use std::collections::BTreeMap;
+
 use flecs_ecs::prelude::World;
 
 use camcraft_app::commands::{
-    AddTool, CreateOperation, CreateSetup, GenerateOperation, History, SetPostOptions, SetProgramInfo, SetSetupHoldsOn, SetSetupPost,
-    SetStock,
+    ActivateSetup, AddTool, CreateOperation, CreateSetup, GenerateOperation, History, SetPostOptions, SetProgramInfo, SetSetupHoldsOn,
+    SetSetupPost, SetSetupPostScriptOptions, SetStock,
 };
 use camcraft_app::operation::{Height, OpParams, SrcRef};
-use camcraft_app::schema::{BetweenSetups, PostOptions, PostRef, ProgramInfo};
+use camcraft_app::post::options::OptionValue;
+use camcraft_app::schema::{BetweenSetups, PostOptions, PostRef, PostScriptOptions, ProgramInfo};
 use camcraft_app::stock::StockShape;
 use camcraft_app::tools::catalog;
 use camcraft_app::world::new_world;
-use camcraft_app::{posting, project};
+use camcraft_app::{posting, project, setup_post_options};
 
 const TOOL: &str = "EM-0400-2FL";
 
@@ -172,4 +175,23 @@ fn holds_split_per_mount_in_program_order() {
     h.execute(&world, SetSetupPost::new(&world, "Setup3", Some(PostRef::Named("Haas".into()))).expect("Haas on Setup3"));
     choose(&world, &mut h, BetweenSetups::FilePerHold);
     assert_eq!(setups(&post(&world, "mounts")), [vec!["Setup1", "Setup2"], vec!["Setup4"], vec!["Setup3"]]);
+}
+
+
+/// Each hold's file posts with its first setup's script options, so a
+/// setup that disagrees with the first on its own hold is refused by
+/// name, whichever setup is active.
+#[test]
+fn a_hold_the_active_setup_is_not_on_is_checked_too() {
+    let (world, mut h) = doc(&[("Setup3", "Setup2")]);
+    choose(&world, &mut h, BetweenSetups::FilePerHold);
+    h.execute(&world, ActivateSetup::new(&world, Some("Setup1")).expect("active"));
+    let mut own = BTreeMap::new();
+    own.insert("writeToolList".into(), OptionValue::Bool(false));
+    own.insert("showSequenceNumbers".into(), OptionValue::Str("every-block".into()));
+    let mut next = PostScriptOptions::default();
+    next.set_for_post(&setup_post_options::post_key(&PostRef::Builtin), own);
+    h.execute(&world, SetSetupPostScriptOptions::for_setup(&world, "Setup3", Some(next)).expect("own options"));
+    let problems = setup_post_options::program_problems(&world);
+    assert!(problems.iter().any(|p| p.contains("'Setup3'") && p.contains("'Setup2'")), "{problems:?}");
 }
