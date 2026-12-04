@@ -1,5 +1,5 @@
-//! The scene: the machine file's URDF model, and on it the tools of the job file, its fixture hardware, and the part
-//! and stock models given on the command line, each body with the machine part it rides on.
+//! The scene: the machine file's URDF model, and on it a set-up's tools, fixture hardware and part, stock and fixture
+//! models (from a job file and the command line, or from a CAM project), each body with the machine part it rides on.
 //! Provenance: our own; the job file is a plain JSON record of the set-up (work offsets with A B, the trunnion's
 //! offset, each tool's stack of pieces and its length, and the fixture boxes).
 
@@ -170,6 +170,192 @@ fn num(v: &Value) -> Option<f64> {
     v.as_f64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
 }
 
+/// One piece of a tool in the tool's own frame: the tip at Z0, up the spindle axis.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Shape {
+    /// A ball of this diameter sitting on the tip.
+    Ball { d: f64 },
+    /// A cylinder of this diameter from `z0` to `z1` over the tip.
+    Cyl { d: f64, z0: f64, z1: f64 },
+}
+
+/// A piece of a tool: one that cuts, or one that holds it (shank, holder, arbor, collet, nut).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Piece {
+    pub name: String,
+    pub role: Role,
+    pub shape: Shape,
+}
+
+/// A tool: how far it stands out of the spindle nose, and its pieces.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ToolSpec {
+    pub number: u32,
+    pub length: f64,
+    pub pieces: Vec<Piece>,
+}
+
+/// A body of the work side stated in a work offset's frame: fixture hardware, a fixture, the part or the stock.
+pub struct WorkBody {
+    pub name: String,
+    /// The work offset it is stated in.
+    pub wcs: String,
+    /// It turns with the platter (else it stands on the machine table).
+    pub on_platter: bool,
+    /// Its points into the work offset's frame.
+    pub place: Xf,
+    pub tris: Vec<Tri>,
+    /// Convex solids for it, when it has them (in its own frame).
+    pub solids: Vec<Solid>,
+    pub role: Role,
+}
+
+/// What a set-up puts on the machine: its work offsets, its tools and the bodies of its work side.
+#[derive(Default)]
+pub struct Inputs {
+    pub offsets: Offsets,
+    /// The trunnion's work offset: its A B are where the part sits level.
+    pub trunnion: String,
+    /// Tool lengths by H number (nose method).
+    pub lengths: HashMap<u32, f64>,
+    pub tools: Vec<ToolSpec>,
+    pub work: Vec<WorkBody>,
+    /// What the source of these says about them.
+    pub notes: Vec<String>,
+}
+
+impl Inputs {
+    /// A job file's work offsets, tool stacks and fixture hardware, and the models given on the command line.
+    pub fn from_job(job: &Path, models: &[ModelSpec]) -> Result<Inputs, String> {
+        let jtext = std::fs::read_to_string(job).map_err(|e| format!("{}: {e}", job.display()))?;
+        let j: Value = serde_json::from_str(&jtext).map_err(|e| format!("{}: {e}", job.display()))?;
+        let mut notes = Vec::new();
+        let mut offsets = Offsets::new();
+        for (k, v) in j.as_object().ok_or("the job file is not an object")? {
+            let key = wcs_key(k);
+            let is_wcs = key.strip_prefix('G').is_some_and(|n| n.parse::<u32>().is_ok_and(|n| (54..=59).contains(&n)) || n.starts_with("154P"));
+            if !is_wcs || !v.is_object() {
+                continue;
+            }
+            let g = |a: &str| v.get(a).and_then(num);
+            let (Some(x), Some(y), Some(z)) = (g("X"), g("Y"), g("Z")) else {
+                notes.push(format!("job: {k} has no X Y Z: left out"));
+                continue;
+            };
+            offsets.insert(key, [x, y, z, g("A").unwrap_or(0.0), g("B").unwrap_or(0.0)]);
+        }
+        let trunnion = j.pointer("/trunnion/wcs").and_then(Value::as_str).map_or_else(|| "G57".to_owned(), wcs_key);
+        if !offsets.contains_key(&trunnion) {
+            return Err(format!("job: the trunnion's work offset {trunnion} is not in the job file"));
+        }
+        let mut lengths = HashMap::new();
+        if let Some(o) = j.get("tool_offsets").and_then(Value::as_object) {
+            for (k, v) in o {
+                if let (Ok(t), Some(l)) = (k.parse::<u32>(), num(v)) {
+                    lengths.insert(t, l);
+                }
+            }
+        }
+        if j.get("tool_offsets_provisional").and_then(Value::as_bool) == Some(true) {
+            notes.push("job: the tool lengths are PROVISIONAL (not measured): every Z, and every clearance under the head, moves with them".into());
+        }
+
+        let mut tools = Vec::new();
+        if let Some(stacks) = j.get("tool_stack").and_then(Value::as_object) {
+            for (k, segs) in stacks {
+                let Ok(t) = k.parse::<u32>() else { continue };
+                let length = lengths.get(&t).copied().unwrap_or_else(|| {
+                    notes.push(format!("job: T{t} has no length: drawn 200 long"));
+                    200.0
+                });
+                let mut pieces = Vec::new();
+                for (i, s) in segs.as_array().into_iter().flatten().enumerate() {
+                    let name = s.get("name").and_then(Value::as_str).unwrap_or("").to_owned();
+                    let low = name.to_lowercase();
+                    let holder = ["holder", "arbor", "flange", "collet", "shank", "nut"].iter().any(|w| low.contains(w));
+                    let role = if holder { Role::Holder } else { Role::Cutter };
+                    let shape = if let Some(d) = s.get("ball_d_mm").and_then(num) {
+                        Shape::Ball { d }
+                    } else if let Some(d) = s.get("d_mm").and_then(num) {
+                        let z = s.get("z_mm").and_then(Value::as_array);
+                        let z0 = z.and_then(|z| z.first()).and_then(num).unwrap_or(0.0);
+                        let z1 = z.and_then(|z| z.get(1)).and_then(num).unwrap_or(length);
+                        if z1 <= z0 {
+                            continue;
+                        }
+                        Shape::Cyl { d, z0, z1 }
+                    } else {
+                        notes.push(format!("job: T{t} piece {i} ({name}) has no size: left out"));
+                        continue;
+                    };
+                    pieces.push(Piece { name, role, shape });
+                }
+                tools.push(ToolSpec { number: t, length, pieces });
+            }
+        }
+
+        let mut work = Vec::new();
+        for f in j.get("fixture_hardware").and_then(Value::as_array).into_iter().flatten() {
+            let name = f.get("name").and_then(Value::as_str).unwrap_or("fixture").to_owned();
+            let w = f.get("wcs").and_then(Value::as_str).map_or_else(|| trunnion.clone(), wcs_key);
+            if !offsets.contains_key(&w) {
+                notes.push(format!("job: fixture {name}: {w} is not in the job file: left out"));
+                continue;
+            }
+            if f.get("present").and_then(Value::as_bool) == Some(false) {
+                notes.push(format!("job: fixture {name} is marked not fitted: not checked"));
+                continue;
+            }
+            if let Some(u) = f.get("use").and_then(Value::as_str) {
+                notes.push(format!("job: fixture {name} names library hardware {u}: give its head_d_mm and head_k_mm in the job file; left out"));
+                continue;
+            }
+            let (Some(z0), Some(k)) = (f.get("seat_work_z_mm").and_then(num), f.get("head_k_mm").and_then(num)) else {
+                notes.push(format!("job: fixture {name}: no seat or height: left out"));
+                continue;
+            };
+            let on_platter = f.get("on_platter").and_then(Value::as_bool).unwrap_or(true);
+            let (mut tris, mut solids) = (Vec::new(), Vec::new());
+            for b in f.get("boxes").and_then(Value::as_array).into_iter().flatten() {
+                let r = |a: &str| b.get(a).and_then(Value::as_array).and_then(|v| Some((num(v.first()?)?, num(v.get(1)?)?)));
+                if let (Some(x), Some(y)) = (r("x"), r("y")) {
+                    tris.extend(cuboid([x.0, y.0, z0], [x.1, y.1, z0 + k]));
+                    solids.push(Solid::cuboid([x.0, y.0, z0], [x.1, y.1, z0 + k]));
+                }
+            }
+            // Bolt heads and clamp knobs: a cylinder of head_d_mm standing at each of at[].
+            let heads: Vec<(f64, f64)> = f.get("at").and_then(Value::as_array).into_iter().flatten().filter_map(|a| Some((num(a.get(0)?)?, num(a.get(1)?)?))).collect();
+            match f.get("head_d_mm").and_then(num) {
+                Some(d) => {
+                    for (x, y) in heads {
+                        let mut c = cylinder(d / 2.0, z0, z0 + k, 32);
+                        c.iter_mut().flatten().for_each(|v| (v[0], v[1]) = (v[0] + x, v[1] + y));
+                        tris.extend(c);
+                        solids.push(Solid::Cyl { c: [x, y, z0 + k / 2.0], u: [0.0, 0.0, 1.0], r: d / 2.0, hh: k / 2.0 });
+                    }
+                }
+                None if !heads.is_empty() => notes.push(format!("job: fixture {name}: at[] with no head_d_mm: its heads left out")),
+                None => {}
+            }
+            if solids.is_empty() {
+                notes.push(format!("job: fixture {name}: neither boxes[] nor at[]: nothing to check"));
+                continue;
+            }
+            work.push(WorkBody { name, wcs: w, on_platter, place: Xf::ID, tris, solids, role: Role::Fixture });
+        }
+
+        for m in models {
+            if !offsets.contains_key(&m.wcs) {
+                return Err(format!("--model {}: {} is not in the job file", m.path, m.wcs));
+            }
+            let mesh = camcraft_geometry::mesh_read::stl::parse_file(Path::new(&m.path)).map_err(|e| format!("--model {}: {e:?}", m.path))?;
+            let name = Path::new(&m.path).file_stem().map_or_else(|| m.path.clone(), |s| s.to_string_lossy().into_owned());
+            work.push(WorkBody { name, wcs: m.wcs.clone(), on_platter: true, place: Xf::shift(m.shift), tris: tris_of(&mesh.facets), solids: Vec::new(), role: m.role });
+        }
+        Ok(Inputs { offsets, trunnion, lengths, tools, work, notes })
+    }
+}
+
 impl Scene {
     /// Each machine part's frame for these machine axis values.
     pub fn frames(&self, p: &Ax) -> Result<Vec<Xf>, String> {
@@ -184,7 +370,8 @@ impl Scene {
         frames[b.link].after(&b.local)
     }
 
-    pub fn load(mch: &Path, job: &Path, models: &[ModelSpec]) -> Result<Scene, String> {
+    /// The machine file's model, with a set-up's tools and work-side bodies placed on it.
+    pub fn build(mch: &Path, inputs: Inputs) -> Result<Scene, String> {
         let mtext = std::fs::read_to_string(mch).map_err(|e| format!("{}: {e}", mch.display()))?;
         let tree = camcraft_post::machine::parse_mch_tree(&mtext).map_err(|e| format!("{}: {e}", mch.display()))?;
         let machine = camcraft_simview::check::urdf::load(&mch.to_string_lossy(), &tree)?
@@ -282,35 +469,9 @@ impl Scene {
             bodies.push(Body { name, side, role: Role::Machine, link: b.part, local: Xf::ID, bvh: Bvh::new(tris_of(&b.triangles)), tool: None, solids, group: id.to_owned(), assumed, change });
         }
 
-        let jtext = std::fs::read_to_string(job).map_err(|e| format!("{}: {e}", job.display()))?;
-        let j: Value = serde_json::from_str(&jtext).map_err(|e| format!("{}: {e}", job.display()))?;
-        let mut offsets = Offsets::new();
-        for (k, v) in j.as_object().ok_or("the job file is not an object")? {
-            let key = wcs_key(k);
-            let is_wcs = key.strip_prefix('G').is_some_and(|n| n.parse::<u32>().is_ok_and(|n| (54..=59).contains(&n)) || n.starts_with("154P"));
-            if !is_wcs || !v.is_object() {
-                continue;
-            }
-            let g = |a: &str| v.get(a).and_then(num);
-            let (Some(x), Some(y), Some(z)) = (g("X"), g("Y"), g("Z")) else {
-                notes.push(format!("job: {k} has no X Y Z: left out"));
-                continue;
-            };
-            offsets.insert(key, [x, y, z, g("A").unwrap_or(0.0), g("B").unwrap_or(0.0)]);
-        }
-        let tw = j.pointer("/trunnion/wcs").and_then(Value::as_str).map_or_else(|| "G57".to_owned(), wcs_key);
-        let pivot = *offsets.get(&tw).ok_or_else(|| format!("job: the trunnion's work offset {tw} is not in the job file"))?;
-        let mut lengths = HashMap::new();
-        if let Some(o) = j.get("tool_offsets").and_then(Value::as_object) {
-            for (k, v) in o {
-                if let (Ok(t), Some(l)) = (k.parse::<u32>(), num(v)) {
-                    lengths.insert(t, l);
-                }
-            }
-        }
-        if j.get("tool_offsets_provisional").and_then(Value::as_bool) == Some(true) {
-            notes.push("job: the tool lengths are PROVISIONAL (not measured): every Z, and every clearance under the head, moves with them".into());
-        }
+        let Inputs { offsets, trunnion: tw, lengths, tools, work, notes: given } = inputs;
+        notes.extend(given);
+        let pivot = *offsets.get(&tw).ok_or_else(|| format!("the trunnion's work offset {tw} is not given"))?;
 
         // A work offset's frame into the platter's: points stated in it while A and B are at its own values.
         let probe = |w: &Ax| -> Result<Xf, String> {
@@ -323,112 +484,44 @@ impl Scene {
         };
 
         let mut cutters: HashMap<u32, (f64, bool)> = HashMap::new();
-        if let Some(stacks) = j.get("tool_stack").and_then(Value::as_object) {
-            for (k, segs) in stacks {
-                let Ok(t) = k.parse::<u32>() else { continue };
-                let len = lengths.get(&t).copied().unwrap_or_else(|| {
-                    notes.push(format!("job: T{t} has no length: drawn 200 long"));
-                    200.0
-                });
-                let local = Xf::shift([0.0, 0.0, -len]);
-                for (i, s) in segs.as_array().into_iter().flatten().enumerate() {
-                    let name = s.get("name").and_then(Value::as_str).unwrap_or("");
-                    let low = name.to_lowercase();
-                    let holder = ["holder", "arbor", "flange", "collet", "shank", "nut"].iter().any(|w| low.contains(w));
-                    let role = if holder { Role::Holder } else { Role::Cutter };
-                    let (tris, solid) = if let Some(d) = s.get("ball_d_mm").and_then(num) {
-                        if role == Role::Cutter {
-                            cutters.insert(t, (d / 2.0, true));
+        for t in &tools {
+            let local = Xf::shift([0.0, 0.0, -t.length]);
+            for p in &t.pieces {
+                let (tris, solid) = match p.shape {
+                    Shape::Ball { d } => {
+                        if p.role == Role::Cutter {
+                            cutters.insert(t.number, (d / 2.0, true));
                         }
                         (sphere([0.0, 0.0, d / 2.0], d / 2.0), Solid::Ball { c: [0.0, 0.0, d / 2.0], r: d / 2.0 })
-                    } else if let Some(d) = s.get("d_mm").and_then(num) {
-                        let z = s.get("z_mm").and_then(Value::as_array);
-                        let z0 = z.and_then(|z| z.first()).and_then(num).unwrap_or(0.0);
-                        let z1 = z.and_then(|z| z.get(1)).and_then(num).unwrap_or(len);
-                        if z1 <= z0 {
-                            continue;
-                        }
+                    }
+                    Shape::Cyl { d, z0, z1 } => {
                         // The piece at the tip cuts (a ball, when the tool has one, wins).
-                        if role == Role::Cutter && z0 <= 1e-9 && !cutters.get(&t).is_some_and(|c| c.1) {
-                            cutters.insert(t, (d / 2.0, false));
+                        if p.role == Role::Cutter && z0 <= 1e-9 && !cutters.get(&t.number).is_some_and(|c| c.1) {
+                            cutters.insert(t.number, (d / 2.0, false));
                         }
                         (cylinder(d / 2.0, z0, z1, 48), Solid::upright(d / 2.0, z0, z1))
-                    } else {
-                        notes.push(format!("job: T{t} piece {i} ({name}) has no size: left out"));
-                        continue;
-                    };
-                    bodies.push(Body { name: format!("T{t} {name}"), side: Side::Spindle, role, link: head, local, bvh: Bvh::new(tris), tool: Some(t), solids: vec![solid], group: "tool".into(), assumed: false, change: false });
-                }
-            }
-        }
-
-        for f in j.get("fixture_hardware").and_then(Value::as_array).into_iter().flatten() {
-            let name = f.get("name").and_then(Value::as_str).unwrap_or("fixture").to_owned();
-            let w = f.get("wcs").and_then(Value::as_str).map_or_else(|| tw.clone(), wcs_key);
-            let Some(wo) = offsets.get(&w) else {
-                notes.push(format!("job: fixture {name}: {w} is not in the job file: left out"));
-                continue;
-            };
-            if f.get("present").and_then(Value::as_bool) == Some(false) {
-                notes.push(format!("job: fixture {name} is marked not fitted: not checked"));
-                continue;
-            }
-            if let Some(u) = f.get("use").and_then(Value::as_str) {
-                notes.push(format!("job: fixture {name} names library hardware {u}: give its head_d_mm and head_k_mm in the job file; left out"));
-                continue;
-            }
-            let (Some(z0), Some(k)) = (f.get("seat_work_z_mm").and_then(num), f.get("head_k_mm").and_then(num)) else {
-                notes.push(format!("job: fixture {name}: no seat or height: left out"));
-                continue;
-            };
-            let on_platter = f.get("on_platter").and_then(Value::as_bool).unwrap_or(true);
-            let (mut tris, mut solids) = (Vec::new(), Vec::new());
-            for b in f.get("boxes").and_then(Value::as_array).into_iter().flatten() {
-                let r = |a: &str| b.get(a).and_then(Value::as_array).and_then(|v| Some((num(v.first()?)?, num(v.get(1)?)?)));
-                if let (Some(x), Some(y)) = (r("x"), r("y")) {
-                    tris.extend(cuboid([x.0, y.0, z0], [x.1, y.1, z0 + k]));
-                    solids.push(Solid::cuboid([x.0, y.0, z0], [x.1, y.1, z0 + k]));
-                }
-            }
-            // Bolt heads and clamp knobs: a cylinder of head_d_mm standing at each of at[].
-            let heads: Vec<(f64, f64)> = f.get("at").and_then(Value::as_array).into_iter().flatten().filter_map(|a| Some((num(a.get(0)?)?, num(a.get(1)?)?))).collect();
-            match f.get("head_d_mm").and_then(num) {
-                Some(d) => {
-                    for (x, y) in heads {
-                        let mut c = cylinder(d / 2.0, z0, z0 + k, 32);
-                        c.iter_mut().flatten().for_each(|v| (v[0], v[1]) = (v[0] + x, v[1] + y));
-                        tris.extend(c);
-                        solids.push(Solid::Cyl { c: [x, y, z0 + k / 2.0], u: [0.0, 0.0, 1.0], r: d / 2.0, hh: k / 2.0 });
                     }
-                }
-                None if !heads.is_empty() => notes.push(format!("job: fixture {name}: at[] with no head_d_mm: its heads left out")),
-                None => {}
+                };
+                let name = format!("T{} {}", t.number, p.name);
+                bodies.push(Body { name, side: Side::Spindle, role: p.role, link: head, local, bvh: Bvh::new(tris), tool: Some(t.number), solids: vec![solid], group: "tool".into(), assumed: false, change: false });
             }
-            if solids.is_empty() {
-                notes.push(format!("job: fixture {name}: neither boxes[] nor at[]: nothing to check"));
-                continue;
-            }
-            let (lnk, local) = if on_platter {
-                (platter, probe(wo)?)
-            } else {
-                (table, Xf::shift([wo[0] - pivot[0], wo[1] - pivot[1], wo[2] - pivot[2]]))
-            };
-            bodies.push(Body { name, side: Side::Work, role: Role::Fixture, link: lnk, local, bvh: Bvh::new(tris), tool: None, solids, group: "fixture".into(), assumed: false, change: false });
         }
 
-        for m in models {
-            let wo = offsets.get(&m.wcs).ok_or_else(|| format!("--model {}: {} is not in the job file", m.path, m.wcs))?;
-            let mesh = camcraft_geometry::mesh_read::stl::parse_file(Path::new(&m.path)).map_err(|e| format!("--model {}: {e:?}", m.path))?;
-            let tris = tris_of(&mesh.facets);
-            let local = probe(wo)?.after(&Xf::shift(m.shift));
-            let name = Path::new(&m.path).file_stem().map_or_else(|| m.path.clone(), |s| s.to_string_lossy().into_owned());
-            let group = match m.role {
+        for w in work {
+            let wo = offsets.get(&w.wcs).ok_or_else(|| format!("{}: its work offset {} is not given", w.name, w.wcs))?;
+            let (lnk, base) = if w.on_platter { (platter, probe(wo)?) } else { (table, Xf::shift([wo[0] - pivot[0], wo[1] - pivot[1], wo[2] - pivot[2]])) };
+            let group = match w.role {
                 Role::Stock => "stock",
                 Role::Fixture => "fixture",
                 _ => "part",
             };
-            bodies.push(Body { name, side: Side::Work, role: m.role, link: platter, local, bvh: Bvh::new(tris), tool: None, solids: Vec::new(), group: group.into(), assumed: false, change: false });
+            bodies.push(Body { name: w.name, side: Side::Work, role: w.role, link: lnk, local: base.after(&w.place), bvh: Bvh::new(w.tris), tool: None, solids: w.solids, group: group.into(), assumed: false, change: false });
         }
         Ok(Scene { title, machine, bodies, offsets, lengths, cutters, notes, trunnion: tw, rigid, quiet, turns, change })
+    }
+
+    /// The scene of a job file and the models given on the command line.
+    pub fn load(mch: &Path, job: &Path, models: &[ModelSpec]) -> Result<Scene, String> {
+        Scene::build(mch, Inputs::from_job(job, models)?)
     }
 }
