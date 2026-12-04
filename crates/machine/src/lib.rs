@@ -14,5 +14,7 @@ pub mod scene;
 pub mod solid;
 pub mod stock;
 pub mod timeline;
+#[doc(hidden)]
+pub mod toy;
 #[cfg(feature = "view")]
 pub mod view;
