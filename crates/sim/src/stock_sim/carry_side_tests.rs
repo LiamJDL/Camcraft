@@ -360,3 +360,42 @@ fn a_hole_across_the_turn_comes_back_past_the_old_budget() {
     let k = ((10.05 - d.x0) / d.cell) as usize + ((6.05 - d.y0) / d.cell) as usize * d.nx;
     assert!((d.top_at(k) - 3.0).abs() < 1e-6, "the hole stands at {}", d.top_at(k));
 }
+
+/// The top of the column holding point (`x`, `y`).
+fn top_at(b: &Body, x: f64, y: f64) -> f64 {
+    let d = &b.dex;
+    let k = d.col(crate::geo2d::Point2::new(x, y)).unwrap_or_else(|| panic!("({x}, {y}) is off the lattice"));
+    if b.empty_at(k) { f64::NEG_INFINITY } else { d.top_at(k) }
+}
+
+/// Material never comes back: a hole drilled before a side-on turn whose
+/// read takes the column hull is open again when the part turns back,
+/// though the turned hull filled it (it lay across the turned columns).
+#[test]
+fn a_hole_drilled_before_the_turn_is_open_when_the_part_turns_back() {
+    let mut stock = CarriedStock::Column(Body::on_floor(
+        Dexel::block(0.0, 0.0, 20.0, 12.0, 10.0, 0.5).expect("block"),
+        0.0,
+    ));
+    // A D4 hole from the top at (10, 6), its floor at z 4.
+    let drill = [feed((10.0, 6.0, 12.0), (10.0, 6.0, 4.0))];
+    stock.simulate(&[SimOp { moves: &drill, radius: 2.0, ball: false, cone: None, corner: None }]).expect("drill");
+    let mut body = stock.into_body().expect("column body");
+    assert!(top_at(&body, 10.25, 6.25) <= 4.0 + 1e-9, "the drill missed");
+    // No retained cuts: both turns take the column hull.
+    body.dex.history = None;
+    let back = SideTurn::from_matrix([[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, -1.0, 0.0]], [0.0; 3]).expect("turn back");
+    let turned = CarriedStock::Column(body).carry_through(&CarryTurn::Side(side())).expect("side-on");
+    let home = turned.carry_through(&CarryTurn::Side(back)).expect("back").into_body().expect("column body");
+    // Inside the hole (a cell clear of its rim) nothing stands over its floor.
+    for (x, y) in [(10.25, 6.25), (9.25, 5.25), (10.75, 6.75), (9.25, 6.75), (10.75, 5.25)] {
+        let t = top_at(&home, x, y);
+        assert!(t <= 4.0 + 1e-9, "the hole is filled at ({x}, {y}): top {t}");
+    }
+    // Beside it the block stands whole, floor to top.
+    for (x, y) in [(3.25, 3.25), (16.75, 9.25), (10.25, 1.25), (5.25, 6.25)] {
+        let t = top_at(&home, x, y);
+        assert!((t - 10.0).abs() < 1e-9, "the block lost material at ({x}, {y}): top {t}");
+    }
+    assert!(home.volume() > 20.0 * 12.0 * 10.0 - 4.0 * 4.0 * 6.0 - 1e-6, "more went than the hole: {}", home.volume());
+}

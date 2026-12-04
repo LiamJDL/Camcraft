@@ -499,3 +499,28 @@ fn hull_holds_the_exact_read() {
         assert!(read > 200, "{name}: {read} columns read");
     }
 }
+
+/// Material never comes back through tilted turns either: a hole drilled
+/// before a 30 degree tilt whose read takes the column hull is open when
+/// the part tilts back, and the block beside it stands whole.
+#[test]
+fn a_hole_drilled_before_a_tilt_is_open_when_the_part_tilts_back() {
+    let body = bare(cut_block(0.5, &[&[feed((10.0, 6.0, 12.0), (10.0, 6.0, 4.0))]]));
+    let there = CarriedStock::Column(body).carry_through(&CarryTurn::Tilted(tilt(about_x(D30), [0.0; 3]))).expect("tilted");
+    let home = there
+        .carry_through(&CarryTurn::Tilted(tilt(about_x(-D30), [0.0; 3])))
+        .expect("tilted back")
+        .into_body()
+        .expect("column body");
+    let d = &home.dex;
+    let top = |x: f64, y: f64| {
+        let k = d.col(crate::geo2d::Point2::new(x, y)).expect("on the lattice");
+        if home.empty_at(k) { f64::NEG_INFINITY } else { d.top_at(k) }
+    };
+    for (x, y) in [(10.25, 6.25), (9.25, 5.25), (10.75, 6.75)] {
+        assert!(top(x, y) <= 4.0 + 1e-9, "the hole is filled at ({x}, {y}): top {}", top(x, y));
+    }
+    for (x, y) in [(3.25, 3.25), (16.75, 9.25), (5.25, 6.25)] {
+        assert!(top(x, y) >= 10.0 - 1e-9, "the block lost material at ({x}, {y}): top {}", top(x, y));
+    }
+}

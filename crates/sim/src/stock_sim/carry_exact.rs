@@ -46,7 +46,7 @@ impl Frame {
         }
     }
 
-    fn side(turn: &SideTurn) -> Self {
+    pub(super) fn side(turn: &SideTurn) -> Self {
         Self { q: turn.q.map(|r| r.map(f64::from)), t: Point3::new(turn.t[0], turn.t[1], turn.t[2]) }
     }
 
