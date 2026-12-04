@@ -8,8 +8,8 @@
 //! vendor material consulted.
 //!
 //! View state only: it reads `interact::height_planes` (the draft heights
-//! that the scene draws) and writes nothing. The in-scene corner tags stay:
-//! they say where each plane is, the card says what each colour means.
+//! that the scene draws) and writes nothing. The viewport tags show where
+//! each plane is. This card shows the operation name and the plane values.
 
 use crate::interact;
 use crate::state::State;

@@ -452,8 +452,8 @@ pub fn collect_job(world: &World, op: &Operation, op_name: &str) -> Result<GenJo
     // The axial pilots ahead (#103): a bore pass's approach runs down
     // the hole the drill made, which the facing-only prior cannot read.
     let turned = op.params.kind().info().section == super::kinds::Section::Turning;
-    // #1449: a pocket or a 2D Adaptive entering down pre-drilled holes reads them too.
-    let predrilled = matches!(op.params, OpParams::Pocket { .. } | OpParams::Adaptive2D { .. })
+    // #1449: a pocket, a 2D Adaptive or a slot entering down pre-drilled holes reads them too.
+    let predrilled = matches!(op.params, OpParams::Pocket { .. } | OpParams::Adaptive2D { .. } | OpParams::Slot { .. })
         && op.params.links().is_some_and(|l| l.approach.predrilled);
     let drills_ahead =
         if turned || predrilled { crate::rest::drills_ahead(world, op_name, setup) } else { Vec::new() };

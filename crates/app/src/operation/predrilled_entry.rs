@@ -31,6 +31,11 @@ use crate::stock_sim::{Columns, Dexel};
 /// side: the hole's diameter must be at least the tool's plus twice this.
 pub const CLEARANCE: f64 = 0.1;
 
+/// A round-floor slot (#4741) is cut in centre-line rows that each dive
+/// on their own: pre-drilled entry is not read there yet (#1449).
+pub(super) const ROUND_FLOOR_NOTE: &str =
+    "entry: pre-drilled entry is not read on a round-floor slot yet - each row keeps the asked entry";
+
 /// Two hole centres closer than this (mm) are one hole.
 const SAME_HOLE: f64 = 1e-3;
 

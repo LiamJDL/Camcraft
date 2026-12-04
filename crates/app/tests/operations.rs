@@ -36,6 +36,9 @@ mod slot_round_floor;
 // #5172: an operation's own spindle speed.
 #[path = "operations/op_spindle_speed.rs"]
 mod op_spindle_speed;
+// #1449 (third slice): the Slot's pre-drilled entry.
+#[path = "operations/predrilled_slot.rs"]
+mod predrilled_slot;
 
 use flecs_ecs::prelude::World;
 

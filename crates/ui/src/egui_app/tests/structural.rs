@@ -32,6 +32,9 @@ mod tool_properties;
 #[path = "structural/thread_repeat.rs"]
 mod thread_repeat;
 
+#[path = "structural/plane_labels.rs"]
+mod plane_labels;
+
 #[path = "structural/folder_refresh.rs"]
 mod folder_refresh;
 

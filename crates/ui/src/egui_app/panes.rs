@@ -41,7 +41,7 @@ mod ribbon_strip;
 mod run;
 mod section_drop;
 mod status_bar;
-mod status_chips;
+pub(crate) mod status_chips;
 mod table;
 mod view_menus;
 
