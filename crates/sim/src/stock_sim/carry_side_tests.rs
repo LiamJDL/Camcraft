@@ -481,3 +481,50 @@ fn a_read_laid_on_the_kept_cells_keeps_its_walls_where_they_are() {
         }
     }
 }
+
+/// A kept column that holds no material can still carry a top: the
+/// last the column store wrote there, its floor above it or none at
+/// all. Laid on the kept cells, such a column must not stand higher
+/// than the read under its centre, nor at all where the read has none:
+/// the checks read tops, and a stale top beside the part reads as a
+/// wall the holder meets.
+#[test]
+fn a_kept_column_that_holds_no_material_stands_no_higher_than_the_read() {
+    use super::super::carry_exact::Frame;
+    let mut kept = Body::on_floor(Dexel::block(0.0, 0.0, 20.0, 13.0, 10.0, 0.5).expect("kept block"), 0.0);
+    let mut read = Body::on_floor(Dexel::block(0.0, 0.0, 20.0, 12.0, 10.0, 0.5).expect("read block"), 0.0);
+    read.dex.history = None;
+    // The kept body's last row (beyond the read) and its row at y 1.25
+    // hold no material: no floor under a top of 10.
+    for jy in 0..kept.dex.ny {
+        for jx in 0..kept.dex.nx {
+            let y = kept.dex.center(jx, jy).y;
+            if (y - 12.75).abs() < 1e-9 || (y - 1.25).abs() < 1e-9 {
+                kept.floor[jx + jy * kept.dex.nx] = f64::INFINITY;
+            }
+        }
+    }
+    // The read stands at 7 along y 1.25.
+    for jy in 0..read.dex.ny {
+        for jx in 0..read.dex.nx {
+            if (read.dex.center(jx, jy).y - 1.25).abs() < 1e-9 {
+                read.dex.lower(jx + jy * read.dex.nx, 7.0);
+            }
+        }
+    }
+    let out = read.remember(kept.memory_through(Frame::IDENTITY, true));
+    let d = &out.dex;
+    assert!(d.x0.abs() < 1e-12 && d.y0.abs() < 1e-12, "not laid on the kept cells: {} {}", d.x0, d.y0);
+    for jy in 0..d.ny {
+        for jx in 0..d.nx {
+            let (c, k) = (d.center(jx, jy), jx + jy * d.nx);
+            let t = d.top_at(k);
+            if c.y > 12.0 {
+                assert!(!(t > -1e9), "past the read the column at ({}, {}) stands {t}, not air", c.x, c.y);
+            } else {
+                let want = if (c.y - 1.25).abs() < 1e-9 { 7.0 } else { 10.0 };
+                assert!((t - want).abs() < 1e-9, "the column at ({}, {}) stands {t}, not {want}", c.x, c.y);
+            }
+        }
+    }
+}
