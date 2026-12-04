@@ -48,6 +48,9 @@ mod laser_kind;
 // #4081: the Laser Profile operation.
 #[path = "machine/laser_profile.rs"]
 mod laser_profile;
+// #4081: the Laser Profile through the Grbl laser post.
+#[path = "machine/laser_post.rs"]
+mod laser_post;
 // #3406: part-in-spindle mode and table tool stations on a mill.
 #[path = "machine/part_in_spindle.rs"]
 mod part_in_spindle;

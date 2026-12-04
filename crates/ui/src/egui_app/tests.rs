@@ -76,6 +76,7 @@ mod op_speed_row;
 mod kit_review_5268;
 mod stock_size;
 mod dxf_profile;
+mod stock_sketch_edit;
 mod stock_quick_op;
 mod stock_axis;
 mod stock_material;
@@ -89,11 +90,14 @@ mod stock_fit_sides;
 mod raw_stock_row;
 mod layout;
 mod pane_fold;
+mod fold_pill;
 mod panel_setups;
 mod machines_pane;
 mod machines_edit;
 mod machines_axis_chain;
 mod machine_wire_edm;
+mod machine_editor_names;
+mod tool_library_names;
 mod unsaved;
 mod post_refusal;
 #[cfg(not(target_arch = "wasm32"))]
@@ -102,6 +106,7 @@ mod program_units;
 mod gcode_viewer;
 mod first_setup;
 mod guided_setup;
+mod guided_setup_layout;
 mod work_envelope;
 // #2632: the operator-side arrow and text of the work envelope.
 mod operator_side;
@@ -127,6 +132,10 @@ mod page_layout_windows;
 mod page_layout_1366;
 // #5228: the workspace card frame and the seam check.
 mod page_layout_shell;
+// #5230: the setup page layout checks, split from page_layout.rs.
+mod page_layout_setup;
+// #5354: the 3D view under the cards, and the pointer routing over it.
+mod view_under_cards;
 mod pocket_climb;
 // #4601: Contour Feeds -> Climb milling through the kit checkbox.
 mod contour_climb;
@@ -224,6 +233,8 @@ mod one_pick_rule;
 // #692: the user-facing pick-through toggle (off by default) reaches the far side.
 mod pick_through;
 mod display_menu;
+// #5231: revD slice 5 - the Display pill, the hint line, the heights key.
+mod viewport_overlays;
 // #2834 and #2958: the Display menu's quality, line width and
 // anti-aliasing entries.
 mod display_quality;
@@ -344,6 +355,10 @@ mod import_outward;
 mod ribbon_accesskit;
 // #4484: the one command table, the menu bar and its layout test.
 mod command_table;
+// #4498: the revD menu set, View > Panels and Theme, the overflow.
+mod menu_set;
+// #5232: the kit's application bar, its document tab and quick actions.
+mod app_bar;
 // #1946: native AI chat dock panel, worker, Inbox::channel MCP dispatch, and offline UI tests.
 mod ai_chat;
 // #2011: EDM tool visibility matches selectable machine kinds.
