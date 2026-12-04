@@ -64,9 +64,12 @@ pub(crate) fn left_findings(world: &World) -> Result<Vec<GateWarning>, String> {
     let block = body_of(&origin)?;
     let (min, max) = block.bounds().ok_or("the stock is empty")?;
     let clip_bodies = clips.iter().map(body_of).collect::<Result<Vec<_>, String>>()?;
-    let mut within = vec![Within { body: &block, to_setup: Rigid::IDENTITY }];
-    for (c, body) in clips.iter().zip(&clip_bodies) {
-        within.push(Within { body, to_setup: rigid(world, &origin, c)? });
+    // Each stock's own mesh, in its body's frame (none: its columns alone).
+    let mesh = |s: &Option<String>| crate::stock_view::stock_facets(world, s.as_deref()).unwrap_or_default();
+    let (block_mesh, clip_meshes): (Vec<_>, Vec<_>) = (mesh(&origin), clips.iter().map(mesh).collect());
+    let mut within = vec![Within { body: &block, to_setup: Rigid::IDENTITY, facets: &block_mesh }];
+    for ((c, body), facets) in clips.iter().zip(&clip_bodies).zip(&clip_meshes) {
+        within.push(Within { body, to_setup: rigid(world, &origin, c)?, facets });
     }
     let edge = left_edge(min, max, BUDGET, FINEST);
     let mut setups: Vec<&Option<String>> = Vec::new();

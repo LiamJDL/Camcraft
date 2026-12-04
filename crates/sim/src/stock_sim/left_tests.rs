@@ -1,8 +1,9 @@
 //! The leftover reading on made-up parts: a ridge the cutter stepped
 //! round, a lip a corner radius leaves at an open edge, a fin only a
 //! side setup could reach, a skin on a slope, a sliver too thin for the
-//! grid, a ball's corner round that is no finding, a core a through cut
-//! freed, and an open shell that judges nothing.
+//! grid, a ball's corner round that is no finding, a stock face the
+//! program leaves as it came, a core a through cut freed, and an open
+//! shell that judges nothing.
 
 use super::*;
 use crate::cl::{Move, MoveKind};
@@ -59,7 +60,7 @@ fn stock(top: f64) -> Body {
 }
 
 fn read(stock: &Body, setups: &[SetupCut], part: &[Triangle], top: f64) -> LeftReport {
-    let within = [Within { body: stock, to_setup: Rigid::IDENTITY }];
+    let within = [Within { body: stock, to_setup: Rigid::IDENTITY, facets: &[] }];
     program_left(&LeftInput { within: &within, setups, part, min: p(-30.0, -20.0, 0.0), max: p(30.0, 20.0, top), edge: EDGE })
         .expect("reading")
 }
@@ -148,7 +149,7 @@ fn metal_left_on_a_slope_is_measured_to_the_part_within_half_a_voxel() {
     let moves = cols(30.0 * c + 2.0, -38.0, 11.0, -24.0, 24.0, 2.0);
     let ops = [flat(&moves, 4.0)];
     let stock = Body::on_floor(Dexel::block(-15.0, -20.0, 15.0, 20.0, 30.0, EDGE).expect("stock grid"), 0.0);
-    let within = [Within { body: &stock, to_setup: Rigid::IDENTITY }];
+    let within = [Within { body: &stock, to_setup: Rigid::IDENTITY, facets: &[] }];
     let setups = [SetupCut { to_setup: slope, ops: &ops }];
     let r = program_left(&LeftInput { within: &within, setups: &setups, part: &part, min: p(-15.0, -20.0, 0.0), max: p(15.0, 20.0, 30.0), edge: EDGE })
         .expect("reading");
@@ -264,4 +265,20 @@ fn the_edge_keeps_the_box_under_its_budget() {
     let e = left_edge(p(0.0, 0.0, 0.0), p(100.0, 100.0, 100.0), 1_000_000, 0.1);
     assert!((e - 1.0).abs() < 1e-9, "{e}");
     assert!((left_edge(p(0.0, 0.0, 0.0), p(1.0, 1.0, 1.0), 1_000_000, 0.1) - 0.1).abs() < 1e-12);
+}
+
+#[test]
+fn a_stock_face_the_program_leaves_as_it_came_is_no_finding() {
+    // The part keeps the stock's +X side, 29.3; the stock's columns are
+    // 2 mm, so the last one (centre 29) stands to 30.
+    let stk = block(p(-30.0, -20.0, 0.0), p(29.3, 20.0, 30.0));
+    let body = Body::on_mesh(Dexel::from_facets(&stk, 2.0).expect("stock grid"), &stk);
+    let (min, max) = body.bounds().expect("stock bounds");
+    assert!(max.x > 29.9, "the columns stand past the mesh: {max:?}");
+    let part = block(p(-30.0, -20.0, 0.0), p(29.3, 20.0, 10.0));
+    let moves = rows(10.0, -40.0, 40.0, -30.0, 30.0, 4.0);
+    let ops = [flat(&moves, 4.0)];
+    let within = [Within { body: &body, to_setup: Rigid::IDENTITY, facets: &stk }];
+    let r = program_left(&LeftInput { within: &within, setups: &[upright(&ops)], part: &part, min, max, edge: EDGE }).expect("reading");
+    assert!(r.left.is_empty(), "nothing stands outside the stock's own mesh: {r:?}");
 }
