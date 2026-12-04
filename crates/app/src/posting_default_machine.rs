@@ -178,17 +178,18 @@ pub(super) fn default_limit_check(world: &World, m: &Machine, ops: &[(String, En
         let tool = model::find_by_name(world, &op.tool)
             .and_then(|t| model::tool_of(world, &t))
             .ok_or_else(|| format!("{name}: tool {} is not in the library", op.tool))?;
-        let rpm = super::posted_rpm(&tool);
+        let rpm = super::posted_rpm_of(&op, &tool);
+        let fix = if super::own_speed(&op, &tool).is_some() { crate::machine::OP_SPINDLE_FIX } else { crate::machine::SPINDLE_FIX };
         if rpm > 0.0 {
             if let Some(hi) = m.spindle_max
                 && rpm > hi
             {
-                say(format!("{name}: tool {} runs {rpm:.0} rpm, above the machine's {hi:.0} - {}", op.tool, crate::machine::SPINDLE_FIX));
+                say(format!("{name}: tool {} runs {rpm:.0} rpm, above the machine's {hi:.0} - {fix}", op.tool));
             }
             if let Some(lo) = m.spindle_min
                 && rpm < lo
             {
-                say(format!("{name}: tool {} runs {rpm:.0} rpm, below the machine's {lo:.0} - {}", op.tool, crate::machine::SPINDLE_FIX));
+                say(format!("{name}: tool {} runs {rpm:.0} rpm, below the machine's {lo:.0} - {fix}", op.tool));
             }
         }
         let cache = model::toolpath_of(world, e).ok_or_else(|| format!("{name}: lost its toolpath"))?;

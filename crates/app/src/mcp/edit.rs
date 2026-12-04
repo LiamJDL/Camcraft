@@ -280,10 +280,15 @@ pub(super) fn add_operation(env: &mut Env, a: &Map<String, Value>) -> Result<Val
         crate::cutting_rows::seed_feed_for_tool(&env.world, &mut params, &t);
     }
     let named_entry = a.get("params").and_then(Value::as_object).is_some_and(|p| p.contains_key("entry"));
+    let mut own_rpm = None;
     if let Some(patch) = a.get("params") {
-        params = patched(&params, patch)?;
+        let (patch, rpm) = take_rpm(patch)?;
+        own_rpm = rpm.flatten();
+        params = patched(&params, &patch)?;
     }
-    let cmd = CreateOperation::with_named_entry(&env.world, &name, tool, src, params, named_entry).map_err(cmd_err)?;
+    let cmd = CreateOperation::with_named_entry(&env.world, &name, tool, src, params, named_entry)
+        .and_then(|c| c.with_own_rpm(&env.world, own_rpm))
+        .map_err(cmd_err)?;
     env.history.execute(&env.world, cmd);
     let mut out = json!({ "operation": name, "kind": label, "status": "never" });
     clearance_warning(env, &name, &mut out);
@@ -293,7 +298,17 @@ pub(super) fn add_operation(env: &mut Env, a: &Map<String, Value>) -> Result<Val
 pub(super) fn edit_operation(env: &mut Env, a: &Map<String, Value>) -> Result<Value, String> {
     let name = req_str(a, "name")?;
     let key = find_op(env, name)?;
-    let patch = a.get("params").ok_or("\"params\" is required")?;
+    let (patch, rpm) = take_rpm(a.get("params").ok_or("\"params\" is required")?)?;
+    let patch = &patch;
+    // #5172: a patch naming only the speed changes only the speed, so the
+    // toolpath stays current (the coolant's law).
+    if let Some(rpm) = rpm
+        && patch.as_object().is_some_and(Map::is_empty)
+    {
+        let cmd = EditOperationParams::with_rpm(&env.world, &key, rpm).map_err(cmd_err)?;
+        env.history.execute(&env.world, cmd);
+        return Ok(json!({ "operation": key, "rpm": rpm }));
+    }
     let e = model::find_by_name(&env.world, &key).ok_or_else(|| format!("no operation named '{key}'"))?;
     let op = model::operation_of(&env.world, &e).ok_or_else(|| format!("'{key}' is not an operation"))?;
     let named_entry = patch.as_object().is_some_and(|p| p.contains_key("entry"));
@@ -312,12 +327,35 @@ pub(super) fn edit_operation(env: &mut Env, a: &Map<String, Value>) -> Result<Va
         let call = json!({ "name": name, "params": fields });
         format!("{error}. Use flat parameter fields without the kind wrapper. Corrected call: edit_operation {call}")
     })?;
-    let cmd = EditOperationParams::with_named_entry(&env.world, &key, next, named_entry).map_err(cmd_err)?;
+    let mut cmd = EditOperationParams::with_named_entry(&env.world, &key, next, named_entry).map_err(cmd_err)?;
+    if let Some(rpm) = rpm {
+        cmd = cmd.and_rpm(&env.world, rpm).map_err(cmd_err)?;
+    }
     env.history.execute(&env.world, cmd);
     let params = model::operation_of(&env.world, &e).map(|o| project::params_to_json(&o.params));
     let mut out = json!({ "operation": key, "status": "stale", "params": params });
+    if let Some(rpm) = rpm {
+        out["rpm"] = json!(rpm);
+    }
     clearance_warning(env, &key, &mut out);
     Ok(out)
+}
+
+/// #5172: an operation's own spindle speed rides the `params` patch as
+/// `rpm` (a number, or null for its tool's speed). It is no field of a
+/// kind's parameters, so it leaves the patch before the patch is read;
+/// the outer `None` is a patch that does not name it.
+fn take_rpm(patch: &Value) -> Result<(Value, Option<Option<f64>>), String> {
+    let Some((map, v)) = patch.as_object().and_then(|m| Some((m, m.get("rpm")?))) else {
+        return Ok((patch.clone(), None));
+    };
+    let rpm = match v {
+        Value::Null => None,
+        v => Some(v.as_f64().ok_or("bad params patch: rpm is the operation's own spindle speed, a number, or null for its tool's")?),
+    };
+    let mut rest = map.clone();
+    rest.remove("rpm");
+    Ok((Value::Object(rest), Some(rpm)))
 }
 
 /// #2121: a clearance plane set inside raw stock is said when the

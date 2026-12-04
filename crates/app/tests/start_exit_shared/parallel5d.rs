@@ -64,6 +64,7 @@ fn parallel5d(start: Option<(f64, f64)>, exit: Option<(f64, f64)>) -> camcraft_a
         coolant: Default::default(),
         after: Default::default(),
         suppressed: false,
+        rpm: None,
     }
 }
 

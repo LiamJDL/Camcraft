@@ -45,6 +45,7 @@ pub(super) fn operation_for(
         coolant: Default::default(),
         after: Default::default(),
         suppressed: false,
+        rpm: None,
     }
 }
 

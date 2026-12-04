@@ -231,14 +231,15 @@ pub fn program_problems_by(world: &World, voice: &dyn Fn(Option<&str>) -> WorkVo
                 if crate::cutting_turn::css_of(&op.params, &tool).is_some() {
                     continue; // G96: clamped by css_of above
                 }
-                let rpm = crate::posting::posted_rpm(&tool);
+                let rpm = crate::posting::posted_rpm_of(&op, &tool);
                 if rpm > hold {
                     let label = model::operation_label(world, &name, &e);
                     let (r, h) = shown(rpm, hold);
+                    // #5172: an operation running its own speed lowers that.
+                    let fix = if crate::posting::own_speed(&op, &tool).is_some() { String::from("lower the operation's own spindle speed") } else { format!("lower tool {}'s rpm", op.tool) };
                     out.push(format!(
-                        "{label}: turns the work at {r} rpm (G97), over setup '{}''s workholding maximum of {h} rpm - lower tool {}'s rpm or state the chuck's real rating",
-                        setup_name(),
-                        op.tool
+                        "{label}: turns the work at {r} rpm (G97), over setup '{}''s workholding maximum of {h} rpm - {fix} or state the chuck's real rating",
+                        setup_name()
                     ));
                 }
             }

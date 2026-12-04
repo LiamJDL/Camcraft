@@ -178,6 +178,8 @@ pub fn check_ops(world: &World, machine: &Machine, program: &[(String, flecs_ecs
         let tool = crate::tool_body::judged(world, &tool_entity, tool)
             .map_err(|e| format!("{name}: tool {}: {e}", op.tool))?
             .0;
+        // #5172: judged at the speed the program commands for this op.
+        let tool = posting::at_op_speed(&op, tool);
         let cache = model::toolpath_of(world, e).ok_or_else(|| format!("{name}: lost its toolpath"))?;
         // Travel numbers in the file are PROGRAM coordinates; the
         // cached moves are world millimeters. This is the post's own
@@ -191,7 +193,11 @@ pub fn check_ops(world: &World, machine: &Machine, program: &[(String, flecs_ecs
         // which is never spun, is not judged against the spindle range
         // (#565); every cutter is, by its own rpm.
         let rpm = posting::posted_rpm(&tool);
-        out.check_spindle(machine, Some(SourceLocation::Operation(name)), &op.tool, rpm);
+        if posting::own_speed(&op, &tool).is_some() {
+            out.check_op_spindle(machine, name, &op.tool, rpm);
+        } else {
+            out.check_spindle(machine, Some(SourceLocation::Operation(name)), &op.tool, rpm);
+        }
         // Spindle power (M13.2): the estimate the cutting data makes
         // of the op's own engagement against the stated motor. Every
         // input must be stated - machine power, document material,

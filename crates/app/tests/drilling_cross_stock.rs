@@ -81,6 +81,7 @@ fn op() -> Operation {
         coolant: Default::default(),
         after: Default::default(),
         suppressed: false,
+        rpm: None,
     }
 }
 

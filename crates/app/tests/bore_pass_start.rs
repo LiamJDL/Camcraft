@@ -74,6 +74,7 @@ fn generate(world: &World, params: OpParams) -> Toolpath {
         coolant: Default::default(),
         after: Default::default(),
         suppressed: false,
+        rpm: None,
     };
     operation::generate(world, &op, "B").map(|(p, _)| p).expect("a legal bore")
 }

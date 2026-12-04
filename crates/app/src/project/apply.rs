@@ -971,6 +971,10 @@ pub(super) fn check_and_apply(world: &World, mut file: ProjectFile) -> Result<Ve
                         items.iter().map(geo_sel_of).collect(),
                     ),
                 };
+                // #5172: a stored speed is a spindle speed, or the file is corrupt.
+                if let Some(r) = odto.rpm.filter(|r| !(r.is_finite() && *r > 0.0)) {
+                    return Err(corrupt(format!("operation spindle speed {r} rpm must be over 0")));
+                }
                 entity.entity_view(world).set(Operation {
                     tool: odto.tool,
                     src,
@@ -981,6 +985,7 @@ pub(super) fn check_and_apply(world: &World, mut file: ProjectFile) -> Result<Ve
                     coolant: odto.coolant,
                     after: odto.after,
                     suppressed: odto.suppressed,
+                    rpm: odto.rpm,
                 });
                 if odto.label.is_some() || odto.order.is_some() || !odto.needs_review.is_empty() {
                     entity.entity_view(world).set(OperationMeta {

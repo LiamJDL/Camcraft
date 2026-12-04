@@ -48,6 +48,7 @@ fn pocket(start: Pick, exit: Pick, strategy: camcraft_app::machining2d::PocketSt
         coolant: Default::default(),
         after: Default::default(),
         suppressed: false,
+        rpm: None,
     }
 }
 

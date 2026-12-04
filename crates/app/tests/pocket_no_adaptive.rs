@@ -91,6 +91,7 @@ fn raw_operation(params: OpParams) -> camcraft_app::schema::Operation {
         coolant: Default::default(),
         after: Default::default(),
         suppressed: false,
+        rpm: None,
     }
 }
 

@@ -332,6 +332,7 @@ fn enabling_aligned_3d_keeps_tilt_refused_and_passes_2d_area() {
         coolant: Default::default(),
         after: Default::default(),
         suppressed: false,
+        rpm: None,
     };
     let why =
         camcraft_app::setup_align::generation_problem(&world, &op).expect("tilt is still refused");
