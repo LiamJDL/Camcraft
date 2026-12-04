@@ -57,6 +57,7 @@
 
 use super::carried::CarriedStock;
 use super::carry_exact::READ_BUDGET;
+use super::carry_exact::Frame;
 use super::carry_history::RAY_SPENT;
 use super::carry::{unit, Body, LatticeTurn, CARRY_TURN_REFUSAL};
 use super::carry_tilt::{TiltTurn, FIELD_TILT_CARRY_REFUSAL};
@@ -207,9 +208,13 @@ impl CarriedStock {
     pub fn carry_through(self, turn: &CarryTurn) -> Result<CarriedStock, String> {
         match (turn, self) {
             (CarryTurn::Lattice(t), stock) => stock.carry(t),
-            (CarryTurn::Side(t), CarriedStock::Column(b)) => b.carry_side(t).map(CarriedStock::Column),
+            (CarryTurn::Side(t), CarriedStock::Column(b)) => {
+                b.carry_side(t).map(|o| CarriedStock::Column(o.remember(b.memory_through(Frame::side(t), true))))
+            }
             (CarryTurn::Side(_), CarriedStock::Field(_)) => Err(FIELD_SIDE_CARRY_REFUSAL.into()),
-            (CarryTurn::Tilted(t), CarriedStock::Column(b)) => b.carry_tilted(t).map(CarriedStock::Column),
+            (CarryTurn::Tilted(t), CarriedStock::Column(b)) => {
+                b.carry_tilted(t).map(|o| CarriedStock::Column(o.remember(b.memory_through(Frame::tilted(t), true))))
+            }
             (CarryTurn::Tilted(_), CarriedStock::Field(_)) => Err(FIELD_TILT_CARRY_REFUSAL.into()),
         }
     }
