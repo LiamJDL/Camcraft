@@ -13,7 +13,22 @@ use camcraft_app::units::Unit;
 
 use super::layout::prop_row_hint;
 use super::spindle_row::{hold_to_machine, refusal, rpm_for, surface_speed};
-use crate::state::{CommandKind, State};
+use crate::state::{CommandKind, ErrorScope, State};
+
+impl State {
+    /// The row's commit: one undoable `EditOperationParams` (here, so the
+    /// state module keeps its size budget).
+    pub(crate) fn edit_operation_rpm(&mut self, name: &str, rpm: Option<f64>) {
+        match camcraft_app::commands::EditOperationParams::with_rpm(&self.world, name, rpm) {
+            Ok(command) => {
+                self.history.execute(&self.world, command);
+                self.doc_version += 1;
+                self.status = rpm.map_or_else(|| format!("{name} runs its tool's spindle speed"), |r| format!("{name} runs its own spindle speed, {r:.0} rpm"));
+            }
+            Err(err) => self.refuse(ErrorScope::Operation, format!("spindle speed not changed: {err}")),
+        }
+    }
+}
 
 /// The row, for operation `name` on `tool`. A tool that turns no spindle,
 /// or an operation on constant surface speed, offers none.
