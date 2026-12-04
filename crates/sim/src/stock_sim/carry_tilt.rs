@@ -5,7 +5,9 @@
 //! Provenance: our own design on #5435, after #874's side-on carry. The
 //! exact read is interval CSG along a slanted line: the slab method, a
 //! line-cylinder quadratic and the swept tools' distance bounds
-//! (`carry_history`). No vendor material consulted.
+//! (`carry_history`). The column hull walks the old grid as Amanatides
+//! and Woo's voxel traversal (1987) walks a ray. No vendor material
+//! consulted.
 //!
 //! ## The laws here
 //!
@@ -15,18 +17,29 @@
 //!   tries them first.
 //! - **Retained cuts are read exactly.** Each new column's line, back in
 //!   the old frame, runs slanted; the stock box, a bar's wall, every
-//!   swept tool and every clip are read along it. A stock mesh is read
-//!   along an axis only and is refused by name, as the read budgets are.
+//!   swept tool and every clip are read along it.
+//! - **Otherwise the column hull**: with no retained cuts, past the read's
+//!   budgets, or over a stock mesh (read along an axis only). Each old
+//!   column is a prism, its cell from floor to top; each new column's
+//!   centre line is walked through the cells its plan crosses, its floor
+//!   the first material met and its top the last. Never smaller than what
+//!   the columns hold along that line; a face level in the old frame
+//!   lands exact (a part seated on a riser reads its contact); a wall
+//!   moves out at most half a cell. A lattice past the per-axis limit is
+//!   refused by name.
 //! - **The tilted body keeps its columns, not the turned history.** The
 //!   sub-pitch boundary reads (#1580) take quarter-turn frames, so the
-//!   carried body is the exact read's floor and top per column: a cavity
-//!   inside a column is filled, never dropped.
+//!   carried body is a floor and a top per column: a cavity inside a
+//!   column is filled, never dropped.
 //! - **The floor is not judged after the turn**, as after a side-on turn.
 //! - **The field engine does not carry a tilt yet**
 //!   ([`FIELD_TILT_CARRY_REFUSAL`]).
 
 use super::carry::Body;
-use super::carry_exact::Frame;
+use super::carry_exact::{Frame, READ_BUDGET};
+use super::carry_history::{RAY_SPENT, SLANTED_MESH};
+use super::dexel::Dexel;
+use super::kernel::{cells_across, MAX_CELLS_PER_AXIS};
 use crate::geometry::Point3;
 
 /// The field arm's refusal of a tilted turn (the module law).
@@ -80,17 +93,151 @@ impl TiltTurn {
 impl Body {
     /// The same body seen through any rigid turn (the module law): the
     /// retained cuts read exactly along each new column's slanted line,
-    /// the turned history not kept.
+    /// the turned history not kept; without them, past the read's budgets
+    /// or over a stock mesh, the column hull.
     ///
     /// # Errors
-    /// A body without retained cuts, or an exact read that cannot finish,
-    /// by name.
+    /// A turned lattice past the per-axis limit, or an exact read that
+    /// cannot prove finite bounds, by name.
     pub fn carry_tilted(&self, turn: &TiltTurn) -> Result<Body, String> {
-        let mut body = self
-            .exact_turned(Frame::tilted(turn))
-            .unwrap_or_else(|| Err("the tilted carry reads the retained cuts, and this body keeps none".into()))?;
-        body.dex.history = None;
-        Ok(body)
+        match self.exact_turned(Frame::tilted(turn)) {
+            Some(Ok(mut body)) => {
+                body.dex.history = None;
+                Ok(body)
+            }
+            Some(Err(e)) if e == READ_BUDGET || e == RAY_SPENT || e == SLANTED_MESH => self.column_tilted(turn),
+            Some(Err(e)) => Err(e),
+            None => self.column_tilted(turn),
+        }
+    }
+
+    /// The column hull of any rigid turn (the module law).
+    pub(super) fn column_tilted(&self, turn: &TiltTurn) -> Result<Body, String> {
+        let d = &self.dex;
+        let c = d.cell;
+        // The old material's box: every cell that holds some, floor to top.
+        let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+        for k in (0..d.nx * d.ny).filter(|&k| !self.empty_at(k)) {
+            let (x, y) = (d.x0 + (k % d.nx) as f64 * c, d.y0 + (k / d.nx) as f64 * c);
+            for (j, (a, b)) in [(x, x + c), (y, y + c), (self.floor_at(k), d.top_at(k))].into_iter().enumerate() {
+                lo[j] = lo[j].min(a);
+                hi[j] = hi[j].max(b);
+            }
+        }
+        let any = lo[2].is_finite();
+        if !any {
+            (lo, hi) = ([d.x0, d.y0, 0.0], [d.x0 + d.nx as f64 * c, d.y0 + d.ny as f64 * c, 0.0]);
+        }
+        // The new lattice over the turned box, centred on it as the exact
+        // read's is.
+        let (mut blo, mut bhi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+        for i in 0..8 {
+            let pick = |bit: usize, j: usize| if i & bit == 0 { lo[j] } else { hi[j] };
+            let p = turn.apply(Point3::new(pick(1, 0), pick(2, 1), pick(4, 2)));
+            for (j, v) in [p.x, p.y].into_iter().enumerate() {
+                blo[j] = blo[j].min(v);
+                bhi[j] = bhi[j].max(v);
+            }
+        }
+        let count = |span: f64| {
+            let n = cells_across(span, c).max(1);
+            if n > MAX_CELLS_PER_AXIS {
+                return Err(format!(
+                    "the machined stock turned through the tilt spans {n} cells - its lattice would pass {MAX_CELLS_PER_AXIS} cells on one axis"
+                ));
+            }
+            Ok(n)
+        };
+        let (nx, ny) = (count(bhi[0] - blo[0])?, count(bhi[1] - blo[1])?);
+        let x0 = blo[0] - (nx as f64 * c - (bhi[0] - blo[0])) * 0.5;
+        let y0 = blo[1] - (ny as f64 * c - (bhi[1] - blo[1])) * 0.5;
+        let mut top = vec![f64::NEG_INFINITY; nx * ny];
+        let mut floor = vec![f64::INFINITY; nx * ny];
+        if any {
+            let (r, t) = (turn.r, turn.t);
+            // ponytail: one walk per new column, columns x cells crossed; a
+            // budget like the exact read's if a big tilt is ever slow.
+            for j in 0..nx * ny {
+                let (x, y) = (x0 + ((j % nx) as f64 + 0.5) * c, y0 + ((j / nx) as f64 + 0.5) * c);
+                // The new column's centre line, back in the old frame.
+                let v = [x - t[0], y - t[1], -t[2]];
+                let a = [0, 1, 2].map(|i| r[0][i] * v[0] + r[1][i] * v[1] + r[2][i] * v[2]);
+                if let Some((f, tp)) = self.walk(a, r[2], (lo[2], hi[2])) {
+                    floor[j] = f;
+                    top[j] = tp;
+                }
+            }
+        }
+        let stock_z = top.iter().copied().filter(|z| z.is_finite()).fold(f64::NEG_INFINITY, f64::max);
+        let stock_z = if stock_z.is_finite() { stock_z } else { 0.0 };
+        Body::from_parts(Dexel::from_grid(x0, y0, c, nx, ny, stock_z, top), floor, false)
+    }
+
+    /// The first and last material the line `a + s dir` meets in the
+    /// columns' prisms, walking the cells its plan crosses in order;
+    /// material stands between the heights `z`.
+    fn walk(&self, a: [f64; 3], dir: [f64; 3], z: (f64, f64)) -> Option<(f64, f64)> {
+        let d = &self.dex;
+        let (c, n, g) = (d.cell, [d.nx, d.ny], [d.x0, d.y0]);
+        // The stretch of the line over the lattice and between the heights.
+        let (mut s, mut end) = (f64::NEG_INFINITY, f64::INFINITY);
+        for (i, (lo, hi)) in [(g[0], g[0] + n[0] as f64 * c), (g[1], g[1] + n[1] as f64 * c), z].into_iter().enumerate() {
+            if dir[i] == 0.0 {
+                if a[i] < lo || a[i] > hi {
+                    return None;
+                }
+            } else {
+                let (u, w) = ((lo - a[i]) / dir[i], (hi - a[i]) / dir[i]);
+                s = s.max(u.min(w));
+                end = end.min(u.max(w));
+            }
+        }
+        if s > end || s.is_nan() || end.is_nan() {
+            return None;
+        }
+        let mut cell = [0, 1].map(|i| (((a[i] + s * dir[i] - g[i]) / c).floor().max(0.0) as usize).min(n[i] - 1));
+        let (mut first, mut last) = (f64::INFINITY, f64::NEG_INFINITY);
+        loop {
+            // Where the line leaves this cell, across each axis.
+            let exit = [0, 1].map(|i| match dir[i] {
+                v if v > 0.0 => (g[i] + (cell[i] + 1) as f64 * c - a[i]) / v,
+                v if v < 0.0 => (g[i] + cell[i] as f64 * c - a[i]) / v,
+                _ => f64::INFINITY,
+            });
+            let e = exit[0].min(exit[1]).min(end);
+            let k = cell[0] + cell[1] * n[0];
+            if !self.empty_at(k) {
+                let (f, t) = (self.floor_at(k), d.top_at(k));
+                let (u, w) = if dir[2] == 0.0 {
+                    if f <= a[2] && a[2] <= t { (s, e) } else { (f64::INFINITY, f64::NEG_INFINITY) }
+                } else {
+                    let (p, q) = ((f - a[2]) / dir[2], (t - a[2]) / dir[2]);
+                    (s.max(p.min(q)), e.min(p.max(q)))
+                };
+                if u <= w {
+                    first = first.min(u);
+                    last = last.max(w);
+                }
+            }
+            if e >= end {
+                break;
+            }
+            // Into the next cell across every axis this exit crosses (both
+            // at a corner); off the lattice, the walk is done.
+            for i in 0..2 {
+                if exit[i] <= e {
+                    if dir[i] > 0.0 && cell[i] + 1 < n[i] {
+                        cell[i] += 1;
+                    } else if dir[i] < 0.0 && cell[i] > 0 {
+                        cell[i] -= 1;
+                    } else {
+                        return (first <= last).then_some((first, last));
+                    }
+                }
+            }
+            s = e;
+        }
+        (first <= last).then_some((first, last))
     }
 }
 
