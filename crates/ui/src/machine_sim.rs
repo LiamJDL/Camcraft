@@ -48,6 +48,12 @@ fn live(state: &State) -> Option<(&Arc<MachinePlay>, f64)> {
     (*version == state.doc_version && std::ptr::eq(built_on.as_ptr(), Arc::as_ptr(sc))).then_some((play, sim.t))
 }
 
+/// The setup the machine holds the work as, while it is drawn (`Some(None)`: a document without setups): the
+/// document's models are posed in it, not in the active setup, which may turn the part another way.
+pub(crate) fn setup(state: &State) -> Option<Option<&str>> {
+    live(state).map(|(p, _)| Some(p.setup.as_str()).filter(|s| !s.is_empty()))
+}
+
 /// Whether the machine is drawn this frame: its own turn of the work then takes the place of Simulate's, the machine
 /// standing upright and the work turning with its rotary axes.
 pub(crate) fn shown(state: &State) -> bool {

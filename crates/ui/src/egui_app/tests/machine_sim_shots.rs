@@ -50,6 +50,11 @@ fn the_machine_plays_in_simulate_at_each_playhead() {
     for r in found.rows.iter().filter(|r| r.hit).take(12) {
         eprintln!("machine_sim_shots: hit at {:.1} s: {}", r.t, r.text);
     }
+    // Where the work bodies sit in the document's frame, for the drawn parts below to be held against.
+    for b in play.scene.bodies.iter().filter(|b| { use camcraft_machine::scene::Role; matches!(b.role, Role::Fixture | Role::Part | Role::Stock) }) {
+        let (lo, hi) = bbox(b.bvh.tris.iter().flatten().map(|v| v.map(|x| x as f32)));
+        eprintln!("machine_sim_shots: work body {} ({:?}): {lo:.1?} .. {hi:.1?} (document)", b.name, b.role);
+    }
     let ms = &mut state.machine_sim;
     (ms.machine, ms.job, ms.shown) = (Some(machine), Some(job), true);
     ms.play = Some((Arc::downgrade(&sc), Ok(play)));
@@ -81,6 +86,10 @@ fn the_machine_plays_in_simulate_at_each_playhead() {
             let mut scene = super::super::world::collect(&state);
             if bare {
                 scene.parts.retain(|p| p.stock || p.classes.first() != Some(&crate::machine_sim::STEEL_CLASS));
+                for p in &scene.parts {
+                    let (lo, hi) = bbox(p.verts.iter().copied());
+                    eprintln!("machine_sim_shots:   drawn{}: {lo:.1?} .. {hi:.1?}", if p.stock { " stock" } else { "" });
+                }
             }
             view.set_document(&gpu.device, &gpu.queue, &scene.parts);
             view.set_overlay(&gpu.device, &gpu.queue, &scene.overlay.flat());
@@ -127,4 +136,9 @@ fn the_machine_plays_in_simulate_at_each_playhead() {
         let (_, axis) = m.expect("the tool rides the spindle");
         assert!((axis[0].abs() + axis[1].abs() + (axis[2] - 1.0).abs()) < 1e-6, "the spindle leans: {axis:?}");
     }
+}
+
+/// The box round some points.
+fn bbox(v: impl Iterator<Item = [f32; 3]>) -> ([f32; 3], [f32; 3]) {
+    v.fold(([f32::MAX; 3], [f32::MIN; 3]), |(lo, hi), p| (std::array::from_fn(|i| lo[i].min(p[i])), std::array::from_fn(|i| hi[i].max(p[i]))))
 }
