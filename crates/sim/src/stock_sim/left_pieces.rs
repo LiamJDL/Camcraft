@@ -38,6 +38,10 @@ impl Ord for Mm {
 pub(super) fn pieces(g: &Grid, rest: &Bits, part: &Bits, open: &[bool], min_proud: f64) -> (Vec<Piece>, Vec<Piece>) {
     let surface = |u: usize| part.get(u) || open.get(u % (g.nx * g.ny)).copied().unwrap_or(false);
     let mut seen = Bits::new(g.len());
+    // Each voxel's place in its piece's run while that piece is measured
+    // (u32::MAX: not in it). A binary search of the run for every
+    // neighbour took a 120 x 80 x 6 sheet on tabs 160 s at 0.1 mm.
+    let mut at = vec![u32::MAX; g.len()];
     let (mut left, mut freed) = (Vec::new(), Vec::new());
     let mut stack: Vec<usize> = Vec::new();
     for v0 in rest.ones() {
@@ -62,6 +66,9 @@ pub(super) fn pieces(g: &Grid, rest: &Bits, part: &Bits, open: &[bool], min_prou
             freed.push(piece(g, &run, None));
             continue;
         }
+        for (c, &v) in run.iter().enumerate() {
+            at[v] = c as u32;
+        }
         let mut dist = vec![f64::INFINITY; run.len()];
         let mut heap = BinaryHeap::new();
         for &c in &beside {
@@ -73,7 +80,8 @@ pub(super) fn pieces(g: &Grid, rest: &Bits, part: &Bits, open: &[bool], min_prou
                 continue;
             }
             for (u, step) in g.around(run[c], true) {
-                if let Ok(cu) = run.binary_search(&u) {
+                let cu = at[u] as usize;
+                if cu < run.len() {
                     let nd = d + step;
                     if nd < dist[cu] {
                         dist[cu] = nd;
@@ -81,6 +89,9 @@ pub(super) fn pieces(g: &Grid, rest: &Bits, part: &Bits, open: &[bool], min_prou
                     }
                 }
             }
+        }
+        for &v in &run {
+            at[v] = u32::MAX;
         }
         let far = (0..run.len()).max_by(|&a, &b| dist[a].total_cmp(&dist[b]).then(b.cmp(&a))).unwrap_or(0);
         if dist[far] > min_proud {
