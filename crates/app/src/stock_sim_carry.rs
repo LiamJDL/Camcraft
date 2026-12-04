@@ -99,7 +99,7 @@ pub(crate) enum Entry {
 }
 
 /// The rotation matrix of a unit quaternion, row-major (`p' = r p`).
-fn matrix_of(rot: [f64; 4]) -> [[f64; 3]; 3] {
+pub(crate) fn matrix_of(rot: [f64; 4]) -> [[f64; 3]; 3] {
     use crate::geometry::{Point3, transform_point};
     let col = |e: Point3| transform_point(e, Point3::ZERO, rot);
     let (x, y, z) = (col(Point3::new(1.0, 0.0, 0.0)), col(Point3::new(0.0, 1.0, 0.0)), col(Point3::new(0.0, 0.0, 1.0)));
@@ -323,7 +323,7 @@ pub(crate) fn walk(
 /// op's, or - for a program that cuts nothing (probes or torches only,
 /// which the plan skips) - each program op's, so that program is judged
 /// on the stock of the setup it runs in, never on the first setup's.
-fn step_setups(world: &flecs_ecs::prelude::World, planned: &[Planned]) -> Result<Vec<Option<String>>, String> {
+pub(crate) fn step_setups(world: &flecs_ecs::prelude::World, planned: &[Planned]) -> Result<Vec<Option<String>>, String> {
     if planned.is_empty() {
         let ops = crate::posting::program_ops(world)?;
         return Ok(ops.iter().map(|(_, e)| crate::program_entry::effective_setup(world, e)).collect());
