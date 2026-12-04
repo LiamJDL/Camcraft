@@ -1,7 +1,7 @@
-//! A strap clamp in one call (#5436): the strap, the stud and the nut as
-//! three extruded profile fixtures in one undo step, the stud drawn full
-//! height so every check and the machine view see the steel standing
-//! above the strap.
+//! A strap clamp in one call (#5436): the strap, the stud, the washer and
+//! the nut as four extruded profile fixtures in one undo step, the stud
+//! drawn full height so every check and the machine view see the steel
+//! standing above the strap.
 //! Provenance: plain strap-clamp practice; the default sizes are generic,
 //! not any maker's.
 
@@ -18,7 +18,7 @@ use crate::script::Env;
 
 pub(super) const TOOLS: &[Tool] = &[Tool {
     name: "add_strap_clamp",
-    description: "Add a strap clamp in one undo step, as three fixtures: '<name> strap' from its nose on the part back past the stud by the heel, '<name> stud' drawn full height from base_z to stud_top_z, and '<name> nut' on the strap over the stud. The default sizes (stud 16, strap 25 wide and 16 thick, heel 30, nut 13 tall and 1.5 x the stud across flats, stud top 10 over the nut) are generic, not any maker's: give your clamp's own. Refused by name: the nose on the stud, a stud base not under the nose, a size not over 0, a stud top under the nut's top, or a name already in use.",
+    description: "Add a strap clamp in one undo step, as four fixtures: '<name> strap' from its nose on the part back past the stud by the heel, '<name> stud' drawn full height from base_z to stud_top_z, and '<name> washer' and '<name> nut' on the strap over the stud, the nut drawn round through its corners so it holds at any turn. The default sizes (stud 16, strap 25 wide and 16 thick, heel 30, washer 2 x the stud across and 0.2 x it thick, nut 13 tall and 1.5 x the stud across flats, stud top 10 over the nut) are generic, not any maker's: give your clamp's own. Refused by name: the nose on the stud, a stud base not under the nose, a size not over 0, a stud top under the nut's top, or a name already in use.",
     schema: s_strap_clamp,
     run: add_strap_clamp,
 }];
@@ -38,7 +38,9 @@ fn s_strap_clamp() -> Value {
             "strap_width": n("Strap width (default 25)."),
             "strap_thickness": n("Strap thickness (default 16)."),
             "heel": n("How far the strap runs on past the stud, away from the nose (default 30)."),
-            "nut_h": n("Nut height (default 13); the nut is 1.5 x stud_d across flats."),
+            "washer_d": n("Washer diameter (default 2 x stud_d)."),
+            "washer_t": n("Washer thickness (default 0.2 x stud_d)."),
+            "nut_h": n("Nut height (default 13); the nut is 1.5 x stud_d across flats, drawn round through its corners."),
             "stud_top_z": n("Z of the stud's top (default 10 over the nut's top)."),
         }),
         &["name", "stud", "base_z", "nose", "nose_z"],
@@ -85,8 +87,10 @@ fn add_strap_clamp(env: &mut Env, a: &Map<String, Value>) -> Result<Value, Strin
     let width = size(a, "strap_width", 25.0)?;
     let thick = size(a, "strap_thickness", 16.0)?;
     let heel = size(a, "heel", 30.0)?;
+    let washer_d = size(a, "washer_d", 2.0 * stud_d)?;
+    let washer_t = size(a, "washer_t", 0.2 * stud_d)?;
     let nut_h = size(a, "nut_h", 13.0)?;
-    let nut_top = nose_z + thick + nut_h;
+    let nut_top = nose_z + thick + washer_t + nut_h;
     let top = num(a, "stud_top_z", Some(nut_top + 10.0))?;
     let len = (sx - nx).hypot(sy - ny);
     if len < 1e-9 {
@@ -98,7 +102,7 @@ fn add_strap_clamp(env: &mut Env, a: &Map<String, Value>) -> Result<Value, Strin
     if top < nut_top {
         return Err(format!("stud_top_z {top} is under the nut's top {nut_top}: the stud stands through the nut"));
     }
-    let names = ["strap", "stud", "nut"].map(|p| format!("{name} {p}"));
+    let names = ["strap", "stud", "washer", "nut"].map(|p| format!("{name} {p}"));
     if let Some(n) = names.iter().find(|n| model::find_by_name(&env.world, n).is_some()) {
         return Err(format!("'{n}' already exists: give the clamp another name"));
     }
@@ -112,19 +116,21 @@ fn add_strap_clamp(env: &mut Env, a: &Map<String, Value>) -> Result<Value, Strin
         ProfilePoint::line(tx - wx, ty - wy),
         ProfilePoint::line(tx + wx, ty + wy),
     ];
-    // Each polygon circumscribes its circle: never inside the real steel.
-    let stud = polygon(sx, sy, stud_d * 0.5 / (std::f64::consts::PI / 32.0).cos(), 32);
-    let nut = polygon(sx, sy, 0.75 * stud_d / (std::f64::consts::PI / 6.0).cos(), 6);
+    // Each 32-gon circumscribes its circle, the nut's through the corners
+    // of its hexagon at any turn: never inside the real steel.
+    let round = |d: f64| polygon(sx, sy, d * 0.5 / (std::f64::consts::PI / 32.0).cos(), 32);
+    let (stud, washer, nut) = (round(stud_d), round(washer_d), round(1.5 * stud_d / (std::f64::consts::PI / 6.0).cos()));
     let fixture = |name: &str, points: Vec<ProfilePoint>, z0: f64, depth: f64| {
         let profile = FixtureProfile::Extruded { points, axis: ExtrudeAxis::Z, depth };
         let at = Location { pos: Point3::new(0.0, 0.0, z0), rot: IDENTITY_Q };
         InsertProfileFixture::new(&env.world, name, profile, setup.as_deref(), at).map_err(cmd_err)
     };
-    // All three are built (and so checked) before any runs.
+    // All four are built (and so checked) before any runs.
     let cmds = [
         fixture(&names[0], strap, nose_z, thick)?,
         fixture(&names[1], stud, base_z, top - base_z)?,
-        fixture(&names[2], nut, nose_z + thick, nut_h)?,
+        fixture(&names[2], washer, nose_z + thick, washer_t)?,
+        fixture(&names[3], nut, nose_z + thick + washer_t, nut_h)?,
     ];
     env.history.begin_group(format!("Strap clamp: {name}"));
     for cmd in cmds {

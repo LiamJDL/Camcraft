@@ -1,5 +1,5 @@
-//! #5436: a strap clamp in one call - the strap, the stud and the nut as
-//! three fixtures, the stud drawn full height so every check sees the
+//! #5436: a strap clamp in one call - the strap, the stud, the washer and
+//! the nut as four fixtures, the stud drawn full height so every check sees the
 //! steel that stands above the strap. Driven in-process over the MCP
 //! server's JSON-RPC handler.
 //! Provenance: plain strap-clamp practice; made-up sizes only.
@@ -65,8 +65,8 @@ impl Client {
 }
 
 /// The stud at (0, -40) on a plate at Z -10, the nose on the part at
-/// (0, -20), Z 20: the defaults give a 16 stud, a 25 x 16 strap, a 30 heel
-/// and a 13 nut.
+/// (0, -20), Z 20: the defaults give a 16 stud, a 25 x 16 strap, a 30 heel,
+/// a 32 x 3.2 washer and a 13 nut.
 fn clamp() -> Value {
     json!({ "name": "C1", "stud": [0.0, -40.0], "base_z": -10.0, "nose": [0.0, -20.0], "nose_z": 20.0 })
 }
@@ -76,12 +76,12 @@ fn near(got: [f64; 3], want: [f64; 3], what: &str) {
 }
 
 #[test]
-fn strap_clamp_is_three_fixtures() {
+fn strap_clamp_is_four_fixtures() {
     let mut c = Client::new();
     let out = c.ok("add_strap_clamp", clamp());
-    assert_eq!(out["fixtures"], json!(["C1 strap", "C1 stud", "C1 nut"]), "{out}");
+    assert_eq!(out["fixtures"], json!(["C1 strap", "C1 stud", "C1 washer", "C1 nut"]), "{out}");
     let names: Vec<String> = c.fixtures().into_iter().map(|f| f.0).collect();
-    assert_eq!(names, ["C1 nut", "C1 strap", "C1 stud"]);
+    assert_eq!(names, ["C1 nut", "C1 strap", "C1 stud", "C1 washer"]);
     // One undo takes the whole clamp away.
     c.ok("undo", json!({}));
     assert!(c.fixtures().is_empty(), "one undo step");
@@ -92,8 +92,8 @@ fn stud_stands_full_height() {
     let mut c = Client::new();
     c.ok("add_strap_clamp", clamp());
     let stud = c.fixtures().into_iter().find(|f| f.0 == "C1 stud").expect("the stud");
-    // From the plate to 10 above the nut: 20 + 16 + 13 + 10.
-    assert!((stud.1[2] + 10.0).abs() < 1e-9 && (stud.2[2] - 59.0).abs() < 1e-9, "{stud:?}");
+    // From the plate to 10 above the nut: 20 + 16 + 3.2 + 13 + 10.
+    assert!((stud.1[2] + 10.0).abs() < 1e-9 && (stud.2[2] - 62.2).abs() < 1e-9, "{stud:?}");
     // A 32-gon round the 16 stud: never inside its circle.
     assert!(stud.1[0] <= -8.0 && stud.2[0] >= 8.0 && stud.2[0] < 8.1, "{stud:?}");
     let mut c = Client::new();
@@ -112,12 +112,17 @@ fn strap_reaches_the_nose() {
     // From the nose back past the stud by the heel, 25 wide, 16 thick.
     near(f[1].1, [-12.5, -70.0, 20.0], "strap min");
     near(f[1].2, [12.5, -20.0, 36.0], "strap max");
-    // The nut sits on the strap over the stud, 24 across flats, 13 tall.
-    let nut = &f[0];
-    assert!((nut.1[2] - 36.0).abs() < 1e-9 && (nut.2[2] - 49.0).abs() < 1e-9, "{nut:?}");
-    assert!(((nut.1[0] + nut.2[0]) * 0.5).abs() < 1e-9 && ((nut.1[1] + nut.2[1]) * 0.5 + 40.0).abs() < 1e-9, "{nut:?}");
-    let across = (nut.2[0] - nut.1[0]).min(nut.2[1] - nut.1[1]);
-    assert!((across - 24.0).abs() < 1e-9, "across flats {across}");
+    // The washer sits on the strap over the stud, 2 x the stud across and
+    // 0.2 x it thick; the nut on the washer, 13 tall, round through the
+    // corners of a nut 1.5 x the stud across flats, so it holds at any turn.
+    let (nut, washer) = (&f[0], &f[3]);
+    assert!((washer.1[2] - 36.0).abs() < 1e-9 && (washer.2[2] - 39.2).abs() < 1e-9, "{washer:?}");
+    assert!((nut.1[2] - 39.2).abs() < 1e-9 && (nut.2[2] - 52.2).abs() < 1e-9, "{nut:?}");
+    for (part, r) in [(nut, 12.0 / (std::f64::consts::PI / 6.0).cos()), (washer, 16.0)] {
+        assert!(((part.1[0] + part.2[0]) * 0.5).abs() < 1e-9 && ((part.1[1] + part.2[1]) * 0.5 + 40.0).abs() < 1e-9, "{part:?}");
+        let across = (part.2[0] - part.1[0]).min(part.2[1] - part.1[1]);
+        assert!(across >= 2.0 * r - 1e-9 && across < 2.0 * r * 1.01, "{part:?}: {across} across, the circle {}", 2.0 * r);
+    }
 }
 
 #[test]
@@ -133,6 +138,7 @@ fn clamp_refusals() {
         (with("base_z", json!(20.0)), "the stud's base must be under the nose"),
         (with("stud_d", json!(0.0)), "\"stud_d\" must be a size over 0"),
         (with("heel", json!(-5.0)), "\"heel\" must be a size over 0"),
+        (with("washer_t", json!(0.0)), "\"washer_t\" must be a size over 0"),
         (with("stud_top_z", json!(40.0)), "under the nut's top"),
     ];
     for (args, want) in cases {
