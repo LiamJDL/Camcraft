@@ -1,7 +1,10 @@
-//! Every hit and near miss along the program, and each pair's closest approach in each operation: the posed bodies
-//! read along each piece of motion in steps no longer than a tenth of the gap last read there (0.02 mm at the least),
-//! so a step cannot pass over a contact; inside a hit the steps are at most 0.1 mm, so its depth is read to 0.05. A pair whose bodies both have convex solids is judged on them, signed: a hit
-//! says how far one is in the other. A pair is read until it cannot come within a tenth of its closest so far.
+//! Every hit and near miss along the program, and each pair's closest approach in each operation: the posed bodies read
+//! along each piece of motion in steps no longer than a tenth of the gap last read there (0.02 mm at the least), so a
+//! step cannot pass over a contact; inside a hit the steps are at most 0.1 mm, so its depth is read to 0.05. A pair
+//! whose bodies both have convex solids is judged on them, signed: a hit says how far one is in the other. Where only one
+//! has them they are judged against the other's triangles, and where neither has, triangles against triangles: such a
+//! pair reads 0 once they touch or cross (or a triangle is inside a solid), the least it can read, so the rest of that
+//! piece is not read. A pair is read until it cannot come within a tenth of its closest so far.
 //! Provenance: our own.
 
 use rayon::prelude::*;
@@ -146,15 +149,20 @@ fn ball(b: &Body) -> (V, f64) {
     (c, r)
 }
 
-/// The gap between two placed bodies: on their solids when both have them (signed); else on the triangles, exact
-/// under `limit` and a lower bound past it.
+/// The gap between two placed bodies: on their solids when both have them (signed); one's solids against the other's
+/// triangles when only one has them; else on both bodies' triangles. Exact under `limit`, a lower bound past it.
 fn gap_of(x: &Body, px: &Xf, y: &Body, py: &Xf, limit: f64) -> f64 {
     let rel = px.inv().after(py);
-    if !x.solids.is_empty() && !y.solids.is_empty() {
-        let ys: Vec<_> = y.solids.iter().map(|s| s.moved(&rel)).collect();
-        return x.solids.iter().flat_map(|a| ys.iter().map(move |b| gap(a, b))).fold(f64::INFINITY, f64::min);
-    }
-    x.bvh.distance_under(&y.bvh, &rel, limit).unwrap_or_else(|| x.bvh.gap(&y.bvh, &rel).max(limit))
+    let under = match (x.solids.is_empty(), y.solids.is_empty()) {
+        (false, false) => {
+            let ys: Vec<_> = y.solids.iter().map(|s| s.moved(&rel)).collect();
+            return x.solids.iter().flat_map(|a| ys.iter().map(move |b| gap(a, b))).fold(f64::INFINITY, f64::min);
+        }
+        (false, true) => y.bvh.solids_under(&x.solids.iter().map(|s| s.moved(&rel.inv())).collect::<Vec<_>>(), limit),
+        (true, false) => x.bvh.solids_under(&y.solids.iter().map(|s| s.moved(&rel)).collect::<Vec<_>>(), limit),
+        (true, true) => x.bvh.distance_under(&y.bvh, &rel, limit),
+    };
+    under.unwrap_or_else(|| x.bvh.gap(&y.bvh, &rel).max(limit))
 }
 
 /// Each piece's operation: the tool in the spindle, or for the change's own motion the tool it changes to.
@@ -198,6 +206,7 @@ pub fn sweep(s: &Scene, segs: &[Seg], near: f64) -> Result<Sweep, String> {
         .map(|&(a, b)| -> Result<Sweep, String> {
             let (x, y) = (&s.bodies[a], &s.bodies[b]);
             let ((cx, rx), (cy, ry)) = (balls[a], balls[b]);
+            let signed = !x.solids.is_empty() && !y.solids.is_empty();
             let mut out = Sweep::default();
             let mut cur: Option<Finding> = None;
             let mut rec: Option<Closest> = None;
@@ -253,7 +262,7 @@ pub fn sweep(s: &Scene, segs: &[Seg], near: f64) -> Result<Sweep, String> {
                     } else {
                         out.found.extend(cur.take());
                     }
-                    if t >= 1.0 || rate <= 0.0 {
+                    if t >= 1.0 || rate <= 0.0 || (d <= 0.0 && !signed) {
                         break;
                     }
                     let step = if d < 0.0 { (F * d.abs()).clamp(TAU, IN) } else { (F * d).max(TAU) };

@@ -14,6 +14,8 @@ pub enum Solid {
     /// Centre, unit axis, radius, half length.
     Cyl { c: V, u: V, r: f64, hh: f64 },
     Ball { c: V, r: f64 },
+    /// A triangle: convex, with no inside, so its signed distance is the distance to it.
+    Tri { p: [V; 3] },
 }
 
 const X3: [V; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
@@ -51,6 +53,7 @@ impl Solid {
             Solid::Box { c, axes, e } => Solid::Box { c: x.apply(c), axes: axes.map(|a| x.rot(a)), e },
             Solid::Cyl { c, u, r, hh } => Solid::Cyl { c: x.apply(c), u: x.rot(u), r, hh },
             Solid::Ball { c, r } => Solid::Ball { c: x.apply(c), r },
+            Solid::Tri { p } => Solid::Tri { p: p.map(|v| x.apply(v)) },
         }
     }
 
@@ -58,6 +61,7 @@ impl Solid {
     pub fn centre(&self) -> V {
         match *self {
             Solid::Box { c, .. } | Solid::Cyl { c, .. } | Solid::Ball { c, .. } => c,
+            Solid::Tri { p } => mul(add(add(p[0], p[1]), p[2]), 1.0 / 3.0),
         }
     }
 
@@ -68,6 +72,10 @@ impl Solid {
             Solid::Box { e, .. } => norm(e),
             Solid::Cyl { r, hh, .. } => r.hypot(hh),
             Solid::Ball { r, .. } => r,
+            Solid::Tri { p } => {
+                let c = self.centre();
+                p.iter().map(|v| norm(sub(*v, c))).fold(0.0, f64::max)
+            }
         }
     }
 
@@ -76,6 +84,10 @@ impl Solid {
             Solid::Box { axes, .. } => axes.to_vec(),
             Solid::Cyl { u, .. } => vec![u],
             Solid::Ball { .. } => Vec::new(),
+            Solid::Tri { p } => {
+                let (e0, e1, e2) = (sub(p[1], p[0]), sub(p[2], p[1]), sub(p[0], p[2]));
+                vec![cross(e0, e1), e0, e1, e2]
+            }
         }
     }
 
@@ -104,6 +116,7 @@ impl Solid {
                     p
                 }
             }
+            Solid::Tri { p: t } => crate::mesh::nearest_on_tri(p, &t),
         }
     }
 
@@ -117,6 +130,7 @@ impl Solid {
                 dot(n, c) + hh * nu.abs() + r * (dot(n, n) - nu * nu).max(0.0).sqrt()
             }
             Solid::Ball { c, r } => dot(n, c) + r * norm(n),
+            Solid::Tri { p } => p.iter().map(|v| dot(n, *v)).fold(f64::NEG_INFINITY, f64::max),
         }
     }
 
@@ -137,6 +151,7 @@ impl Solid {
                 d0.max(0.0).hypot(d1.max(0.0)) + d0.max(d1).min(0.0)
             }
             Solid::Ball { c, r } => norm(sub(p, c)) - r,
+            Solid::Tri { p: t } => norm(sub(p, crate::mesh::nearest_on_tri(p, &t))),
         }
     }
 
