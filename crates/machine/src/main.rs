@@ -5,11 +5,13 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use camcraft_machine::scene::{ModelSpec, Scene, Side};
-use camcraft_machine::{clash, nc, view};
+use camcraft_machine::{clash, nc, plan, view};
 
 const USAGE: &str = "usage: camcraft-machine <machine.mch> <program.nc> --job <job.json> \
 [--model path@WCS[+dx,dy,dz][:part|stock|fixture]]... [--near MM] [--start X,Y,Z,A,B] [--report-only] \
-[--shot out.png [--line N] [--cam yaw,pitch,dist[,tx,ty,tz]] [--size WxH] [--no-trace]]";
+[--shot out.png [--line N] [--cam yaw,pitch,dist[,tx,ty,tz]] [--size WxH] [--no-trace]]\n\
+       camcraft-machine <machine.mch> --job <job.json> --model ...:part [--model ...] --plan D[,holderD[,stick-out]] [--cell MM]: \
+the 3+2 angles a square end mill of diameter D finishes the part from";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -25,6 +27,7 @@ fn main() -> ExitCode {
 fn run(args: &[String]) -> Result<ExitCode, String> {
     let (mut pos, mut job, mut models, mut near, mut start, mut report_only) = (Vec::new(), None, Vec::new(), 5.0, [0.0; 5], false);
     let (mut shot, mut line, mut cam, mut size, mut trace_on) = (None, 0usize, view::Camera::default(), [1600u32, 1000u32], true);
+    let (mut plan_d, mut cell) = (None, 0.5);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut val = || it.next().cloned().ok_or_else(|| format!("{a} wants a value\n{USAGE}"));
@@ -37,6 +40,16 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 start = v.try_into().map_err(|_| "--start wants five numbers".to_owned())?;
             }
             "--report-only" => report_only = true,
+            "--plan" => {
+                let v: Vec<f64> = val()?.split(',').map(str::parse).collect::<Result<_, _>>().map_err(|_| "--plan wants D[,holderD[,stick-out]] in mm".to_owned())?;
+                plan_d = Some(match v.as_slice() {
+                    [d] => (*d, 50.0, f64::INFINITY),
+                    [d, h] => (*d, *h, f64::INFINITY),
+                    [d, h, o] => (*d, *h, *o),
+                    _ => return Err("--plan wants D[,holderD[,stick-out]] in mm".into()),
+                });
+            }
+            "--cell" => cell = val()?.parse().map_err(|_| "--cell wants mm".to_owned())?,
             "--no-trace" => trace_on = false,
             "--shot" => shot = Some(val()?),
             "--line" => line = val()?.parse().map_err(|_| "--line wants a number".to_owned())?,
@@ -61,6 +74,11 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             _ if a.starts_with("--") => return Err(format!("unknown option {a}\n{USAGE}")),
             _ => pos.push(a.clone()),
         }
+    }
+    if let (Some((d, h, o)), [mch]) = (plan_d, pos.as_slice()) {
+        let scene = Scene::load(Path::new(mch), Path::new(&job.ok_or(USAGE)?), &models)?;
+        print!("{}", plan::report(&scene, d, h, o, cell)?);
+        return Ok(ExitCode::SUCCESS);
     }
     let [mch, prog] = pos.as_slice() else { return Err(USAGE.into()) };
     let job = job.ok_or(USAGE)?;

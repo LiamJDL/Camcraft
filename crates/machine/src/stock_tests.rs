@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use super::{bounds, dot, mul, upright, Grid};
+use super::{bounds, dot, turn, upright, Grid};
 use crate::mesh::{Tri, V};
 use crate::nets;
 
@@ -22,7 +22,7 @@ fn upright_stands_each_axis_on_z_and_turns_rigidly() {
     let s = 0.5f64.sqrt();
     for u in [[0.0, 0.0, 1.0], [0.0, 0.0, -1.0], [0.0, -1.0, 0.0], [0.0, 1.0, 0.0], [s, 0.0, s], [-0.6, 0.48, 0.64]] {
         let r = upright(u);
-        let z = mul(&r, u);
+        let z = turn(&r, u);
         assert!((z[0].abs() + z[1].abs() + (z[2] - 1.0).abs()) < 1e-12, "{u:?} went to {z:?}");
         for i in 0..3 {
             for j in 0..3 {

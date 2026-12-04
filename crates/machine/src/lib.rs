@@ -7,6 +7,7 @@ pub mod gpu;
 pub mod mesh;
 pub mod nc;
 pub mod nets;
+pub mod plan;
 pub mod scene;
 pub mod stock;
 pub mod view;
