@@ -23,7 +23,7 @@ pub fn top_at(within: &[Within], setups: &[SetupCut], q: Point2, (lo, hi): (f64,
     let e = edge / 2.0;
     let bx = (Point3::new(q.x - e, q.y - e, lo), Point3::new(q.x + e, q.y + e, hi));
     let g = Grid::of(bx.0, bx.1, edge)?;
-    let rest = standing(within, setups, &g, bx, e, &Bits::new(g.len()), &vec![false; g.nx * g.ny])?;
+    let rest = standing(within, setups, &g, e, &Bits::new(g.len()), &vec![false; g.nx * g.ny])?;
     Ok(rest.ones().map(|v| g.ijk(v)).map(|(i, j, k)| g.centre(i, j, k).z + 1.5 * g.h).reduce(f64::max))
 }
 
@@ -90,6 +90,26 @@ mod tests {
         let flat = [SetupCut { to_setup: Rigid::IDENTITY, ops: &ops }];
         let t = top_at(&plain, &flat, Point2::new(38.0, 0.0), (0.0, 50.0), 0.05);
         assert!(t.as_ref().is_ok_and(|t| near(*t, 30.0)), "under the pass the block is cut to Z 30: {t:?}");
+    }
+
+    /// A column's box, one voxel across, can round to two: 5 +- 0.025 is
+    /// 1.0000000000000142 voxels of 0.05. The second column sits past each
+    /// setup's envelope cut over the box as asked, and read there it was
+    /// never cut: the block stood whole over a pass that took it.
+    #[test]
+    fn a_column_box_rounded_to_two_columns_is_read_under_the_cuts() {
+        let mesh = block();
+        let body = match Dexel::block(-40.0, -30.0, 40.0, 30.0, 40.0, 10.0) {
+            Ok(d) => Body::on_floor(d, 0.0),
+            Err(e) => panic!("{e:?}"),
+        };
+        // A D20 takes the block down to Z 30 along X 5, Y -10..20.
+        let pass = [feed((5.0, -10.0, 30.0), (5.0, 20.0, 30.0))];
+        let ops = [SimOp { moves: &pass, radius: 10.0, ball: false, cone: None, corner: None }];
+        let within = [Within { body: &body, to_setup: Rigid::IDENTITY, facets: &mesh }];
+        let setups = [SetupCut { to_setup: Rigid::IDENTITY, ops: &ops }];
+        let t = top_at(&within, &setups, Point2::new(5.0, 5.0), (30.5, 45.0), 0.05);
+        assert!(matches!(t, Ok(None)), "nothing stands over Z 30 under the pass: {t:?}");
     }
 
     #[test]

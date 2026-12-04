@@ -328,7 +328,7 @@ struct Read {
 fn read_grid(input: &LeftInput, min: Point3, max: Point3, edge: f64, cell: f64, floor: f64) -> Result<Read, StockError> {
     let g = Grid::of(min, max, edge)?;
     let (part, open) = mesh_solid(&g, input.part);
-    let rest = standing(input.within, input.setups, &g, (min, max), cell, &part, &open)?;
+    let rest = standing(input.within, input.setups, &g, cell, &part, &open)?;
     // The path measure is at most half a voxel over the facet measure,
     // so a piece it passes over never reaches past `floor`.
     let (touching, freed) = pieces(&g, &rest, &part, &open, floor - g.h / 2.0);
@@ -345,16 +345,12 @@ fn read_grid(input: &LeftInput, min: Point3, max: Point3, edge: f64, cell: f64, 
 
 /// The material standing on `g` outside `part`: in every `within` body
 /// (on its mesh's solid where it has one), under each setup's envelope
-/// cut over the box `min..max` on `cell`.
-fn standing(
-    within: &[Within],
-    setups: &[SetupCut],
-    g: &Grid,
-    (min, max): (Point3, Point3),
-    cell: f64,
-    part: &Bits,
-    open: &[bool],
-) -> Result<Bits, StockError> {
+/// cut on `cell` over the grid's own box. The grid's, not the box it was
+/// asked for: a box a whole number of voxels across can round to one
+/// voxel more (a column's 5 +- 0.025 is 1.0000000000000142 voxels of
+/// 0.05), and a voxel past an envelope reads as never cut by it.
+fn standing(within: &[Within], setups: &[SetupCut], g: &Grid, cell: f64, part: &Bits, open: &[bool]) -> Result<Bits, StockError> {
+    let (min, max) = (g.o, Point3::new(g.o.x + g.nx as f64 * g.h, g.o.y + g.ny as f64 * g.h, g.o.z + g.nz as f64 * g.h));
     let envs = setups
         .iter()
         .map(|s| {
