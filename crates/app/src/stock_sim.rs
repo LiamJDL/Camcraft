@@ -58,6 +58,8 @@ pub use grid::stock_grid;
 #[path = "stock_sim_plan.rs"]
 mod plan;
 pub(crate) use plan::{bull_corner, plan_program, plan_program_until_ungenerated, Planned};
+#[path = "stock_sim_left.rs"]
+pub(crate) mod left;
 
 /// Simulate the whole document's program: the operations in posting
 /// order (through [`crate::posting::program_ops`] - so what the sim
