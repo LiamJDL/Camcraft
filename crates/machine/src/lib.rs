@@ -13,5 +13,6 @@ pub mod report;
 pub mod scene;
 pub mod solid;
 pub mod stock;
+pub mod timeline;
 #[cfg(feature = "view")]
 pub mod view;
