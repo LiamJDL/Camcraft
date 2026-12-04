@@ -14,6 +14,7 @@ use std::sync::Arc;
 use crate::mesh::V;
 use crate::scene::{Role, Scene, Side};
 use crate::stock;
+use crate::timeline;
 
 /// The program on a time line, and what is drawn at any moment of it.
 pub struct Play {
@@ -37,12 +38,7 @@ pub struct Play {
 impl Play {
     #[must_use]
     pub fn new(scene: Scene, read: Read, found: Vec<Finding>) -> Play {
-        let mut start = Vec::with_capacity(read.segs.len());
-        let mut t = 0.0;
-        for s in &read.segs {
-            start.push(t);
-            t += s.secs.max(0.0);
-        }
+        let (start, t) = timeline::starts(&read.segs);
         let platter = scene.machine.model.table_part().unwrap_or(0);
         let mut scene = scene;
         let stock = match stock::Plan::of(&scene, &read.segs) {
@@ -59,12 +55,7 @@ impl Play {
     /// The piece of motion at time `t`, and how far along it.
     #[must_use]
     pub fn at_frac(&self, t: f64) -> (usize, f64) {
-        if self.read.segs.is_empty() {
-            return (0, 0.0);
-        }
-        let i = self.start.partition_point(|&s| s <= t).saturating_sub(1).min(self.read.segs.len() - 1);
-        let g = &self.read.segs[i];
-        (i, if g.secs > 0.0 { ((t - self.start[i]) / g.secs).clamp(0.0, 1.0) } else { 1.0 })
+        timeline::at_frac(&self.start, &self.read.segs, t)
     }
 
     /// Where the view first looks: the middle of the stock (else the part) at the program's start.
@@ -82,10 +73,9 @@ impl Play {
     /// The tool tip in the machine frame at time `t`.
     #[must_use]
     pub fn tip(&self, t: f64) -> Option<V> {
-        let (i, p) = self.at(t);
-        let len = self.scene.lengths.get(&self.read.segs.get(i)?.tool).copied().unwrap_or(0.0);
-        let fr = self.scene.frames(&p).ok()?;
-        Some(fr[self.scene.machine.model.tool_part()?].apply([0.0, 0.0, -len]))
+        let (i, f) = self.at_frac(t);
+        let g = self.read.segs.get(i)?;
+        timeline::tip(&self.scene, g, f, &timeline::axes(g, f)).map(|(p, _)| p)
     }
 
     /// The piece of motion at time `t`, and the axes there.
@@ -93,20 +83,16 @@ impl Play {
     pub fn at(&self, t: f64) -> (usize, Ax) {
         let (i, f) = self.at_frac(t);
         let Some(g) = self.read.segs.get(i) else { return (0, [0.0; 5]) };
-        let mut p = [0.0; 5];
-        for k in 0..5 {
-            p[k] = g.a[k] + (g.b[k] - g.a[k]) * f;
-        }
-        (i, p)
+        (i, timeline::axes(g, f))
     }
 
     /// The tool tip's path in the platter's frame: two vertices of 7 floats (position, colour) per piece.
     #[must_use]
     pub fn trace(&self) -> Vec<f32> {
         let head = self.scene.machine.model.tool_part().unwrap_or(0);
-        let tip = |p: &Ax, tool: u32| -> [f32; 3] {
+        let tip = |p: &Ax, h: u32| -> [f32; 3] {
             let Ok(fr) = self.scene.frames(p) else { return [0.0; 3] };
-            let len = self.scene.lengths.get(&tool).copied().unwrap_or(0.0);
+            let len = self.scene.lengths.get(&h).copied().unwrap_or(0.0);
             let m = fr[head].apply([0.0, 0.0, -len]);
             let q = fr[self.platter].inv().apply(m);
             [q[0] as f32, q[1] as f32, q[2] as f32]
@@ -116,7 +102,7 @@ impl Play {
             .par_iter()
             .flat_map_iter(|g| {
                 let c = lin(if g.kind == Kind::Rapid { [1.0, 0.55, 0.15, 1.0] } else { [0.2, 0.85, 0.75, 1.0] });
-                let (a, b) = (tip(&g.a, g.tool), tip(&g.b, g.tool));
+                let (a, b) = (tip(&g.a, g.h), tip(&g.b, g.h));
                 [a[0], a[1], a[2], c[0], c[1], c[2], c[3], b[0], b[1], b[2], c[0], c[1], c[2], c[3]]
             })
             .collect()
