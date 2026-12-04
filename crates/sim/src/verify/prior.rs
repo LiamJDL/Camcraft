@@ -92,9 +92,13 @@ pub fn acquit_plunge_by_prior(path: &Toolpath, prior: &Columns<'_>, tool_r: f64,
 /// included - meets nothing there. A conviction stands while any band at
 /// any point does not, on a rapid or a leaning move, on a cycle's first
 /// move (the cycle depth law's word, not the band law's), and wherever
-/// [`prior_surface`] cannot read a disc - an unknown prior is the raw
-/// stock. The grid reads as the rapid law's acquittal reads it: a sliver
-/// thinner than a cell between two cut column centres is below it.
+/// [`prior_surface`] cannot read a disc that stands over columns - an
+/// unknown prior is the raw stock. A disc wholly past the stock is not
+/// unknown ([`past_the_stock`]): out there no column holds material, raw
+/// or cut, so a contour that runs off the block's edge keeps its
+/// acquittal for the stretch where its holder is over what the program
+/// ahead cleared. The grid reads as the rapid law's acquittal reads it: a
+/// sliver thinner than a cell between two cut column centres is below it.
 pub fn acquit_reach_by_prior(path: &Toolpath, cx: &VerifyContext, prior: &Columns<'_>, z_tol: f64, warns: &mut Vec<Warning>) {
     let cutter = super::Cutter::judged(cx.tool, cx.cutter);
     let r = cx.tool.radius;
@@ -111,10 +115,60 @@ pub fn acquit_reach_by_prior(path: &Toolpath, cx: &VerifyContext, prior: &Column
         }
         !reach_points(m, chord_tol, step).iter().all(|&(p, z)| {
             bands.iter().all(|&(above, band_r, _)| {
-                prior_surface(prior, p, band_r + grow).is_some_and(|top| z + above >= top + z_tol)
+                let rad = band_r + grow;
+                let over = |top: f64| z + above >= top + z_tol;
+                match prior_surface(prior, p, rad) {
+                    Some(top) => over(top),
+                    // No column centre under the disc. Wholly past the
+                    // stock it is over air; with its rim in a boundary
+                    // cell it answers to that cell, read one cell out.
+                    None => past_the_stock(prior, p, rad) || prior_surface(prior, p, rad + prior.cell()).is_some_and(over),
+                }
             })
         })
     });
+}
+
+/// Whether the disc (q, r) stands wholly past the prior's columns: q's
+/// own cell is not one, and no column's centre lies within a cell of
+/// the disc. Cells off the grid are outside the stock (air), so a band
+/// over such a disc has nothing under it to meet - which is not the
+/// same word as a disc [`prior_surface`] cannot read. The cell of
+/// margin keeps the edge conservative: a disc whose rim stands in a
+/// boundary cell short of its centre is not past the stock, and the
+/// acquittal reads that cell instead. Input that is not a number is not
+/// air either: `false`, the conviction's side.
+fn past_the_stock(dex: &Columns<'_>, q: Point2, r: f64) -> bool {
+    let cell = dex.cell();
+    if !(r.is_finite() && r >= 0.0 && cell > 0.0 && q.x.is_finite() && q.y.is_finite()) {
+        return false;
+    }
+    if dex.col(q).is_some() {
+        return false;
+    }
+    let o = dex.origin();
+    let reach = r + cell;
+    let rr = reach + cell * 0.5;
+    let lo = |v: f64, o: f64| ((v - rr - o) / cell).floor().max(0.0);
+    let hi = |v: f64, o: f64, n: usize| ((v + rr - o) / cell).ceil().min(n as f64);
+    let (ix0, ix1) = (lo(q.x, o.x), hi(q.x, o.x, dex.nx()));
+    let (iy0, iy1) = (lo(q.y, o.y), hi(q.y, o.y, dex.ny()));
+    let r2 = reach * reach;
+    let (mut iy, mut ix);
+    iy = iy0;
+    while iy < iy1 {
+        ix = ix0;
+        while ix < ix1 {
+            let c = dex.center(ix as usize, iy as usize);
+            let (ex, ey) = (c.x - q.x, c.y - q.y);
+            if ex * ex + ey * ey <= r2 && dex.col(c).is_some() {
+                return false;
+            }
+            ix += 1.0;
+        }
+        iy += 1.0;
+    }
+    true
 }
 
 /// The highest material the prior stock holds under the disc (q, r):
@@ -314,5 +368,105 @@ mod tests {
         let mut w = vec![Warning::RapidInStock { at: 0 }];
         acquit_by_prior(&p, &Columns::of_grid(&pocketed()), 2.0, 1e-3, &mut w);
         assert_eq!(w, vec![Warning::RapidInStock { at: 0 }]);
+    }
+
+    /// A 40 x 40 block, top Z 25, that an earlier operation faced to
+    /// `z` right across.
+    fn faced(z: f64) -> Dexel {
+        let mut d = match Dexel::block(-20.0, -20.0, 20.0, 20.0, 25.0, 0.25) {
+            Ok(d) => d,
+            Err(e) => panic!("block: {e:?}"),
+        };
+        for iy in 0..d.ny {
+            for ix in 0..d.nx {
+                if let Some(k) = d.col(d.center(ix, iy)) {
+                    d.lower(k, z);
+                }
+            }
+        }
+        d
+    }
+
+    /// One feed along Y -30, 10 mm in front of the block's front face,
+    /// tip at Z 8, from X `x0` to X 0. The 6 mm cutter carries a 30 mm
+    /// holder from 10 mm over its tip: bottom at Z 18, rim 5 mm over
+    /// the block at the move's end.
+    fn pass_in_front(x0: f64) -> Toolpath {
+        Toolpath {
+            moves: vec![Move {
+                rotary: None,
+                kind: MoveKind::Feed,
+                from: Point3::new(x0, -30.0, 8.0),
+                to: Point3::new(0.0, -30.0, 8.0),
+                feed: Some(500.0),
+                arc: None,
+                axis: None,
+            }],
+            cycles: Vec::new(),
+            notes: Vec::new(),
+            comps: Vec::new(),
+            threads: Vec::new(),
+            probes: Vec::new(),
+            breaks: Vec::new(),
+            plasma: None,
+        }
+    }
+
+    fn reach_after(path: &Toolpath, prior: &Dexel) -> Vec<Warning> {
+        use super::super::types::ToolGeom;
+        let tool = ToolGeom {
+            radius: 3.0,
+            nose_radius: 0.0,
+            flute_len: 10.0,
+            shank_radius: 3.0,
+            shank_len: 0.0,
+            holder_radius: 15.0,
+            holder_len: 30.0,
+        };
+        let cx = VerifyContext { tool: &tool, stock_top_z: 25.0, gouge_tol: 0.01, z_tol: 1e-6, ..Default::default() };
+        let mut w = vec![Warning::ShankHit { at: 0, part: false }];
+        acquit_reach_by_prior(path, &cx, &Columns::of_grid(prior), 1e-3, &mut w);
+        w
+    }
+
+    #[test]
+    fn a_holder_over_cleared_stock_is_acquitted_on_a_move_that_starts_past_the_block() {
+        // The pass starts 40 mm to the left of the block: there the
+        // holder's disc covers no column at all. Over the block it
+        // stands 3 mm above what the facing left (Z 15). Out past the
+        // stock is air, not an unknown prior.
+        assert_eq!(reach_after(&pass_in_front(-60.0), &faced(15.0)), Vec::new());
+    }
+
+    #[test]
+    fn the_same_move_over_stock_still_standing_keeps_its_conviction() {
+        // Faced only to Z 20: the holder's bottom (Z 18) is in it.
+        assert_eq!(reach_after(&pass_in_front(-60.0), &faced(20.0)), vec![Warning::ShankHit { at: 0, part: false }]);
+    }
+
+    #[test]
+    fn a_move_wholly_over_the_block_reads_as_before() {
+        // No point of this pass is past the stock: cleared acquits,
+        // standing convicts, as the law already read it.
+        assert_eq!(reach_after(&pass_in_front(-10.0), &faced(15.0)), Vec::new());
+        assert_eq!(reach_after(&pass_in_front(-10.0), &faced(20.0)), vec![Warning::ShankHit { at: 0, part: false }]);
+    }
+
+    #[test]
+    fn a_disc_whose_rim_is_within_a_cell_of_the_block_is_not_past_it() {
+        let d = faced(15.0);
+        let cols = Columns::of_grid(&d);
+        // Rim 0.1 mm short of the front face: no column centre under
+        // the disc, yet the block is right there.
+        assert!(prior_surface(&cols, Point2::new(0.0, -35.1), 15.0).is_none());
+        assert!(!past_the_stock(&cols, Point2::new(0.0, -35.1), 15.0));
+        // There the acquittal reads the boundary cells one cell out.
+        assert_eq!(prior_surface(&cols, Point2::new(0.0, -35.1), 15.25), Some(15.0));
+        // A clear 5 mm out it is air.
+        assert!(past_the_stock(&cols, Point2::new(0.0, -40.0), 15.0));
+        // Over the block it never is, and a radius that is not a number
+        // is not air.
+        assert!(!past_the_stock(&cols, Point2::new(0.0, 0.0), 15.0));
+        assert!(!past_the_stock(&cols, Point2::new(0.0, -40.0), f64::NAN));
     }
 }
