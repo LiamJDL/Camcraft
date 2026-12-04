@@ -1,8 +1,11 @@
 //! Rigid transforms, triangle soups, and the least distance between two soups placed by a rigid transform: a tree of
-//! boxes over each soup, walked in pairs, with an exact triangle-to-triangle distance at the leaves.
+//! boxes over each soup, walked in pairs, with an exact triangle-to-triangle distance at the leaves; and from convex
+//! solids to a soup, the solids against each triangle the tree does not rule out.
 //! Provenance: C. Ericson, "Real-Time Collision Detection" (2005): the closest points of two segments (5.1.9) and of a
 //! point and a triangle (5.1.5), and the pairwise walk of two bounding-volume trees (6.3); the segment-triangle crossing
 //! test of Moller and Trumbore (1997). Our own code.
+
+use crate::solid::{gap, Solid};
 
 pub type V = [f64; 3];
 pub type Tri = [V; 3];
@@ -113,36 +116,42 @@ fn seg_seg(p1: V, q1: V, p2: V, q2: V) -> f64 {
 
 /// The least distance from `p` to the triangle `t` (Ericson 5.1.5).
 fn pt_tri(p: V, t: &Tri) -> f64 {
+    norm(sub(p, nearest_on_tri(p, t)))
+}
+
+/// The point of triangle `t` nearest `p`.
+#[must_use]
+pub fn nearest_on_tri(p: V, t: &Tri) -> V {
     let [a, b, c] = *t;
     let (ab, ac, ap) = (sub(b, a), sub(c, a), sub(p, a));
     let (d1, d2) = (dot(ab, ap), dot(ac, ap));
     if d1 <= 0.0 && d2 <= 0.0 {
-        return norm(ap);
+        return a;
     }
     let bp = sub(p, b);
     let (d3, d4) = (dot(ab, bp), dot(ac, bp));
     if d3 >= 0.0 && d4 <= d3 {
-        return norm(bp);
+        return b;
     }
     let vc = d1 * d4 - d3 * d2;
     if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
-        return norm(sub(p, add(a, mul(ab, d1 / (d1 - d3)))));
+        return add(a, mul(ab, d1 / (d1 - d3)));
     }
     let cp = sub(p, c);
     let (d5, d6) = (dot(ab, cp), dot(ac, cp));
     if d6 >= 0.0 && d5 <= d6 {
-        return norm(cp);
+        return c;
     }
     let vb = d5 * d2 - d1 * d6;
     if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
-        return norm(sub(p, add(a, mul(ac, d2 / (d2 - d6)))));
+        return add(a, mul(ac, d2 / (d2 - d6)));
     }
     let va = d3 * d6 - d5 * d4;
     if va <= 0.0 && d4 - d3 >= 0.0 && d5 - d6 >= 0.0 {
-        return norm(sub(p, add(b, mul(sub(c, b), (d4 - d3) / ((d4 - d3) + (d5 - d6))))));
+        return add(b, mul(sub(c, b), (d4 - d3) / ((d4 - d3) + (d5 - d6))));
     }
     let k = 1.0 / (va + vb + vc);
-    norm(sub(p, add(a, add(mul(ab, vb * k), mul(ac, vc * k)))))
+    add(a, add(mul(ab, vb * k), mul(ac, vc * k)))
 }
 
 /// Whether segment `p q` crosses triangle `t` (Moller-Trumbore); a segment in the triangle's plane never does here.
@@ -297,17 +306,19 @@ impl Bvh {
         }
         let abs = x.r.map(|r| r.map(f64::abs));
         let mut best = limit;
-        let mut stack = vec![(0_u32, 0_u32)];
-        while let Some((i, j)) = stack.pop() {
-            let (ni, nj) = (&self.nodes[i as usize], &other.nodes[j as usize]);
-            let lb = self.node_gap(i as usize, other, j as usize, x, &abs);
+        // Each pair of nodes with its lower bound; of two halves the nearer is read first, so the least is found early
+        // and the rest falls to it.
+        let mut stack = vec![(0_u32, 0_u32, self.node_gap(0, other, 0, x, &abs))];
+        while let Some((i, j, lb)) = stack.pop() {
             if lb >= best {
                 continue;
             }
+            let (ni, nj) = (&self.nodes[i as usize], &other.nodes[j as usize]);
             if ni.leaf && nj.leaf {
-                for ta in &self.tris[ni.a as usize..(ni.a + ni.b) as usize] {
-                    for tb in &other.tris[nj.a as usize..(nj.a + nj.b) as usize] {
-                        let d = tri_tri(ta, &[x.apply(tb[0]), x.apply(tb[1]), x.apply(tb[2])]);
+                for tb in &other.tris[nj.a as usize..(nj.a + nj.b) as usize] {
+                    let tb = [x.apply(tb[0]), x.apply(tb[1]), x.apply(tb[2])];
+                    for ta in &self.tris[ni.a as usize..(ni.a + ni.b) as usize] {
+                        let d = tri_tri(ta, &tb);
                         if d < best {
                             best = d;
                             if best <= 0.0 {
@@ -316,12 +327,59 @@ impl Bvh {
                         }
                     }
                 }
-            } else if nj.leaf || (!ni.leaf && ni.r >= nj.r) {
-                stack.push((ni.a, j));
-                stack.push((ni.b, j));
             } else {
-                stack.push((i, nj.a));
-                stack.push((i, nj.b));
+                let halves = if nj.leaf || (!ni.leaf && ni.r >= nj.r) { [(ni.a, j), (ni.b, j)] } else { [(i, nj.a), (i, nj.b)] };
+                let [p, q] = halves.map(|(a, b)| (a, b, self.node_gap(a as usize, other, b as usize, x, &abs)));
+                let (far, near) = if p.2 <= q.2 { (q, p) } else { (p, q) };
+                for h in [far, near] {
+                    if h.2 < best {
+                        stack.push(h);
+                    }
+                }
+            }
+        }
+        (best < limit).then_some(best)
+    }
+
+    /// The least distance from convex `solids`, given in this soup's frame, to the soup, when it is under `limit`: 0
+    /// when one touches or crosses a triangle or holds it. Each node is bounded by the ball that holds it.
+    #[must_use]
+    pub fn solids_under(&self, solids: &[Solid], limit: f64) -> Option<f64> {
+        if self.nodes.is_empty() || solids.is_empty() {
+            return None;
+        }
+        let bound = |i: u32| {
+            let n = &self.nodes[i as usize];
+            (i, solids.iter().map(|s| s.sdf(n.c) - n.r).fold(f64::INFINITY, f64::min))
+        };
+        let mut best = limit;
+        let mut stack = vec![bound(0)];
+        while let Some((i, lb)) = stack.pop() {
+            if lb >= best {
+                continue;
+            }
+            let n = &self.nodes[i as usize];
+            if n.leaf {
+                for t in &self.tris[n.a as usize..(n.a + n.b) as usize] {
+                    let t = Solid::Tri { p: *t };
+                    for s in solids {
+                        let d = gap(s, &t);
+                        if d < best {
+                            best = d;
+                            if best <= 0.0 {
+                                return Some(0.0);
+                            }
+                        }
+                    }
+                }
+            } else {
+                let (p, q) = (bound(n.a), bound(n.b));
+                let (far, near) = if p.1 <= q.1 { (q, p) } else { (p, q) };
+                for h in [far, near] {
+                    if h.1 < best {
+                        stack.push(h);
+                    }
+                }
             }
         }
         (best < limit).then_some(best)

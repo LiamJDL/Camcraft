@@ -53,6 +53,7 @@ pub use camcraft_motion::turning;
 pub use camcraft_motion::pathkernel;
 pub mod logging;
 pub mod machine;
+pub mod machine_check;
 // #25: deviation classes on the machined mesh.
 pub mod machined_classes;
 pub mod mcp;

@@ -3,10 +3,15 @@
 //! Provenance: our own.
 
 pub mod clash;
+#[cfg(feature = "view")]
 pub mod gpu;
 pub mod mesh;
 pub mod nc;
 pub mod nets;
+pub mod plan;
+pub mod report;
 pub mod scene;
+pub mod solid;
 pub mod stock;
+#[cfg(feature = "view")]
 pub mod view;

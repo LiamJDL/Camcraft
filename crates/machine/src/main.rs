@@ -5,11 +5,13 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use camcraft_machine::scene::{ModelSpec, Scene, Side};
-use camcraft_machine::{clash, nc, view};
+use camcraft_machine::{clash, nc, plan, report, view};
 
 const USAGE: &str = "usage: camcraft-machine <machine.mch> <program.nc> --job <job.json> \
-[--model path@WCS[+dx,dy,dz][:part|stock|fixture]]... [--near MM] [--start X,Y,Z,A,B] [--report-only] \
-[--shot out.png [--line N] [--cam yaw,pitch,dist[,tx,ty,tz]] [--size WxH] [--no-trace]]";
+[--model path@WCS[+dx,dy,dz][:part|stock|fixture]]... [--near MM] [--start X,Y,Z,A,B] [--report-only] [--summary] [--hits out.tsv] [--straight-rapids] \
+[--shot out.png [--line N] [--cam yaw,pitch,dist[,tx,ty,tz]] [--size WxH] [--no-trace]]\n\
+       camcraft-machine <machine.mch> --job <job.json> --model ...:part [--model ...] --plan D[,holderD[,stick-out]] [--cell MM]: \
+the 3+2 angles a square end mill of diameter D finishes the part from";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -25,6 +27,7 @@ fn main() -> ExitCode {
 fn run(args: &[String]) -> Result<ExitCode, String> {
     let (mut pos, mut job, mut models, mut near, mut start, mut report_only) = (Vec::new(), None, Vec::new(), 5.0, [0.0; 5], false);
     let (mut shot, mut line, mut cam, mut size, mut trace_on) = (None, 0usize, view::Camera::default(), [1600u32, 1000u32], true);
+    let (mut plan_d, mut cell, mut summary, mut straight, mut hits_out) = (None, 0.5, false, false, None);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut val = || it.next().cloned().ok_or_else(|| format!("{a} wants a value\n{USAGE}"));
@@ -37,6 +40,19 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 start = v.try_into().map_err(|_| "--start wants five numbers".to_owned())?;
             }
             "--report-only" => report_only = true,
+            "--summary" => summary = true,
+            "--straight-rapids" => straight = true,
+            "--hits" => hits_out = Some(val()?),
+            "--plan" => {
+                let v: Vec<f64> = val()?.split(',').map(str::parse).collect::<Result<_, _>>().map_err(|_| "--plan wants D[,holderD[,stick-out]] in mm".to_owned())?;
+                plan_d = Some(match v.as_slice() {
+                    [d] => (*d, 50.0, f64::INFINITY),
+                    [d, h] => (*d, *h, f64::INFINITY),
+                    [d, h, o] => (*d, *h, *o),
+                    _ => return Err("--plan wants D[,holderD[,stick-out]] in mm".into()),
+                });
+            }
+            "--cell" => cell = val()?.parse().map_err(|_| "--cell wants mm".to_owned())?,
             "--no-trace" => trace_on = false,
             "--shot" => shot = Some(val()?),
             "--line" => line = val()?.parse().map_err(|_| "--line wants a number".to_owned())?,
@@ -62,11 +78,17 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             _ => pos.push(a.clone()),
         }
     }
+    if let (Some((d, h, o)), [mch]) = (plan_d, pos.as_slice()) {
+        let scene = Scene::load(Path::new(mch), Path::new(&job.ok_or(USAGE)?), &models)?;
+        print!("{}", plan::report(&scene, d, h, o, cell)?);
+        return Ok(ExitCode::SUCCESS);
+    }
     let [mch, prog] = pos.as_slice() else { return Err(USAGE.into()) };
     let job = job.ok_or(USAGE)?;
     let scene = Scene::load(Path::new(mch), Path::new(&job), &models)?;
     let text = std::fs::read_to_string(prog).map_err(|e| format!("{prog}: {e}"))?;
-    let read = nc::read(&text, &scene.offsets, &scene.lengths, start);
+    let rules = nc::Rules { straight_rapids: straight, change: scene.change };
+    let read = nc::read_with(&text, &scene.offsets, &scene.lengths, start, &rules);
     println!("machine {mch}\nprogram {prog}\njob {job}");
     for b in &scene.bodies {
         let side = match b.side {
@@ -82,12 +104,21 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
     }
     let secs: f64 = read.segs.iter().map(|s| s.secs).sum();
     println!("{} pieces of motion, {}:{:02} of program time (rapids at the assumed rates)", read.segs.len(), (secs / 60.0) as u64, (secs % 60.0) as u64);
-    let found = clash::sweep(&scene, &read.segs, near)?;
-    let hits = found.iter().filter(|f| f.min <= 0.0).count();
-    for f in &found {
-        println!("{}", clash::describe(&scene, f));
+    let sw = clash::sweep(&scene, &read.segs, near)?;
+    let found = sw.found.clone();
+    let real = |f: &&clash::Finding| !(scene.bodies[f.a].assumed || scene.bodies[f.b].assumed);
+    let hits = found.iter().filter(real).filter(|f| f.min <= 0.0).count();
+    if let Some(p) = &hits_out {
+        std::fs::write(p, report::hits_tsv(&scene, &sw)).map_err(|e| format!("{p}: {e}"))?;
     }
-    println!("{hits} hits, {} near misses under {near} mm (read every {} mm of motion)", found.len() - hits, clash::STEP);
+    if summary {
+        print!("{}", report::summary(&scene, &read, &sw, 40));
+    } else {
+        for f in &found {
+            println!("{}", clash::describe(&scene, f));
+        }
+    }
+    println!("{hits} hits, {} near misses under {near} mm (steps of a tenth of the gap, {} mm at the least)", found.len() - hits, clash::TAU);
     let mut play = view::Play::new(scene, read, found);
     if let Some(p) = &play.stock {
         println!("{}", p.describe());
