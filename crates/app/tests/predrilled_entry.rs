@@ -197,6 +197,10 @@ fn noted(t: &Toolpath, s: &str) -> bool {
     t.notes.iter().any(|n| n.contains(s))
 }
 
+/// #1449: the typed entry point and its choice "the hole exists".
+#[path = "predrilled_entry/typed.rs"]
+mod typed;
+
 #[test]
 fn a_drilled_hole_ahead_is_plunged_to_full_depth_and_posted() {
     // DR-0600 to Z 5: its point is full Ø6 by Z 6.8, far under the floor.

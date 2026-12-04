@@ -55,6 +55,7 @@ mod donate;
 pub(crate) mod home;
 mod tips;
 // #2428: top-band Settings dropdown and startup update-available notice.
+mod settings_about;
 mod settings_drop;
 pub(crate) mod settings_moved;
 pub(crate) mod settings_window;

@@ -116,7 +116,7 @@ pub(crate) fn shell_layout(
         .show(ui, |ui| panes::app_bar(ui, &mut *state, &pal, icons));
     egui::Panel::top("ribbon")
         .frame(egui::Frame::NONE)
-        .exact_size(theme::ribbon_h(&pal))
+        .exact_size(panes::ribbon_panel_h(&pal, ui.max_rect().height()))
         .show(ui, |ui| {
             let _s = crate::frame_cost::span("ui/ribbon");
             panes::ribbon(ui, &mut *state, &pal, icons);

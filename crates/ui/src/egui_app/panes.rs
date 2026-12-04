@@ -44,10 +44,11 @@ mod status_bar;
 pub(crate) mod status_chips;
 mod table;
 mod view_menus;
+mod workflow;
 
 pub use app_bar::app_bar;
 pub use menu_bar::menu_bar_h;
-pub use ribbon_strip::ribbon;
+pub use ribbon_strip::{ribbon, ribbon_panel_h};
 pub use status_bar::status;
 #[cfg(test)]
 pub(crate) use status_chips::texts as status_chip_texts;
@@ -70,9 +71,19 @@ pub(super) use table::{Menu, TABLE, id_of, menu_rows};
 #[cfg(test)]
 pub(super) use gates::{GateRoute, browser_refusal, disabled_reason, enabled, follow_gate, gate_route, icon_of, toggled};
 #[cfg(test)]
-pub(super) use ribbon_layout::{Drop, ribbon_cells, view_rows_of};
+pub(super) use ribbon_layout::{ribbon_cells, view_rows_of};
 #[cfg(test)]
 pub(super) use run::toggle_pin;
+#[cfg(test)]
+pub(super) use workflow::tab_plan;
+#[cfg(test)]
+pub(super) use mode_tabs::{MODE_NAME, OVERFLOW_NAME, select as select_tab};
+#[cfg(test)]
+pub(super) use ribbon_layout::BUTTON_MIN_W;
+#[cfg(test)]
+pub(super) use ribbon_strip::{RIBBON_GAP_Y, card_rect};
+#[cfg(test)]
+pub(super) use cmd::MORE_DOOR;
 
 /// The operation kinds in panel order - the app's kind registry labels
 /// (M5.0.2), one list for the whole surface. Shared with pages.rs: the

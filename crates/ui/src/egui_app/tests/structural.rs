@@ -472,7 +472,8 @@ fn setup_page_workholding_rpm_row_structure() {
 #[test]
 fn ribbon_labels_whole_and_captions_painted() {
     let _g = snapshot_guard();
-    let mut h = shell_harness();
+    // #5500: the group names stand in their row from a 768-point window.
+    let mut h = Harness::builder().with_size(Vec2::new(1280.0, 768.0)).build_ui_state(frame, ShellUi::seeded());
     h.run_steps(3);
     // (text, top-left, elided) of every painted galley, in paint order.
     fn walk(shape: &egui::Shape, out: &mut Vec<(String, egui::Pos2, bool)>) {
@@ -484,45 +485,53 @@ fn ribbon_labels_whole_and_captions_painted() {
             _ => {}
         }
     }
-    let mut all = Vec::new();
-    for s in &h.output().shapes {
-        walk(&s.shape, &mut all);
-    }
-    let tab_y = at(&painted(&h), "Browser").y;
-    let ribbon: Vec<_> = all.iter().filter(|(_, p, _)| p.y < tab_y).cloned().collect();
-    assert!(!ribbon.is_empty(), "the ribbon paints text");
-    for (t, _, elided) in &ribbon {
-        assert!(!elided, "ribbon text {t:?} is elided at 1280 px");
-    }
-    // Every button is identifiable: the cell words, the four doors, each
-    // once - no two buttons share a label.
-    let words = [
-        "New", "Model", "Open", "Save", "Save As", "Post", "Setups", "Stock", "Origin", "Tools",
-        "Undo", "Redo", "Generate", "Delete", "Frame", "Paths", "Simulate", "Deviate", "Panels",
-        "Theme", "2D", "3D", "Drill", "Multi",
+    // #5500: each workflow tab shows its own groups; check two of them.
+    use crate::ribbon_tabs::WorkTab;
+    let tabs: [(WorkTab, &[&str], &[&str]); 2] = [
+        (
+            WorkTab::Setup,
+            &["New", "Model", "Open", "Save", "Save As", "Setups", "Stock", "Origin", "Tools", "Undo", "Redo", "Panels", "Theme"],
+            &["FILE", "SETUP", "EDIT", "VIEW"],
+        ),
+        (
+            WorkTab::Ops(camcraft_app::operation::Section::Mill2D),
+            &["Face", "Contour", "Pocket", "Generate", "Delete", "Frame", "Paths"],
+            &["CREATE", "TOOLPATH", "INSPECT", "OUTPUT"],
+        ),
     ];
-    for w in words {
-        let n = ribbon.iter().filter(|(t, _, _)| t == w).count();
-        assert_eq!(n, 1, "ribbon button {w:?} must be painted exactly once, found {n}");
-    }
-    // The captions are back: one under each multi-cell group, in left to
-    // right order, below the cell row and above the dock.
-    let caps: Vec<(&str, egui::Pos2)> = ["FILE", "SETUP", "MODIFY", "INSPECT", "VIEW"]
-        .into_iter()
-        .map(|c| {
-            let hit = ribbon.iter().find(|(t, _, _)| t == c);
-            match hit {
-                Some((_, p, _)) => (c, *p),
-                None => panic!("caption {c:?} missing; ribbon: {ribbon:?}"),
-            }
-        })
-        .collect();
-    let new_y = ribbon.iter().find(|(t, _, _)| t == "New").map(|(_, p, _)| p.y).unwrap_or(0.0);
-    for (c, p) in &caps {
-        assert!(p.y > new_y, "caption {c:?} sits under the cell labels");
-    }
-    for pair in caps.windows(2) {
-        assert!(pair[0].1.x < pair[1].1.x, "captions run left to right: {pair:?}");
+    for (tab, words, captions) in tabs {
+        panes::select_tab(&mut h.state_mut().state, tab);
+        h.run_steps(2);
+        let mut all = Vec::new();
+        for s in &h.output().shapes {
+            walk(&s.shape, &mut all);
+        }
+        let tab_y = at(&painted(&h), "Browser").y;
+        let ribbon: Vec<_> = all.iter().filter(|(_, p, _)| p.y < tab_y).cloned().collect();
+        assert!(!ribbon.is_empty(), "the ribbon paints text");
+        for (t, _, elided) in &ribbon {
+            assert!(!elided, "{tab:?}: ribbon text {t:?} is elided at 1280 px");
+        }
+        // Every button is identifiable: each cell word once.
+        for w in words {
+            let n = ribbon.iter().filter(|(t, _, _)| t == w).count();
+            assert_eq!(n, 1, "{tab:?}: ribbon button {w:?} must be painted exactly once, found {n}");
+        }
+        // The group names stand under the cells, left to right.
+        let caps: Vec<(&str, egui::Pos2)> = captions
+            .iter()
+            .map(|c| match ribbon.iter().find(|(t, _, _)| t == c) {
+                Some((_, p, _)) => (*c, *p),
+                None => panic!("{tab:?}: caption {c:?} missing; ribbon: {ribbon:?}"),
+            })
+            .collect();
+        let first_y = ribbon.iter().find(|(t, _, _)| t == words[0]).map(|(_, p, _)| p.y).unwrap_or(0.0);
+        for (c, p) in &caps {
+            assert!(p.y > first_y, "{tab:?}: caption {c:?} sits under the cell labels");
+        }
+        for pair in caps.windows(2) {
+            assert!(pair[0].1.x < pair[1].1.x, "{tab:?}: captions run left to right: {pair:?}");
+        }
     }
 }
 

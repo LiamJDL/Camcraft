@@ -75,6 +75,11 @@ fn has_saved_geometry(params: &OpParams) -> bool {
     if !params.path_picks().is_empty() {
         return true;
     }
+    // A typed pre-drilled entry point (#1449) is a source XY, and its "the
+    // hole exists" is the user's word for that one operation only.
+    if params.links().is_some_and(|l| l.approach.typed_hole.is_some()) {
+        return true;
+    }
     match params {
         OpParams::Drill { holes, cross, .. } => !holes.is_empty() || !cross.is_empty(),
         OpParams::Bore { holes, .. } | OpParams::Thread { holes, .. } => !holes.is_empty(),

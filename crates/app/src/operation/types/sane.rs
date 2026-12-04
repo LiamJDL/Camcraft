@@ -85,6 +85,10 @@ impl OpParams {
         if let Some(why) = crate::operation::rest_op::rest_refusal(self) {
             return Some(why);
         }
+        // #1449: a typed pre-drilled entry point, in its own words.
+        if let Some(why) = self.typed_hole_refusal() {
+            return Some(why);
+        }
         // #1448 / #3324: a start or exit pick on a kind whose capability
         // does not take it is refused here, by the kind's name, rather
         // than ignored (`operation::pick_kinds`).
@@ -176,6 +180,8 @@ impl OpParams {
         let links_ok = links_ok && self.arc_turn_refusal().is_none();
         // #1489: a rest group the generator would refuse.
         let links_ok = links_ok && crate::operation::rest_op::rest_refusal(self).is_none();
+        // #1449: a typed pre-drilled entry point the door refuses.
+        let links_ok = links_ok && self.typed_hole_refusal().is_none();
         // #1448 / #3339: every pick coordinate finite, in bounds, and within the cap.
         let links_ok = links_ok && self.path_picks().refusal().is_none();
         tilt_ok
