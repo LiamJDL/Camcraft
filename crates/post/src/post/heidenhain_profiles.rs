@@ -179,7 +179,7 @@ const ITNC_420: Flags = Flags {
     drill_c200: Q211,
     cycle247: Cycle247::Datum,
     dwell: Dwell::Cycle9,
-    g62_mode: HscMode::Yes,
+    g62_mode: HscMode::Option2,
     g62_t_max_um: T_10,
 };
 const ITNC_422: Flags = Flags { cycle247: Cycle247::PresetTable, ..ITNC_420 };
