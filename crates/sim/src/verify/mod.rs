@@ -208,6 +208,7 @@ mod flute_reach;
 mod hidden;
 mod hidden_span;
 mod hole_wall;
+mod kerf_reach;
 mod laws;
 mod live_traverse;
 mod mesh_posed;

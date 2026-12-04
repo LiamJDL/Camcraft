@@ -40,9 +40,10 @@
 //!   reported past three voxels, never under [`LEFT_REPORT_MIN`]. One
 //!   that touches the part nowhere is a piece the program cut free.
 //! - **A thin piece is read again finer.** One past a voxel and a half
-//!   but under that line is read again in a box round it, on a 0.1 mm
-//!   grid where the budget allows, and reported past [`LEFT_REPORT_MIN`].
-//!   That floor is the reading's, the same for every job: a 2 mm ball's
+//!   but under that line is read again in boxes round it, each small
+//!   enough for a grid a third of [`LEFT_REPORT_MIN`] or finer (0.1 mm
+//!   where the budget allows), so it is judged to that floor however long
+//!   it runs; a piece two boxes split is one piece. That floor is the reading's, the same for every job: a 2 mm ball's
 //!   corner round (0.29 off a sharp corner) stays under it, a 0.6 sliver
 //!   does not.
 //! - **How proud is measured to the part's own facets.** The shortest
@@ -69,7 +70,11 @@ use crate::solid_rest::{crossings_from_claims, plane_claim, Claim, Crossings};
 
 #[path = "left_pieces.rs"]
 mod pieces_of;
-use pieces_of::pieces;
+use pieces_of::{pieces, tiles};
+
+#[path = "left_column.rs"]
+mod column;
+pub use column::top_at;
 
 #[cfg(test)]
 #[path = "left_tests.rs"]
@@ -105,6 +110,15 @@ impl Rigid {
         let rt = [[r[0][0], r[1][0], r[2][0]], [r[0][1], r[1][1], r[2][1]], [r[0][2], r[1][2], r[2][2]]];
         let back = |i: usize| -(rt[i][0] * t[0] + rt[i][1] * t[1] + rt[i][2] * t[2]);
         Rigid { r: rt, t: [back(0), back(1), back(2)] }
+    }
+
+    /// `self`, then `next`: the map `p -> next(self(p))`.
+    #[must_use]
+    pub fn then(&self, next: &Rigid) -> Rigid {
+        let (a, b) = (&self.r, &next.r);
+        let r = std::array::from_fn(|i| std::array::from_fn(|j| (0..3).map(|k| b[i][k] * a[k][j]).sum()));
+        let t = next.apply(Point3::new(self.t[0], self.t[1], self.t[2]));
+        Rigid { r, t: [t.x, t.y, t.z] }
     }
 }
 
@@ -164,8 +178,9 @@ impl Within<'_> {
 /// the reading's own floor, the same for every job; a piece too thin for
 /// its grid to judge is read again finer, never let through.
 pub const LEFT_REPORT_MIN: f64 = 0.4;
-/// A thin piece's second reading: its finest edge, its voxel budget, and
-/// how many are read again (largest first; the rest are counted).
+/// A thin piece's second reading: its finest edge, a box's voxel budget,
+/// and how many boxes are read again (largest pieces first; a piece past
+/// them is counted).
 const FINE_EDGE: f64 = 0.1;
 const FINE_BUDGET: usize = 16_000_000;
 const FINE_MAX: usize = 40;
@@ -219,9 +234,8 @@ pub struct LeftReport {
     pub left: Vec<Piece>,
     /// Pieces cut free, largest first.
     pub freed: Vec<Piece>,
-    /// Thin pieces not read again (past the count, or too big for a
-    /// finer grid): metal under the coarse grid's own line is unjudged
-    /// there.
+    /// Thin pieces not read again (past the finer reads' count): metal
+    /// under the coarse grid's own line is unjudged there.
     pub thin_unread: usize,
 }
 
@@ -248,22 +262,32 @@ pub fn program_left(input: &LeftInput) -> Result<LeftReport, StockError> {
     // that) and able to be past the floor once read finer.
     let thin = (LEFT_REPORT_MIN - h / 2.0).max(1.5 * h);
     let coarse = read_grid(input, input.min, input.max, h, h, thin)?;
-    let (mut left, mut thin_pieces): (Vec<Piece>, Vec<Piece>) =
-        coarse.touching.into_iter().partition(|p| p.proud.unwrap_or(0.0) > clear);
-    thin_pieces.sort_by_key(|p| Reverse(p.voxels));
-    let mut thin_unread = thin_pieces.len().saturating_sub(FINE_MAX);
-    for t in thin_pieces.iter().take(FINE_MAX) {
-        let m = 3.0 * h;
-        let lo = Point3::new((t.min.x - m).max(input.min.x), (t.min.y - m).max(input.min.y), (t.min.z - m).max(input.min.z));
-        let hi = Point3::new((t.max.x + m).min(input.max.x), (t.max.y + m).min(input.max.y), (t.max.z + m).min(input.max.z));
-        let fine = left_edge(lo, hi, FINE_BUDGET, FINE_EDGE);
-        if fine > 0.75 * h {
+    let g = coarse.grid;
+    let (left, mut thin_pieces): (Vec<(Piece, Vec<usize>)>, Vec<_>) =
+        coarse.touching.into_iter().partition(|(p, _)| p.proud.unwrap_or(0.0) > clear);
+    let mut left: Vec<Piece> = left.into_iter().map(|(p, _)| p).collect();
+    thin_pieces.sort_by_key(|(p, _)| Reverse(p.voxels));
+    // Fine enough that the finer read's own floor is the report's.
+    let t = (LEFT_REPORT_MIN / 3.0).max(FINE_EDGE);
+    let (mut reads, mut thin_unread) = (0, 0);
+    for (_, run) in &thin_pieces {
+        let mut pts: Vec<Point3> = run.iter().map(|&v| g.ijk(v)).map(|(i, j, k)| g.centre(i, j, k)).collect();
+        // Three voxels round the piece's voxels, half a voxel to their faces.
+        let boxes = tiles(&mut pts, 3.5 * h, input.min, input.max, t, FINE_BUDGET);
+        if reads + boxes.len() > FINE_MAX {
             thin_unread += 1;
             continue;
         }
-        // Envelope columns half the voxel: a turned setup's column then
-        // sits at most a quarter voxel and a bit off the voxel it judges.
-        for p in read_grid(input, lo, hi, fine, fine / 2.0, LEFT_REPORT_MIN.max(3.0 * fine))?.touching {
+        reads += boxes.len();
+        let mut found: Vec<Piece> = Vec::new();
+        for (lo, hi) in boxes {
+            let fine = left_edge(lo, hi, FINE_BUDGET, FINE_EDGE);
+            // Envelope columns half the voxel: a turned setup's column then
+            // sits at most a quarter voxel and a bit off the voxel it judges.
+            let read = read_grid(input, lo, hi, fine, fine / 2.0, LEFT_REPORT_MIN.max(3.0 * fine))?;
+            found.extend(read.touching.into_iter().map(|(p, _)| p));
+        }
+        for p in joined(found) {
             if !left.iter().any(|q| inside(p.at, q)) {
                 left.push(p);
             }
@@ -275,10 +299,12 @@ pub fn program_left(input: &LeftInput) -> Result<LeftReport, StockError> {
 
 /// One grid's reading.
 struct Read {
+    grid: Grid,
     voxels: [usize; 3],
     unjudged: usize,
-    /// The pieces touching the part that reach past the floor asked for.
-    touching: Vec<Piece>,
+    /// The pieces touching the part that reach past the floor asked for,
+    /// each with its voxels.
+    touching: Vec<(Piece, Vec<usize>)>,
     freed: Vec<Piece>,
 }
 
@@ -287,8 +313,35 @@ struct Read {
 /// past `floor`, each measured to the part's facets.
 fn read_grid(input: &LeftInput, min: Point3, max: Point3, edge: f64, cell: f64, floor: f64) -> Result<Read, StockError> {
     let g = Grid::of(min, max, edge)?;
-    let envs = input
-        .setups
+    let (part, open) = mesh_solid(&g, input.part);
+    let rest = standing(input.within, input.setups, &g, (min, max), cell, &part, &open)?;
+    // The path measure is at most half a voxel over the facet measure,
+    // so a piece it passes over never reaches past `floor`.
+    let (touching, freed) = pieces(&g, &rest, &part, &open, floor - g.h / 2.0);
+    let touching = touching
+        .into_iter()
+        .filter_map(|(mut p, run)| {
+            let d = input.part.iter().map(|t| dist_pt_tri(p.at, t)).fold(f64::INFINITY, f64::min) + g.h / 2.0;
+            p.proud = Some(d);
+            (d > floor).then_some((p, run))
+        })
+        .collect();
+    Ok(Read { grid: g, voxels: [g.nx, g.ny, g.nz], unjudged: open.iter().filter(|o| **o).count(), touching, freed })
+}
+
+/// The material standing on `g` outside `part`: in every `within` body
+/// (on its mesh's solid where it has one), under each setup's envelope
+/// cut over the box `min..max` on `cell`.
+fn standing(
+    within: &[Within],
+    setups: &[SetupCut],
+    g: &Grid,
+    (min, max): (Point3, Point3),
+    cell: f64,
+    part: &Bits,
+    open: &[bool],
+) -> Result<Bits, StockError> {
+    let envs = setups
         .iter()
         .map(|s| {
             let (lo, hi) = box_in(&s.to_setup, min, max);
@@ -299,32 +352,18 @@ fn read_grid(input: &LeftInput, min: Point3, max: Point3, edge: f64, cell: f64, 
             Envelope::cut(s.to_setup, lo, hi, cell, &ops)
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let (part, open) = mesh_solid(&g, input.part);
-    let stocks: Vec<Option<(Bits, Vec<bool>)>> = input
-        .within
+    let stocks: Vec<Option<(Bits, Vec<bool>)>> = within
         .iter()
         .map(|w| {
             (!w.facets.is_empty()).then(|| {
                 let back = w.to_setup.inverse();
                 let f: Vec<Triangle> =
                     w.facets.iter().map(|t| Triangle { a: back.apply(t.a), b: back.apply(t.b), c: back.apply(t.c) }).collect();
-                mesh_solid(&g, &f)
+                mesh_solid(g, &f)
             })
         })
         .collect();
-    let rest = leftover(&g, &part, &open, input.within, &stocks, &envs);
-    // The path measure is at most half a voxel over the facet measure,
-    // so a piece it passes over never reaches past `floor`.
-    let (touching, freed) = pieces(&g, &rest, &part, &open, floor - g.h / 2.0);
-    let touching = touching
-        .into_iter()
-        .filter_map(|mut p| {
-            let d = input.part.iter().map(|t| dist_pt_tri(p.at, t)).fold(f64::INFINITY, f64::min) + g.h / 2.0;
-            p.proud = Some(d);
-            (d > floor).then_some(p)
-        })
-        .collect();
-    Ok(Read { voxels: [g.nx, g.ny, g.nz], unjudged: open.iter().filter(|o| **o).count(), touching, freed })
+    Ok(leftover(g, part, open, within, &stocks, &envs))
 }
 
 /// `op`'s moves that can lower a column of the setup-frame box `lo..hi`
@@ -355,6 +394,39 @@ fn near(op: &SimOp, lo: Point3, hi: Point3, cell: f64) -> Vec<Move> {
         })
         .copied()
         .collect()
+}
+
+/// `found` made one wherever two boxes meet, a voxel apart at most (a
+/// piece two boxes split is read in both): the farther reach stands.
+fn joined(found: Vec<Piece>) -> Vec<Piece> {
+    let meets = |a: &Piece, b: &Piece| {
+        let e = a.edge.max(b.edge);
+        a.min.x - e <= b.max.x
+            && b.min.x - e <= a.max.x
+            && a.min.y - e <= b.max.y
+            && b.min.y - e <= a.max.y
+            && a.min.z - e <= b.max.z
+            && b.min.z - e <= a.max.z
+    };
+    let mut out: Vec<Piece> = Vec::new();
+    for mut p in found {
+        while let Some(k) = out.iter().position(|q| meets(q, &p)) {
+            let q = out.swap_remove(k);
+            let far = if q.proud.unwrap_or(0.0) > p.proud.unwrap_or(0.0) { &q } else { &p };
+            let (proud, at, edge) = (far.proud, far.at, far.edge);
+            p = Piece {
+                voxels: p.voxels + q.voxels,
+                volume: p.volume + q.volume,
+                proud,
+                at,
+                min: Point3::new(q.min.x.min(p.min.x), q.min.y.min(p.min.y), q.min.z.min(p.min.z)),
+                max: Point3::new(q.max.x.max(p.max.x), q.max.y.max(p.max.y), q.max.z.max(p.max.z)),
+                edge,
+            };
+        }
+        out.push(p);
+    }
+    out
 }
 
 /// `p` in piece `q`'s box, a voxel of `q`'s grid round it.
@@ -539,7 +611,8 @@ fn mesh_solid(g: &Grid, facets: &[Triangle]) -> (Bits, Vec<bool>) {
 fn leftover(g: &Grid, part: &Bits, open: &[bool], within: &[Within], stocks: &[Option<(Bits, Vec<bool>)>], envs: &[Envelope]) -> Bits {
     let n = g.len();
     let mut rest = Bits::new(n);
-    let threads = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get).max(1);
+    // A small grid (one column read again) is not worth the threads.
+    let threads = if n < 1 << 16 { 1 } else { std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get).max(1) };
     let chunk = rest.0.len().div_ceil(threads).max(1);
     std::thread::scope(|s| {
         for (c, words) in rest.0.chunks_mut(chunk).enumerate() {

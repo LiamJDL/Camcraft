@@ -130,7 +130,7 @@ pub(crate) fn left_findings(world: &World) -> Result<Vec<GateWarning>, String> {
             op: String::new(),
             kind: "left_unjudged",
             message: format!(
-                "{} thin pieces of leftover were too many or too long to read again finer: metal there under {:.2} mm proud is not judged",
+                "{} thin pieces of leftover were too many to read again finer: metal there under {:.2} mm proud is not judged",
                 report.thin_unread,
                 LEFT_REPORT_MIN.max(3.0 * report.edge)
             ),
@@ -153,7 +153,7 @@ fn listed(pieces: &[Piece], kind: &'static str, say: impl Fn(&Piece) -> String) 
 }
 
 /// The map from the block's frame to `setup`'s (`transform_between`).
-fn rigid(world: &World, origin: &Option<String>, setup: &Option<String>) -> Result<Rigid, String> {
+pub(crate) fn rigid(world: &World, origin: &Option<String>, setup: &Option<String>) -> Result<Rigid, String> {
     let (Some(from), Some(to)) = (origin.as_deref(), setup.as_deref()) else { return Ok(Rigid::IDENTITY) };
     if from == to {
         return Ok(Rigid::IDENTITY);

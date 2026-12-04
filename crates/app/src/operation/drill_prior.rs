@@ -13,7 +13,7 @@
 //! no vendor material consulted.
 
 use crate::geo2d::Point2;
-use crate::rest::PriorPlan;
+use crate::rest::{ExactAhead, PriorPlan};
 use crate::stock_sim::{Columns, Dexel};
 
 /// Whether an operation's verdict reads the program ahead, so its stamp
@@ -31,13 +31,14 @@ pub(crate) fn reads_prior(params: &super::OpParams) -> bool {
 pub struct PriorCell {
     plan: Option<PriorPlan>,
     dex: Option<Dexel>,
+    exact: Option<ExactAhead>,
     yaw: Option<(Point2, f64)>,
     rot_dex: Option<Dexel>,
 }
 
 impl PriorCell {
     pub(super) fn new(plan: Option<PriorPlan>) -> Self {
-        Self { plan, dex: None, yaw: None, rot_dex: None }
+        Self { plan, dex: None, exact: None, yaw: None, rot_dex: None }
     }
 
     pub(super) fn set_yaw(&mut self, origin: [f64; 2], angle_rad: f64) {
@@ -54,23 +55,33 @@ impl PriorCell {
     /// nothing ahead has cut, or what it cut cannot be read.
     pub(super) fn get(&mut self) -> Option<&Dexel> {
         if let Some(plan) = self.plan.take() {
-            match plan.simulate() {
-                Ok(d) => self.dex = Some(d),
+            match plan.simulate_exact() {
+                Ok((d, exact)) => (self.dex, self.exact) = (Some(d), exact),
                 Err(e) => tracing::warn!("the program ahead could not be cut, the raw stock stands: {e}"),
             }
         }
-        if let Some((origin, angle_rad)) = self.yaw {
-            if self.rot_dex.is_none()
-                && let Some(d) = &self.dex
-            {
-                match d.rotated_z_conservative(origin, angle_rad) {
-                    Ok(r) => self.rot_dex = Some(r),
-                    Err(e) => tracing::warn!("the rotated prior stock could not be built, the raw stock stands: {e}"),
-                }
+        if let Some((origin, angle_rad)) = self.yaw
+            && self.rot_dex.is_none()
+            && let Some(d) = &self.dex
+        {
+            match d.rotated_z_conservative(origin, angle_rad) {
+                Ok(r) => self.rot_dex = Some(r),
+                Err(e) => tracing::warn!("the rotated prior stock could not be built, the raw stock stands: {e}"),
             }
-            return self.rot_dex.as_ref();
         }
-        self.dex.as_ref()
+        self.grid()
+    }
+
+    /// The grid [`PriorCell::get`] cut, in the operation's frame.
+    pub(super) fn grid(&self) -> Option<&Dexel> {
+        if self.yaw.is_some() { self.rot_dex.as_ref() } else { self.dex.as_ref() }
+    }
+
+    /// After [`PriorCell::get`]: the program ahead read again exactly at
+    /// one column, in the operation's frame (#5448).
+    pub(super) fn exact(&self) -> Option<impl Fn(Point2, f64, f64) -> f64 + '_> {
+        let (e, yaw) = (self.exact.as_ref()?, self.yaw);
+        Some(move |q, lo, hi| e.top(yaw, q, lo, hi))
     }
 }
 

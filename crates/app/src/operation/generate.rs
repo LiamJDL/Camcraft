@@ -4431,12 +4431,16 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
             if warns.iter().any(|w| {
                 matches!(w, Warning::RapidInStock { .. } | Warning::PlungeTooDeep { .. } | Warning::ShankHit { .. } | Warning::RampTooSteep { .. })
             })
-                && let Some(dex) = verify_prior.get()
+                && verify_prior.get().is_some()
+                && let Some(dex) = verify_prior.grid()
             {
                 let prior = crate::stock_sim::Columns::of_grid(dex);
                 verify::acquit_by_prior(&path, &prior, geom.radius, Z_TOL, &mut warns);
                 verify::acquit_plunge_by_prior(&path, &prior, geom.radius, Z_TOL, &mut warns);
-                verify::acquit_reach_by_prior(&path, &ctx, &prior, Z_TOL, &mut warns);
+                // #5448: where the grid still convicts a kerf band, its column is read again exactly.
+                let exact = verify_prior.exact();
+                let exact = exact.as_ref().map(|f| f as &dyn Fn(crate::geo2d::Point2, f64, f64) -> f64);
+                verify::acquit_reach_by_prior(&path, &ctx, &material.bodies, &prior, exact, Z_TOL, &mut warns);
                 verify::acquit_ramp_by_prior(&path, &ctx, &prior, &mut warns);
             }
             // #1444: an undercut answers to the part's solid with the
