@@ -45,14 +45,28 @@ impl Body {
 
     /// Take `memory` on. A column read (no retained cuts read exactly) is
     /// clipped under every kept body the turns have brought back onto a
-    /// lattice turn of its own frame.
+    /// lattice turn of its own frame. It is first laid on the latest such
+    /// body's own cells: the read centres its slabs on the material, so it
+    /// can land part of a cell off the cells that cut a hole, and read
+    /// there the cells round the hole's rim hold the columns over it full.
     pub(super) fn remember(mut self, memory: Vec<Kept>) -> Body {
         if !self.dex.history.as_ref().is_some_and(|h| h.active) {
-            for k in &memory {
-                let (q, t) = (k.since.q, k.since.t);
-                if let Ok(turn) = LatticeTurn::from_matrix(q, [t.x, t.y, t.z]) {
-                    self.clip_under_kept(&k.body, &turn);
+            let back: Vec<(&Kept, LatticeTurn)> = memory
+                .iter()
+                .filter_map(|k| {
+                    let (q, t) = (k.since.q, k.since.t);
+                    LatticeTurn::from_matrix(q, [t.x, t.y, t.z]).ok().map(|turn| (k, turn))
+                })
+                .collect();
+            if let Some(Ok(mut home)) = back.last().map(|(k, turn)| k.body.carry(turn)) {
+                home.clip_under_kept(&self, &LatticeTurn::IDENTITY);
+                home.dex.history = self.dex.history.clone();
+                if let Ok(body) = Body::from_parts(home.dex, home.floor, self.floor_judged()) {
+                    self = body;
                 }
+            }
+            for (k, turn) in &back {
+                self.clip_under_kept(&k.body, turn);
             }
         }
         self.memory = memory;
