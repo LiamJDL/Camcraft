@@ -333,7 +333,7 @@ fn a_kept_column_that_holds_no_material_stands_no_higher_than_the_read() {
             let (c, k) = (d.center(jx, jy), jx + jy * d.nx);
             let t = d.top_at(k);
             if c.y > 12.0 || (c.y - 1.25).abs() < 1e-9 {
-                assert!(!(t > -1e9), "the column at ({}, {}) held no material before the turn yet stands {t}", c.x, c.y);
+                assert!(t < -1e9, "the column at ({}, {}) held no material before the turn yet stands {t}", c.x, c.y);
             } else {
                 assert!((t - 10.0).abs() < 1e-9, "the column at ({}, {}) stands {t}, not 10", c.x, c.y);
             }
@@ -359,7 +359,7 @@ fn a_column_the_memory_clears_stays_air_when_the_part_is_turned_over() {
             let (c, k) = (d.center(jx, jy), jx + jy * d.nx);
             let t = d.top_at(k);
             if c.y < 1.0 {
-                assert!(!(t > -1e9), "the cleared column at ({}, {}) stands {t} turned over, not air", c.x, c.y);
+                assert!(t < -1e9, "the cleared column at ({}, {}) stands {t} turned over, not air", c.x, c.y);
             } else {
                 assert!((t - 10.0).abs() < 1e-9, "the column at ({}, {}) stands {t}, not 10", c.x, c.y);
             }
