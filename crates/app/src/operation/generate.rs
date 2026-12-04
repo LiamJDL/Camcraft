@@ -1479,12 +1479,13 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
             // area, or a centre-cutting tool's) keep their area, and are
             // told the stock outline (in the op's own frame, as the pass
             // start reads it) so that a ring start the air reaches is
-            // entered from the side: down in the air beside the stock. The
+            // entered from the side: down in the air beside the stock (its
+            // convex hull: never smaller than the stock at any height). The
             // lead stands inside the level's own cutter-centre area
             // (`lead_in`), so every wall and keep-out stands off it as off
             // any pass the plan could make there.
             let side_stock = (air_stock.is_none() && rings_out && matches!(src, SrcRef::Entity(_)))
-                .then(|| super::pass_start_stock::footprint(stock_region.as_ref(), frame.as_ref(), stock_facets.as_deref(), &src, &params, &material))
+                .then(|| super::pass_start_stock::hull(frame.as_ref(), stock_facets.as_deref(), &src, &params, &material))
                 .flatten();
             let air_stock = air_stock.or(side_stock.as_ref());
             // Re-machining (M3.1 D): what the program ahead of this

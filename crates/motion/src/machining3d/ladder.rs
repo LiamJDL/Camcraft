@@ -125,6 +125,10 @@ pub(super) fn ladder(
     let mut tr = troch::Run::new(method, p, rest.is_none() && !shell && seam.is_none());
     // #3329: the plane of the last level that cut (the exit's law).
     let mut last_z = None;
+    // #5445: the ring planner reads the stock only where the footprint holds
+    // the air band round it (#1950), as it did; the side leads below read it
+    // wherever it is known.
+    let plan_stock = stock.filter(|s| s.offset(r).and_then(|g| g.difference(footprint)).is_ok_and(|d| d.is_empty()));
     level_seam::say_z(&mut b, picks);
     for &z in zs {
         crate::cancel::check()?; // #3035: a cancelled job stops at the next level
@@ -194,7 +198,7 @@ pub(super) fn ladder(
         if tr.level(&mut b, &center, p, z, hop_z).map_err(|e| e.with_ghost_moves(b.moves()))? {
             continue;
         }
-        let mut lp = hsm::plan_level(&mut b, &center, p, z, hop_z, rest.is_some(), shell, seam, stock)
+        let mut lp = hsm::plan_level(&mut b, &center, p, z, hop_z, rest.is_some(), shell, seam, plan_stock)
             .map_err(|e| e.with_ghost_moves(b.moves()))?;
         // #3329: the picks seat the plan's own passes (`level_seam`).
         let moved = picks.map_or(Ok(Vec::new()), |sm| level_seam::seat_plan(sm, &mut lp, p, z))?;
@@ -246,7 +250,7 @@ pub(super) fn ladder(
             prev_z,
             prev_cut: prev_state.as_ref().map(|(q, _)| *q),
             // #1950: every tool takes the air entry, proved at the seated start.
-            air: side.is_some() || hsm::air_at(&mut b, lp.air_entry, stock, entry, r),
+            air: hsm::air_at(&mut b, lp.air_entry, stock, entry, r) || side.is_some(),
             restart: false,
         };
         let mut lvl = LevelCtx {

@@ -23,9 +23,9 @@ fn near(a: Point2, b: Point2) -> bool {
 #[test]
 fn a_ring_start_beside_the_stock_is_fed_in_from_the_air() {
     let (stock, open, r) = (square(0.0, 0.0, 40.0, 40.0), square(-20.0, -20.0, 60.0, 60.0), 5.0);
-    // 2 off the stock's side: down 5.01 off it, straight out from it.
+    // 2 off the stock's side: down 5.5 off it, straight out from it.
     let a = lead_in(&stock, &open, pt(42.0, 20.0), r).expect("a lead");
-    assert!(near(a, pt(45.01, 20.0)), "{a:?}");
+    assert!(near(a, pt(45.5, 20.0)), "{a:?}");
     // A start already in the air is its own lead; one over the stock has none.
     assert!(lead_in(&stock, &open, pt(50.0, 20.0), r).is_some_and(|a| near(a, pt(50.0, 20.0))));
     assert!(lead_in(&stock, &open, pt(20.0, 20.0), r).is_none());

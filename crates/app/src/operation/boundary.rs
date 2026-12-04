@@ -34,8 +34,8 @@ const AREA_EPS: f64 = 1e-4;
 /// #5445: how far an open boundary's air reach stands past the tool and
 /// the leave, so its outer pass clears the stock and a ring trimmed back
 /// to the metal can still be led in from the air (the 3D ladder's lead
-/// stands `AIR_GAP` = 0.01 off the stock; this is twice that).
-const OPEN_AIR: f64 = 0.02;
+/// stands `AIR_GAP` = 0.5 off the stock; this is twice that).
+const OPEN_AIR: f64 = 1.0;
 
 /// What a kind's generator does natively with its region: where the
 /// TOOL stands - the shared prefix is the law's own word, and `ToolOn`

@@ -193,10 +193,12 @@ pub(super) fn ring_lead(stock: &Region, open: &Region, pass: &[Point2], k: usize
     (!next.is_some_and(back) && !prev.is_some_and(back)).then_some(a)
 }
 
-/// The lead's spare past the tool radius: twice the air entry's
-/// (`in_air` asks `AIR_ENTRY_GAP`), so the plunge stands off the stock
-/// surely; the area law's open reach (`OPEN_AIR`, app) is twice this.
-const AIR_GAP: f64 = 0.01;
+/// The lead's spare past the tool radius, so the plunge stands off the
+/// stock as every check of it reads the disc: the carried-stock law reads
+/// it as a 32-chord polygon drawn round it (`top_stock::disc`), r/cos(pi/32)
+/// - r past it, 0.12 on a D50 and under this up to a D200. The area law's
+/// open reach (`OPEN_AIR`, app) is twice this.
+const AIR_GAP: f64 = 0.5;
 
 /// #5445: turn each closed ring that will be entered from above - the
 /// level's first, and any whose link from the ring before is not proved
