@@ -17,8 +17,8 @@
 //!   maps every column centre onto a column centre of an image lattice
 //!   exactly. Such a carry moves numbers between cells and loses
 //!   nothing. A side-on quarter turn is `carry_side`'s (#874); a turn
-//!   off the quarter (30 degrees about Z) would need a re-sample at an
-//!   angle, and is refused by name ([`CARRY_TURN_REFUSAL`]), never guessed.
+//!   off the quarter (30 degrees about Z) is read again at its angle by
+//!   `carry_tilt` (#5435), never guessed.
 //! - **Two sides.** A column holds material from its floor up to its
 //!   top. Upright cuts only lower tops; a flip swaps the sides
 //!   (`top' = tz - floor`, `floor' = tz - top`). A column cut through
