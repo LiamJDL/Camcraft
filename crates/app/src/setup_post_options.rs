@@ -282,7 +282,13 @@ fn script_disagreement_problem(
     want: &PostOptions,
     here: &str,
 ) -> Option<String> {
-    if want.per_op || want.between_setups == BetweenSetups::FilePerSetup {
+    // Each file posts its own options: one per setup, or per hold (#5437),
+    // where only setups on one hold share a file.
+    if want.per_op
+        || want.between_setups == BetweenSetups::FilePerSetup
+        || (want.between_setups == BetweenSetups::FilePerHold
+            && crate::setup_hold::root(world, active) != crate::setup_hold::root(world, here))
+    {
         return None;
     }
     let active_post = setup_mount::post_of(world, Some(active));

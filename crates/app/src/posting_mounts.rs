@@ -108,14 +108,18 @@ pub(super) fn refuse_per_op(world: &World, surface: &str) -> Result<(), String> 
 pub(super) fn single(world: &World, by_post: bool) -> Result<Mount, String> {
     refuse_per_op(world, "one combined file")?;
     let mounts = program_mounts(world, by_post);
-    // #1532: "One file per setup" asks a file per setup - one file
-    // cannot hold two, so the single-file post refuses and says how.
+    // #1532: "One file per setup" asks a file per setup (#5437: "One file
+    // per hold" a file per hold) - one file cannot hold two, so the
+    // single-file post refuses and says how.
     let per_setup = super::setup_change::split(world, mounts.clone());
     if mounts.len() <= 1 && per_setup.len() > 1 {
         let names: Vec<String> = per_setup.iter().map(Mount::label).collect();
+        let choice = crate::setup_post_options::in_force(world).between_setups;
+        let each = if choice == crate::schema::BetweenSetups::FilePerHold { "hold" } else { "setup" };
         return Err(format!(
-            "Between setups is set to One file per setup, and the program holds {} setups ({}) - \
-             post it as one file per setup, or choose another Between setups",
+            "Between setups is set to {}, and the program holds {} {each}s ({}) - \
+             post it as one file per {each}, or choose another Between setups",
+            choice.label(),
             per_setup.len(),
             names.join("; ")
         ));
@@ -325,8 +329,10 @@ fn post_each(
     let program = out_path.file_stem().and_then(|s| s.to_str()).unwrap_or("program");
     let explicit_post = explicit.and_then(|(p, _)| p);
     // #258: each mount's file is a whole program of its own, numbered as
-    // the single-file post numbers it (the document's number, or O0001).
-    let id = super::document_program_id(world, 1)?;
+    // the single-file post numbers it (the document's number, or O0001);
+    // #5437: one file per hold numbers its files on in the order they run.
+    let o = crate::setup_post_options::in_force(world);
+    let per_hold = !o.per_op && o.between_setups == crate::schema::BetweenSetups::FilePerHold;
     let mut files = Vec::with_capacity(mounts.len());
     for (k, (mount, (_, cps))) in mounts.into_iter().zip(scripts).enumerate() {
         let own: Vec<(String, Vec<cnc::Record>)> = streams
@@ -345,6 +351,7 @@ fn post_each(
             extra,
         )?;
         let mch = posted_machine_for(&mount.machine).map_err(|why| format!("{}: {why}", mount.label()))?;
+        let id = super::document_program_id(world, if per_hold { k + 1 } else { 1 })?;
         let out = engine::run_program_with(&cps, &mch, &cnc::serialize(&records), &options, &id)
             .map_err(|e| format!("{}: post engine: {e}", mount.label()))?;
         if !out.warnings.is_empty() {

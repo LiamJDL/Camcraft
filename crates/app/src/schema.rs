@@ -952,11 +952,16 @@ pub enum BetweenSetups {
     Continue,
     /// One file per setup, each a whole program of its own.
     FilePerSetup,
+    /// One file per hold (#5437): the setups that stand on one hold (a
+    /// part the trunnion turns, nobody re-clamping it) run straight on in
+    /// one file; each new hold starts the next file, the files numbered on
+    /// from the document's program number in the order they run.
+    FilePerHold,
 }
 
 impl BetweenSetups {
     /// Every choice, in the order the post page lists them.
-    pub const ALL: [BetweenSetups; 4] = [Self::Pause, Self::OptionalStop, Self::Continue, Self::FilePerSetup];
+    pub const ALL: [BetweenSetups; 5] = [Self::Pause, Self::OptionalStop, Self::Continue, Self::FilePerSetup, Self::FilePerHold];
 
     /// The project file's and MCP's word.
     #[must_use]
@@ -966,6 +971,7 @@ impl BetweenSetups {
             Self::OptionalStop => "optional-stop",
             Self::Continue => "continue",
             Self::FilePerSetup => "file-per-setup",
+            Self::FilePerHold => "file-per-hold",
         }
     }
 
@@ -983,6 +989,7 @@ impl BetweenSetups {
             Self::OptionalStop => "Optional stop (M1)",
             Self::Continue => "Run straight on",
             Self::FilePerSetup => "One file per setup",
+            Self::FilePerHold => "One file per hold",
         }
     }
 }

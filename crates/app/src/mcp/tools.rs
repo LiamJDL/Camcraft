@@ -409,8 +409,8 @@ fn s_post() -> Value {
             "post": { "type": "string", "description": post_doc },
             "between_setups": {
                 "type": "string",
-                "enum": ["pause", "optional-stop", "continue", "file-per-setup"],
-                "description": "What the program does where it changes setup (the part re-clamped): pause (M0, the default), optional-stop (M1), continue (run straight on), or file-per-setup (one NC file per setup). Set before posting as its own undo step; omitted keeps the document's choice."
+                "enum": ["pause", "optional-stop", "continue", "file-per-setup", "file-per-hold"],
+                "description": "What the program does where it changes setup (the part re-clamped): pause (M0, the default), optional-stop (M1), continue (run straight on), file-per-setup (one NC file per setup), or file-per-hold (one NC file per hold: setups that stand on one hold run straight on, numbered on in run order). Set before posting as its own undo step; omitted keeps the document's choice."
             }
         }),
         &["output"],
