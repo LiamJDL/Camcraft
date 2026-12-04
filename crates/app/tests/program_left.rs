@@ -2,7 +2,8 @@
 //! verify in the block's frame, as advisory findings.
 //!
 //! Gate map: covers app::stock_sim::left (left_findings) and its wiring
-//! into app::script::api (v_verify) and the MCP verify findings.
+//! into app::script::api (verify_with) and the MCP verify findings, read
+//! only when verify is asked with `left: true`.
 //!
 //! Provenance: a made-up block, 60 x 40 x 10, under a 20 mm stock;
 //! no vendor material consulted.
@@ -42,7 +43,7 @@ fn block_stl(dir: &std::path::Path) -> std::path::PathBuf {
 
 /// Face the 20 mm stock down to `cut_z` over the block and read verify's findings.
 fn findings_facing_to(cut_z: f64, tag: &str) -> Vec<Value> {
-    let verify = verify_facing_to(cut_z, tag, json!({}));
+    let verify = verify_facing_to(cut_z, tag, json!({ "left": true }));
     assert!(verify["gate"]["left_not_judged"].is_null(), "the leftover was read: {verify}");
     verify["findings"].as_array().cloned().unwrap_or_default()
 }
@@ -89,9 +90,20 @@ fn a_face_to_the_part_top_leaves_nothing() {
 
 #[test]
 fn a_verify_of_named_operations_leaves_the_leftover_to_the_whole_document() {
-    let verify = verify_facing_to(12.0, "named", json!({ "name": "F" }));
+    let verify = verify_facing_to(12.0, "named", json!({ "name": "F", "left": true }));
     let findings = verify["findings"].as_array().cloned().unwrap_or_default();
     assert!(left(&findings).is_empty(), "the reading is the whole program's, not one operation's: {findings:?}");
     let why = verify["gate"]["left_not_judged"].as_str().unwrap_or_default();
     assert!(why.contains("whole document"), "a named verify says where the leftover is read: {verify}");
+}
+
+/// The reading voxels the whole program: a 120 x 80 x 6 sheet cut out on
+/// four tabs took 160 s against 0.2 s without it. A plain verify does not
+/// pay for it, and says nothing of it.
+#[test]
+fn a_verify_reads_the_leftover_only_when_asked() {
+    let verify = verify_facing_to(12.0, "plain", json!({}));
+    let findings = verify["findings"].as_array().cloned().unwrap_or_default();
+    assert!(left(&findings).is_empty(), "a plain verify reads no leftover: {findings:?}");
+    assert!(verify["gate"]["left_not_judged"].is_null(), "and says nothing of it: {verify}");
 }
