@@ -130,20 +130,20 @@ impl History {
     pub(super) fn read(&self, floor_judged: bool) -> Result<Body, String> {
         let (lo, hi) = self.bounds();
         if !(lo.is_finite() && hi.is_finite()) || hi.x <= lo.x || hi.y <= lo.y || hi.z < lo.z {
-            return Err("exact side-on carry needs a finite stock floor and bounds".into());
+            return Err("exact carry needs a finite stock floor and bounds".into());
         }
         let count = |span: f64| -> Result<usize, String> {
             // `Dexel::block`'s own count, so the read keeps the block's columns.
             let n = cells_across(span, self.cell).max(1) as f64;
             if !n.is_finite() || n > MAX_CELLS_PER_AXIS as f64 {
                 return Err(format!(
-                    "exact side-on carry lattice limit: the machined stock is {n} cells tall - at most {MAX_CELLS_PER_AXIS} cells on one axis"
+                    "exact carry lattice limit: the machined stock is {n} cells tall - at most {MAX_CELLS_PER_AXIS} cells on one axis"
                 ));
             }
             Ok(n as usize)
         };
         let (nx, ny) = (count(hi.x - lo.x)?, count(hi.y - lo.y)?);
-        let n = nx.checked_mul(ny).ok_or("exact side-on carry lattice is too large")?;
+        let n = nx.checked_mul(ny).ok_or("exact carry lattice is too large")?;
         if n.saturating_mul(self.cuts.len().saturating_add(self.clips.len()).saturating_add(1)) > 10_000_000 {
             return Err(READ_BUDGET.into());
         }
