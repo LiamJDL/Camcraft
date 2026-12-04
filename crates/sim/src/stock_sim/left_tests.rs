@@ -282,3 +282,21 @@ fn a_stock_face_the_program_leaves_as_it_came_is_no_finding() {
     let r = program_left(&LeftInput { within: &within, setups: &[upright(&ops)], part: &part, min, max, edge: EDGE }).expect("reading");
     assert!(r.left.is_empty(), "nothing stands outside the stock's own mesh: {r:?}");
 }
+
+#[test]
+fn a_fine_read_keeps_every_move_that_reaches_its_box() {
+    let arc = |from: Point3, to: Point3, cx: f64, cy: f64| {
+        let mut m = feed(from, to);
+        m.arc = Some(crate::cl::ArcMove { center: crate::geo2d::Point2::new(cx, cy), ccw: false, plane: crate::cl::ArcPlane::Xy });
+        m
+    };
+    let moves = [
+        feed(p(10.0, 10.0, 0.0), p(11.0, 10.0, 0.0)), // off its columns
+        feed(p(0.5, 0.5, 5.0), p(0.6, 0.5, 5.0)),     // over its top
+        arc(p(51.0, 50.0, 0.0), p(49.0, 50.0, 0.0), 50.0, 50.0), // a small circle far off: its own plane's radius
+        feed(p(-1.0, 0.5, 0.0), p(-1.0, 0.6, 0.0)),   // its radius reaches in
+        arc(p(5.0, 4.0, 0.0), p(-3.0, 4.0, 0.0), 1.0, 4.0), // its circle passes under the box
+    ];
+    let kept = near(&flat(&moves, 1.0), p(0.0, 0.0, 0.0), p(1.0, 1.0, 1.0), 0.1);
+    assert_eq!(kept, moves[3..].to_vec());
+}
