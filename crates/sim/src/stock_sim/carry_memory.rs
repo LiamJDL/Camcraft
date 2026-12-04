@@ -78,15 +78,14 @@ impl Body {
 
     /// No column stands above `read`'s column whose cell holds its centre,
     /// nor below that column's floor; a centre over no column of `read`,
-    /// or over an empty one, is air. Both bodies share the frame.
+    /// or over an empty one, is air. Both bodies share the frame. A column
+    /// of this body that holds no material is clipped too: its top is the
+    /// last the store wrote there, and the checks read tops.
     pub(super) fn clip_under_centres(&mut self, read: &Body) {
         let r = &read.dex;
         for jy in 0..self.dex.ny {
             for jx in 0..self.dex.nx {
                 let j = jx + jy * self.dex.nx;
-                if self.empty_at(j) {
-                    continue;
-                }
                 let c = self.dex.center(jx, jy);
                 let (ix, iy) = (((c.x - r.x0) / r.cell).floor(), ((c.y - r.y0) / r.cell).floor());
                 let k = (ix >= 0.0 && iy >= 0.0 && ix < r.nx as f64 && iy < r.ny as f64)
