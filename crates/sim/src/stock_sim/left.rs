@@ -72,6 +72,10 @@ use crate::solid_rest::{crossings_from_claims, plane_claim, Claim, Crossings};
 mod pieces_of;
 use pieces_of::{pieces, tiles};
 
+#[path = "left_column.rs"]
+mod column;
+pub use column::top_at;
+
 #[cfg(test)]
 #[path = "left_tests.rs"]
 mod tests;
@@ -106,6 +110,15 @@ impl Rigid {
         let rt = [[r[0][0], r[1][0], r[2][0]], [r[0][1], r[1][1], r[2][1]], [r[0][2], r[1][2], r[2][2]]];
         let back = |i: usize| -(rt[i][0] * t[0] + rt[i][1] * t[1] + rt[i][2] * t[2]);
         Rigid { r: rt, t: [back(0), back(1), back(2)] }
+    }
+
+    /// `self`, then `next`: the map `p -> next(self(p))`.
+    #[must_use]
+    pub fn then(&self, next: &Rigid) -> Rigid {
+        let (a, b) = (&self.r, &next.r);
+        let r = std::array::from_fn(|i| std::array::from_fn(|j| (0..3).map(|k| b[i][k] * a[k][j]).sum()));
+        let t = next.apply(Point3::new(self.t[0], self.t[1], self.t[2]));
+        Rigid { r, t: [t.x, t.y, t.z] }
     }
 }
 
@@ -314,32 +327,8 @@ struct Read {
 /// past `floor`, each measured to the part's facets.
 fn read_grid(input: &LeftInput, min: Point3, max: Point3, edge: f64, cell: f64, floor: f64) -> Result<Read, StockError> {
     let g = Grid::of(min, max, edge)?;
-    let envs = input
-        .setups
-        .iter()
-        .map(|s| {
-            let (lo, hi) = box_in(&s.to_setup, min, max);
-            // A setup's column grid stays under the column engine's 1023 a side.
-            let cell = cell.max((hi.x - lo.x).max(hi.y - lo.y) / 1000.0);
-            let moves: Vec<Vec<Move>> = s.ops.iter().map(|o| near(o, lo, hi, cell)).collect();
-            let ops: Vec<SimOp> = s.ops.iter().zip(&moves).map(|(o, m)| SimOp { moves: m, ..*o }).collect();
-            Envelope::cut(s.to_setup, lo, hi, cell, &ops)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
     let (part, open) = mesh_solid(&g, input.part);
-    let stocks: Vec<Option<(Bits, Vec<bool>)>> = input
-        .within
-        .iter()
-        .map(|w| {
-            (!w.facets.is_empty()).then(|| {
-                let back = w.to_setup.inverse();
-                let f: Vec<Triangle> =
-                    w.facets.iter().map(|t| Triangle { a: back.apply(t.a), b: back.apply(t.b), c: back.apply(t.c) }).collect();
-                mesh_solid(&g, &f)
-            })
-        })
-        .collect();
-    let rest = leftover(&g, &part, &open, input.within, &stocks, &envs);
+    let rest = standing(input.within, input.setups, &g, (min, max), cell, &part, &open)?;
     // The path measure is at most half a voxel over the facet measure,
     // so a piece it passes over never reaches past `floor`.
     let (touching, freed) = pieces(&g, &rest, &part, &open, floor - g.h / 2.0);
@@ -352,6 +341,43 @@ fn read_grid(input: &LeftInput, min: Point3, max: Point3, edge: f64, cell: f64, 
         })
         .collect();
     Ok(Read { grid: g, voxels: [g.nx, g.ny, g.nz], unjudged: open.iter().filter(|o| **o).count(), touching, freed })
+}
+
+/// The material standing on `g` outside `part`: in every `within` body
+/// (on its mesh's solid where it has one), under each setup's envelope
+/// cut over the box `min..max` on `cell`.
+fn standing(
+    within: &[Within],
+    setups: &[SetupCut],
+    g: &Grid,
+    (min, max): (Point3, Point3),
+    cell: f64,
+    part: &Bits,
+    open: &[bool],
+) -> Result<Bits, StockError> {
+    let envs = setups
+        .iter()
+        .map(|s| {
+            let (lo, hi) = box_in(&s.to_setup, min, max);
+            // A setup's column grid stays under the column engine's 1023 a side.
+            let cell = cell.max((hi.x - lo.x).max(hi.y - lo.y) / 1000.0);
+            let moves: Vec<Vec<Move>> = s.ops.iter().map(|o| near(o, lo, hi, cell)).collect();
+            let ops: Vec<SimOp> = s.ops.iter().zip(&moves).map(|(o, m)| SimOp { moves: m, ..*o }).collect();
+            Envelope::cut(s.to_setup, lo, hi, cell, &ops)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let stocks: Vec<Option<(Bits, Vec<bool>)>> = within
+        .iter()
+        .map(|w| {
+            (!w.facets.is_empty()).then(|| {
+                let back = w.to_setup.inverse();
+                let f: Vec<Triangle> =
+                    w.facets.iter().map(|t| Triangle { a: back.apply(t.a), b: back.apply(t.b), c: back.apply(t.c) }).collect();
+                mesh_solid(g, &f)
+            })
+        })
+        .collect();
+    Ok(leftover(g, part, open, within, &stocks, &envs))
 }
 
 /// `op`'s moves that can lower a column of the setup-frame box `lo..hi`
@@ -602,7 +628,8 @@ fn mesh_solid(g: &Grid, facets: &[Triangle]) -> (Bits, Vec<bool>) {
 fn leftover(g: &Grid, part: &Bits, open: &[bool], within: &[Within], stocks: &[Option<(Bits, Vec<bool>)>], envs: &[Envelope]) -> Bits {
     let n = g.len();
     let mut rest = Bits::new(n);
-    let threads = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get).max(1);
+    // A small grid (one column read again) is not worth the threads.
+    let threads = if n < 1 << 16 { 1 } else { std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get).max(1) };
     let chunk = rest.0.len().div_ceil(threads).max(1);
     std::thread::scope(|s| {
         for (c, words) in rest.0.chunks_mut(chunk).enumerate() {

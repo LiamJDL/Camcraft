@@ -107,12 +107,18 @@ pub fn acquit_plunge_by_prior(path: &Toolpath, prior: &Columns<'_>, tool_r: f64,
 /// still meet a top above the flutes. A point off the prior's grid is
 /// read as law (c)'s re-read reads a disc there: wholly past the stock
 /// it is air, at the grid's rim the boundary column answers - a body
-/// carried in smaller than the declared block leaves air round it.
+/// carried in smaller than the declared block leaves air round it. A
+/// grid carried through a turn reads a turned face up to a cell and a
+/// half outside the real stock, so where the grid still convicts,
+/// `exact(q, lo, hi)` reads the column again from the stock's own mesh
+/// and each setup's own moves: the top standing between `lo` and `hi`,
+/// `lo` when nothing does, `hi` when it cannot read.
 pub fn acquit_reach_by_prior(
     path: &Toolpath,
     cx: &VerifyContext,
     bodies: &[std::ops::Range<usize>],
     prior: &Columns<'_>,
+    exact: Option<&dyn Fn(Point2, f64, f64) -> f64>,
     z_tol: f64,
     warns: &mut Vec<Warning>,
 ) {
@@ -157,7 +163,8 @@ pub fn acquit_reach_by_prior(
                     };
                     ahead.map_or(own, |t| own.min(t))
                 };
-                super::kerf_reach::buried(m, cx, &kerf, (chord_tol, kerf_step), &top, &|q| rest.in_stock(q))
+                let exact = |q: Point2, lo: f64, hi: f64| exact.map_or(hi, |f| f(q, lo, hi));
+                super::kerf_reach::buried(m, cx, &kerf, (chord_tol, kerf_step), &top, &|q| rest.in_stock(q), &exact)
             })
     });
 }
