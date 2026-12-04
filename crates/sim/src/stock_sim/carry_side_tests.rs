@@ -211,3 +211,53 @@ fn a_hole_drilled_before_the_turn_is_open_when_the_part_turns_back() {
     }
     assert!(home.volume() > 20.0 * 12.0 * 10.0 - 4.0 * 4.0 * 6.0 - 1e-6, "more went than the hole: {}", home.volume());
 }
+
+/// The turned-back read lays its grid where the kept body's was. A side
+/// read centres its slabs on the material, so after an edge is trimmed
+/// the turn back lands its columns part of a cell off the drill's; read
+/// that way, the cells round a hole's rim held the columns over it full.
+#[test]
+fn a_hole_stays_open_when_the_turned_read_lands_off_the_drills_cells() {
+    let mut stock = CarriedStock::Column(Body::on_floor(
+        Dexel::block(0.0, 0.0, 20.0, 12.0, 10.0, 0.5).expect("block"),
+        0.0,
+    ));
+    // The last row of cells (y 11.5 to 12) cut away, then a D3.8 hole at
+    // (10, 6) with its floor at z 4.
+    let trim = [feed((-2.0, 12.5, -1.0), (22.0, 12.5, -1.0))];
+    stock.simulate(&[SimOp { moves: &trim, radius: 1.0, ball: false, cone: None, corner: None }]).expect("trim");
+    let drill = [feed((10.0, 6.0, 12.0), (10.0, 6.0, 4.0))];
+    stock.simulate(&[SimOp { moves: &drill, radius: 1.9, ball: false, cone: None, corner: None }]).expect("drill");
+    let mut body = stock.into_body().expect("column body");
+    body.dex.history = None;
+    let back = SideTurn::from_matrix([[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, -1.0, 0.0]], [0.0; 3]).expect("turn back");
+    let turned = CarriedStock::Column(body).carry_through(&CarryTurn::Side(side())).expect("side-on");
+    // The premise: the turned body's own read back sits off the block's cells.
+    let CarriedStock::Column(t) = &turned else { panic!("a column body") };
+    let hull = t.column_side(&back).expect("hull back");
+    let off = |v: f64| ((v / 0.5) - (v / 0.5).round()).abs() > 0.1;
+    assert!(off(hull.dex.x0) || off(hull.dex.y0), "the read back lands on the block's cells: {} {}", hull.dex.x0, hull.dex.y0);
+    let home = turned.carry_through(&CarryTurn::Side(back)).expect("back").into_body().expect("column body");
+    // Every column a tap's reading would take (centre within the radius,
+    // less a cell, plus half a cell's diagonal) is open to the floor.
+    let d = &home.dex;
+    let reach = 1.9 - d.cell + 0.5 * d.cell * std::f64::consts::SQRT_2;
+    let mut read = 0;
+    for jy in 0..d.ny {
+        for jx in 0..d.nx {
+            let c = d.center(jx, jy);
+            if (c.x - 10.0).hypot(c.y - 6.0) > reach {
+                continue;
+            }
+            read += 1;
+            let k = jx + jy * d.nx;
+            let t = if home.empty_at(k) { f64::NEG_INFINITY } else { d.top_at(k) };
+            assert!(t <= 4.0 + 1e-9, "the hole is filled at ({}, {}): top {t}", c.x, c.y);
+        }
+    }
+    assert!(read >= 30, "only {read} columns read in the hole");
+    for (x, y) in [(3.25, 3.25), (16.75, 9.25), (10.25, 1.25), (5.25, 6.25)] {
+        let t = top_at(&home, x, y);
+        assert!((t - 10.0).abs() < 1e-9, "the block lost material at ({x}, {y}): top {t}");
+    }
+}
