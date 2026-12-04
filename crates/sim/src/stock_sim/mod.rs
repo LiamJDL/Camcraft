@@ -71,6 +71,7 @@ mod carry_boundary_prune;
 mod carry_verdict;
 mod carry_exact;
 mod carry_history;
+mod carry_memory;
 mod carry_profile;
 mod carry_capsule;
 // #874: the side-on quarter turns.
