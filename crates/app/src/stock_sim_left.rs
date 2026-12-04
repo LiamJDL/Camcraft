@@ -13,16 +13,13 @@
 use super::carry::{self, Entry};
 use super::{plan_program, refuse_unjudged, waterjet, wire};
 use crate::posting::GateWarning;
-use camcraft_sim::stock_sim::{left_edge, program_left, CarriedStock, Envelope, LeftInput, Piece, Rigid, SimOp, Within};
+use camcraft_sim::stock_sim::{left_edge, program_left, CarriedStock, LeftInput, Piece, Rigid, SetupCut, SimOp, Within, LEFT_REPORT_MIN};
 use flecs_ecs::prelude::World;
 
 /// The voxels one reading may take: 64 million bits is 8 MB.
 const BUDGET: usize = 64_000_000;
 /// The finest voxel edge worth reading, mm.
 const FINEST: f64 = 0.1;
-/// Metal proud of the part by less than this is not reported, mm (and
-/// never less than three voxels).
-const MIN_PROUD: f64 = 0.75;
 /// Findings listed of each kind; the rest are counted in one line.
 const LISTED: usize = 20;
 
@@ -78,22 +75,24 @@ pub(crate) fn left_findings(world: &World) -> Result<Vec<GateWarning>, String> {
             setups.push(s);
         }
     }
-    let mut envelopes = Vec::with_capacity(setups.len());
-    for s in setups {
-        let to_setup = rigid(world, &origin, s)?;
-        let (lo, hi) = box_in(&to_setup, min, max);
-        // A setup's column grid stays under the column engine's 1023 a side.
-        let cell = edge.max((hi.x - lo.x).max(hi.y - lo.y) / 1000.0);
-        let ops: Vec<SimOp> = planned[start..]
-            .iter()
-            .zip(&steps[start..])
-            .filter(|(_, e)| *e == s)
-            .map(|(p, _)| SimOp { moves: &p.moves, radius: p.radius, ball: p.ball, cone: p.cone, corner: p.corner })
-            .collect();
-        envelopes.push(Envelope::cut(to_setup, lo, hi, cell, &ops).map_err(|e| e.to_string())?);
-    }
+    let ops: Vec<Vec<SimOp>> = setups
+        .iter()
+        .map(|&s| {
+            planned[start..]
+                .iter()
+                .zip(&steps[start..])
+                .filter(|(_, e)| *e == s)
+                .map(|(p, _)| SimOp { moves: &p.moves, radius: p.radius, ball: p.ball, cone: p.cone, corner: p.corner })
+                .collect()
+        })
+        .collect();
+    let cuts = setups
+        .iter()
+        .zip(&ops)
+        .map(|(&s, ops)| Ok(SetupCut { to_setup: rigid(world, &origin, s)?, ops }))
+        .collect::<Result<Vec<_>, String>>()?;
     let part = crate::setup_align::parts_facets_in(world, origin.as_deref());
-    let input = LeftInput { within: &within, envelopes: &envelopes, part: &part, min, max, edge, min_proud: MIN_PROUD.max(3.0 * edge) };
+    let input = LeftInput { within: &within, setups: &cuts, part: &part, min, max, edge };
     let report = program_left(&input).map_err(|e| e.to_string())?;
     let frame = origin.as_deref().map_or_else(String::new, |s| format!(" in setup '{s}'"));
     let mut out = listed(&report.left, "metal_left", |p| {
@@ -102,7 +101,7 @@ pub(crate) fn left_findings(world: &World) -> Result<Vec<GateWarning>, String> {
             p.proud.unwrap_or(0.0),
             at(p),
             p.volume,
-            report.edge
+            p.edge
         )
     });
     out.extend(listed(&report.freed, "piece_freed", |p| {
@@ -113,7 +112,7 @@ pub(crate) fn left_findings(world: &World) -> Result<Vec<GateWarning>, String> {
             p.max.x - p.min.x,
             p.max.y - p.min.y,
             p.max.z - p.min.z,
-            report.edge
+            p.edge
         )
     }));
     if report.unjudged_columns > 0 {
@@ -121,6 +120,17 @@ pub(crate) fn left_findings(world: &World) -> Result<Vec<GateWarning>, String> {
             op: String::new(),
             kind: "left_unjudged",
             message: format!("{} columns of the part are not closed and were not read for leftover", report.unjudged_columns),
+        });
+    }
+    if report.thin_unread > 0 {
+        out.push(GateWarning {
+            op: String::new(),
+            kind: "left_unjudged",
+            message: format!(
+                "{} thin pieces of leftover were too many or too long to read again finer: metal there under {:.2} mm proud is not judged",
+                report.thin_unread,
+                LEFT_REPORT_MIN.max(3.0 * report.edge)
+            ),
         });
     }
     Ok(out)
@@ -147,22 +157,4 @@ fn rigid(world: &World, origin: &Option<String>, setup: &Option<String>) -> Resu
     }
     let t = crate::setup_relative::transform_between(world, from, to)?;
     Ok(Rigid { r: carry::matrix_of(t.rot), t: [t.pos.x, t.pos.y, t.pos.z] })
-}
-
-/// The box `[min, max]` (block frame) bounds in the frame `to` maps it to.
-fn box_in(to: &Rigid, min: crate::geometry::Point3, max: crate::geometry::Point3) -> (crate::geometry::Point3, crate::geometry::Point3) {
-    use crate::geometry::Point3;
-    let mut lo = Point3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
-    let mut hi = Point3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
-    for k in 0..8 {
-        let c = Point3::new(
-            if k & 1 == 0 { min.x } else { max.x },
-            if k & 2 == 0 { min.y } else { max.y },
-            if k & 4 == 0 { min.z } else { max.z },
-        );
-        let q = to.apply(c);
-        lo = Point3::new(lo.x.min(q.x), lo.y.min(q.y), lo.z.min(q.z));
-        hi = Point3::new(hi.x.max(q.x), hi.y.max(q.y), hi.z.max(q.z));
-    }
-    (lo, hi)
 }
