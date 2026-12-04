@@ -1,7 +1,8 @@
 //! The leftover reading on made-up parts: a ridge the cutter stepped
 //! round, a lip a corner radius leaves at an open edge, a fin only a
-//! side setup could reach, a core a through cut freed, and an open
-//! shell that judges nothing.
+//! side setup could reach, a skin on a slope, a sliver too thin for the
+//! grid, a ball's corner round that is no finding, a core a through cut
+//! freed, and an open shell that judges nothing.
 
 use super::*;
 use crate::cl::{Move, MoveKind};
@@ -57,18 +58,15 @@ fn stock(top: f64) -> Body {
     Body::on_floor(Dexel::block(-30.0, -20.0, 30.0, 20.0, top, EDGE).expect("stock grid"), 0.0)
 }
 
-fn read(stock: &Body, envs: &[Envelope], part: &[Triangle], top: f64) -> LeftReport {
+fn read(stock: &Body, setups: &[SetupCut], part: &[Triangle], top: f64) -> LeftReport {
     let within = [Within { body: stock, to_setup: Rigid::IDENTITY }];
-    program_left(&LeftInput {
-        within: &within,
-        envelopes: envs,
-        part,
-        min: p(-30.0, -20.0, 0.0),
-        max: p(30.0, 20.0, top),
-        edge: EDGE,
-        min_proud: 0.75,
-    })
-    .expect("reading")
+    program_left(&LeftInput { within: &within, setups, part, min: p(-30.0, -20.0, 0.0), max: p(30.0, 20.0, top), edge: EDGE })
+        .expect("reading")
+}
+
+/// A setup in the part's own frame.
+fn upright<'a>(ops: &'a [SimOp<'a>]) -> SetupCut<'a> {
+    SetupCut { to_setup: Rigid::IDENTITY, ops }
 }
 
 /// The part: a 60 x 40 base 10 high under 30 of stock.
@@ -76,16 +74,13 @@ fn base() -> Vec<Triangle> {
     block(p(-30.0, -20.0, 0.0), p(30.0, 20.0, 10.0))
 }
 
-fn top_down(moves: &[Move]) -> Envelope {
-    Envelope::cut(Rigid::IDENTITY, p(-30.0, -20.0, 0.0), p(30.0, 20.0, 30.0), EDGE, &[flat(moves, 4.0)]).expect("envelope")
-}
-
 #[test]
 fn a_ridge_the_cutter_stepped_round_is_left_standing() {
     let s = stock(30.0);
     let mut moves = rows(10.0, -34.0, -6.0, -24.0, 24.0, 2.0);
     moves.extend(rows(10.0, 6.0, 34.0, -24.0, 24.0, 2.0));
-    let r = read(&s, &[top_down(&moves)], &base(), 30.0);
+    let ops = [flat(&moves, 4.0)];
+    let r = read(&s, &[upright(&ops)], &base(), 30.0);
     assert_eq!(r.left.len(), 1, "{r:?}");
     let ridge = &r.left[0];
     let proud = ridge.proud.expect("touches the part");
@@ -95,13 +90,17 @@ fn a_ridge_the_cutter_stepped_round_is_left_standing() {
     assert!(r.freed.is_empty(), "{r:?}");
 }
 
-/// A D50 face mill with 4 mm insert corners, its passes along Y at the
-/// part top, the last with its centre at `last_x`.
-fn bull_face(last_x: f64) -> Envelope {
+/// A D50 face mill's passes along Y at the part top, the last with its
+/// centre at `last_x`.
+fn bull_face(last_x: f64) -> Vec<Move> {
     let mut moves: Vec<Move> = [-40.0, -20.0, 0.0].iter().flat_map(|&x| cols(10.0, x, x, -50.0, 50.0, 1.0)).collect();
     moves.extend(cols(10.0, last_x, last_x, -50.0, 50.0, 1.0));
-    let op = SimOp { moves: &moves, radius: 25.0, ball: false, cone: None, corner: Some(4.0) };
-    Envelope::cut(Rigid::IDENTITY, p(-30.0, -20.0, 0.0), p(30.0, 20.0, 15.0), EDGE, &[op]).expect("envelope")
+    moves
+}
+
+/// The D50 with 4 mm insert corners.
+fn bull(moves: &[Move]) -> SimOp<'_> {
+    SimOp { moves, radius: 25.0, ball: false, cone: None, corner: Some(4.0) }
 }
 
 #[test]
@@ -109,14 +108,16 @@ fn a_corner_radius_stopping_short_of_an_open_edge_leaves_a_lip() {
     let s = stock(15.0);
     // The periphery 0.3 past the +X edge: the corner stands up to 2.48
     // over the part top at the edge.
-    let r = read(&s, &[bull_face(30.3 - 25.0)], &base(), 15.0);
+    let m = bull_face(30.3 - 25.0);
+    let r = read(&s, &[upright(&[bull(&m)])], &base(), 15.0);
     assert_eq!(r.left.len(), 1, "{r:?}");
     let lip = &r.left[0];
     let proud = lip.proud.expect("touches the part");
     assert!((2.0..=2.75).contains(&proud), "the lip stands about 2.5 over the top: {proud}");
     assert!(lip.at.x > 28.0, "at the open edge: {lip:?}");
     // The flat taken past the edge leaves nothing.
-    let r = read(&s, &[bull_face(10.0)], &base(), 15.0);
+    let m = bull_face(10.0);
+    let r = read(&s, &[upright(&[bull(&m)])], &base(), 15.0);
     assert!(r.left.is_empty() && r.freed.is_empty(), "{r:?}");
 }
 
@@ -145,28 +146,57 @@ fn metal_left_on_a_slope_is_measured_to_the_part_within_half_a_voxel() {
     let (c, s) = (1.0 / 5f64.sqrt(), 2.0 / 5f64.sqrt());
     let slope = Rigid { r: [[c, 0.0, -s], [0.0, 1.0, 0.0], [s, 0.0, c]], t: [0.0; 3] };
     let moves = cols(30.0 * c + 2.0, -38.0, 11.0, -24.0, 24.0, 2.0);
-    let env = Envelope::cut(slope, p(-34.0, -20.0, -14.0), p(7.0, 20.0, 27.0), EDGE, &[flat(&moves, 4.0)]).expect("slope envelope");
+    let ops = [flat(&moves, 4.0)];
     let stock = Body::on_floor(Dexel::block(-15.0, -20.0, 15.0, 20.0, 30.0, EDGE).expect("stock grid"), 0.0);
     let within = [Within { body: &stock, to_setup: Rigid::IDENTITY }];
-    let r = program_left(&LeftInput {
-        within: &within,
-        envelopes: &[env],
-        part: &part,
-        min: p(-15.0, -20.0, 0.0),
-        max: p(15.0, 20.0, 30.0),
-        edge: EDGE,
-        min_proud: 0.75,
-    })
-    .expect("reading");
+    let setups = [SetupCut { to_setup: slope, ops: &ops }];
+    let r = program_left(&LeftInput { within: &within, setups: &setups, part: &part, min: p(-15.0, -20.0, 0.0), max: p(15.0, 20.0, 30.0), edge: EDGE })
+        .expect("reading");
     assert_eq!(r.left.len(), 1, "{r:?}");
     let proud = r.left[0].proud.expect("touches the part");
     assert!((2.0 - EDGE / 2.0..=2.0 + EDGE / 2.0).contains(&proud), "the skin is 2 thick: {proud}");
 }
 
 #[test]
+fn a_sliver_too_thin_for_the_grid_is_read_again_and_reported() {
+    // A pin 4 x 4 rising 20 over the base (its own column, so no face
+    // lies on another); the cutter clears round it but stays 0.6 off
+    // its +X face: a sliver 0.6 thick, 4 wide, 20 high.
+    let mut part = block(p(-2.0, -2.0, 0.0), p(2.0, 2.0, 30.0));
+    for (lo, hi) in [((-30.0, -20.0), (-2.0, 20.0)), ((2.0, -20.0), (30.0, 20.0)), ((-2.0, -20.0), (2.0, -2.0)), ((-2.0, 2.0), (2.0, 20.0))] {
+        part.extend(block(p(lo.0, lo.1, 0.0), p(hi.0, hi.1, 10.0)));
+    }
+    let mut moves = rows(10.0, -34.0, 34.0, -24.0, -4.0, 1.0);
+    moves.extend(rows(10.0, -34.0, 34.0, 4.0, 24.0, 1.0));
+    moves.extend(cols(10.0, -34.0, -4.0, -24.0, 24.0, 1.0));
+    moves.extend(cols(10.0, 4.6, 34.0, -24.0, 24.0, 1.0));
+    let s = stock(30.0);
+    let r = read(&s, &[upright(&[flat(&moves, 2.0)])], &part, 30.0);
+    assert_eq!(r.left.len(), 1, "{r:?}");
+    let sliver = &r.left[0];
+    let proud = sliver.proud.expect("touches the part");
+    assert!((0.5..=0.7).contains(&proud), "the sliver is 0.6 thick: {proud}");
+    assert!(sliver.edge < EDGE, "read again finer: {sliver:?}");
+    assert!((2.0..2.7).contains(&sliver.at.x), "{sliver:?}");
+}
+
+#[test]
+fn a_two_millimetre_balls_corner_round_is_no_finding() {
+    // A wall to the top at x <= 0 beside a floor at 10; a 2 mm ball rides
+    // the wall's foot, its round standing 0.29 off the corner.
+    let mut part = block(p(-30.0, -20.0, 0.0), p(0.0, 20.0, 30.0));
+    part.extend(block(p(0.0, -20.0, 0.0), p(30.0, 20.0, 10.0)));
+    let moves = cols(10.0, 1.0, 34.0, -24.0, 24.0, 0.5);
+    let s = stock(30.0);
+    let r = read(&s, &[upright(&[SimOp { moves: &moves, radius: 1.0, ball: true, cone: None, corner: None }])], &part, 30.0);
+    assert!(r.left.is_empty() && r.freed.is_empty(), "{r:?}");
+}
+
+#[test]
 fn a_program_that_clears_the_top_leaves_nothing() {
     let s = stock(30.0);
-    let r = read(&s, &[top_down(&rows(10.0, -34.0, 34.0, -24.0, 24.0, 2.0))], &base(), 30.0);
+    let m = rows(10.0, -34.0, 34.0, -24.0, 24.0, 2.0);
+    let r = read(&s, &[upright(&[flat(&m, 4.0)])], &base(), 30.0);
     assert!(r.left.is_empty() && r.freed.is_empty(), "{r:?}");
     assert_eq!(r.voxels, [240, 160, 120]);
 }
@@ -174,17 +204,18 @@ fn a_program_that_clears_the_top_leaves_nothing() {
 /// The part's +X face turned up: x' = -z, y' = y, z' = x.
 const SIDE: Rigid = Rigid { r: [[0.0, 0.0, -1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]], t: [0.0; 3] };
 
-fn side_at(x: f64) -> Envelope {
+fn side_at(x: f64) -> Vec<Move> {
     // Over the stock above the base (part z 10..30 is x' -30..-10).
-    let moves = cols(x, -34.0, -14.0, -24.0, 24.0, 2.0);
-    Envelope::cut(SIDE, p(-30.0, -20.0, -30.0), p(0.0, 20.0, 30.0), EDGE, &[flat(&moves, 4.0)]).expect("side envelope")
+    cols(x, -34.0, -14.0, -24.0, 24.0, 2.0)
 }
 
 #[test]
 fn a_fin_only_the_side_setup_could_reach_is_left_standing() {
     let s = stock(30.0);
-    let top = top_down(&rows(10.0, -34.0, 16.0, -24.0, 24.0, 2.0)); // clears x up to 20
-    let r = read(&s, &[top, side_at(22.0)], &base(), 30.0);
+    let top = rows(10.0, -34.0, 16.0, -24.0, 24.0, 2.0); // clears x up to 20
+    let side = side_at(22.0);
+    let (a, b) = ([flat(&top, 4.0)], [flat(&side, 4.0)]);
+    let r = read(&s, &[upright(&a), SetupCut { to_setup: SIDE, ops: &b }], &base(), 30.0);
     assert_eq!(r.left.len(), 1, "{r:?}");
     let fin = &r.left[0];
     let proud = fin.proud.expect("touches the part");
@@ -192,8 +223,9 @@ fn a_fin_only_the_side_setup_could_reach_is_left_standing() {
     assert!((20.0..=22.0).contains(&fin.at.x), "{fin:?}");
     assert!(r.freed.is_empty(), "{r:?}");
     // The side setup taken to x 20 leaves nothing.
-    let top = top_down(&rows(10.0, -34.0, 16.0, -24.0, 24.0, 2.0));
-    let r = read(&s, &[top, side_at(20.0)], &base(), 30.0);
+    let side = side_at(20.0);
+    let b = [flat(&side, 4.0)];
+    let r = read(&s, &[upright(&a), SetupCut { to_setup: SIDE, ops: &b }], &base(), 30.0);
     assert!(r.left.is_empty() && r.freed.is_empty(), "{r:?}");
 }
 
@@ -207,8 +239,7 @@ fn a_core_a_through_cut_frees_is_a_free_piece() {
     let s = stock(10.0);
     let (a, b, c, d) = (p(-14.0, -9.0, -1.0), p(14.0, -9.0, -1.0), p(14.0, 9.0, -1.0), p(-14.0, 9.0, -1.0));
     let ring = [feed(a, b), feed(b, c), feed(c, d), feed(d, a)];
-    let env = Envelope::cut(Rigid::IDENTITY, p(-30.0, -20.0, 0.0), p(30.0, 20.0, 10.0), EDGE, &[flat(&ring, 1.0)]).expect("ring");
-    let r = read(&s, &[env], &frame, 10.0);
+    let r = read(&s, &[upright(&[flat(&ring, 1.0)])], &frame, 10.0);
     assert!(r.left.is_empty(), "{r:?}");
     assert_eq!(r.freed.len(), 1, "{r:?}");
     let core = &r.freed[0];
@@ -223,7 +254,7 @@ fn an_open_shell_judges_nothing() {
     part.retain(|t| !(t.a.z == 10.0 && t.b.z == 10.0 && t.c.z == 10.0)); // no top
     let mut moves = rows(10.0, -34.0, -6.0, -24.0, 24.0, 2.0);
     moves.extend(rows(10.0, 6.0, 34.0, -24.0, 24.0, 2.0));
-    let r = read(&s, &[top_down(&moves)], &part, 30.0);
+    let r = read(&s, &[upright(&[flat(&moves, 4.0)])], &part, 30.0);
     assert_eq!(r.unjudged_columns, 240 * 160, "{r:?}");
     assert!(r.left.is_empty() && r.freed.is_empty(), "{r:?}");
 }

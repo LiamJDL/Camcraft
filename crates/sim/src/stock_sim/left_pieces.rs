@@ -31,8 +31,12 @@ impl Ord for Mm {
 /// and those touching the part nowhere (cut free,
 /// largest first). How far a piece reaches is the longest of the
 /// shortest paths through its own voxels (all 26 neighbours) from the
-/// voxels beside the part, each of those a voxel's step from it.
-pub(super) fn pieces(g: &Grid, rest: &Bits, part: &Bits, min_proud: f64) -> (Vec<Piece>, Vec<Piece>) {
+/// voxels beside the part, each of those a voxel's step from it. An
+/// `open` column (crossings that do not pair: a face of the part lies
+/// on its ray) is the part's surface here: a sliver against a face the
+/// grid's centres land on still touches it.
+pub(super) fn pieces(g: &Grid, rest: &Bits, part: &Bits, open: &[bool], min_proud: f64) -> (Vec<Piece>, Vec<Piece>) {
+    let surface = |u: usize| part.get(u) || open.get(u % (g.nx * g.ny)).copied().unwrap_or(false);
     let mut seen = Bits::new(g.len());
     let (mut left, mut freed) = (Vec::new(), Vec::new());
     let mut stack: Vec<usize> = Vec::new();
@@ -53,7 +57,7 @@ pub(super) fn pieces(g: &Grid, rest: &Bits, part: &Bits, min_proud: f64) -> (Vec
             }
         }
         run.sort_unstable();
-        let beside: Vec<usize> = (0..run.len()).filter(|&c| g.around(run[c], false).any(|(u, _)| part.get(u))).collect();
+        let beside: Vec<usize> = (0..run.len()).filter(|&c| g.around(run[c], false).any(|(u, _)| surface(u))).collect();
         if beside.is_empty() {
             freed.push(piece(g, &run, None));
             continue;
@@ -111,5 +115,6 @@ fn piece(g: &Grid, run: &[usize], far: Option<(usize, f64)>) -> Piece {
         at: g.centre(i, j, k),
         min: corner(lo, 0.0),
         max: corner(hi, 1.0),
+        edge: g.h,
     }
 }
