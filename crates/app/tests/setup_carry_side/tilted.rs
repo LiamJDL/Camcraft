@@ -13,7 +13,9 @@ use camcraft_app::commands::{
     AddTool, AlignPartToSetup, CreateOperation, CreateSetup, GenerateOperation, History, ImportModel, SetStock,
 };
 use camcraft_app::geo2d::Point2;
-use camcraft_app::geometry::{Point3, cube};
+use camcraft_app::geometry::{Mesh, Point3, Triangle, cube};
+use camcraft_app::model;
+use camcraft_app::operation::{CARRIED_OUTSIDE_DECLARED, CARRIED_OUTSIDE_NOTED};
 use camcraft_app::operation::{Height, OpParams, SrcRef};
 use camcraft_app::schema::Location;
 use camcraft_app::setup_align::parts_facets_in;
@@ -140,4 +142,57 @@ fn the_prior_plan_reads_the_carried_stock_through_a_tilt() {
     add_face(&world, &mut h, "Face2", SrcRef::Entity("part".into()), part_top(&world));
     let plan = prior_plan(&world, "Face2", Some("Setup2"), 3.0).expect("readable").expect("a plan across the tilt");
     tops_out_at_the_faced_top(&world, &plan.simulate().expect("the program ahead, simulated"));
+}
+
+/// A wedge 60 long in X, its YZ section the triangle (-30, 40), (30, 40),
+/// (30, 0): a full top and a sloped underside, so its box's corner at
+/// (-30, 0) holds no material. Each face wound outward.
+fn wedge() -> Vec<Triangle> {
+    let p = Point3::new;
+    let (a0, b0, c0) = (p(-30.0, -30.0, 40.0), p(-30.0, 30.0, 40.0), p(-30.0, 30.0, 0.0));
+    let (a1, b1, c1) = (p(30.0, -30.0, 40.0), p(30.0, 30.0, 40.0), p(30.0, 30.0, 0.0));
+    vec![
+        Triangle::new(a0, b0, c0),
+        Triangle::new(a1, c1, b1),
+        Triangle::new(a0, a1, b1),
+        Triangle::new(a0, b1, b0),
+        Triangle::new(b0, b1, c1),
+        Triangle::new(b0, c1, c0),
+        Triangle::new(a0, c0, c1),
+        Triangle::new(a0, c1, a1),
+    ]
+}
+
+/// A from-model stock leaned off the quarter is entered with what the
+/// setup before left, and that body never stands outside the stock's own
+/// turned box. Here the stock is the part itself, so Setup2's declared
+/// stock is the same solid turned: a face cut 4 under the leaned top must
+/// read no carried stock beside it. Turned, the empty corner of the
+/// wedge's box stands 20 past the wedge on one side; a clamp to that box
+/// let the grid's cells (the carry reads to whole cells) through.
+#[test]
+fn a_leaned_mesh_stock_never_stands_beside_itself() {
+    for deg in [30.0, -30.0] {
+        let world = new_world();
+        let mut h = History::default();
+        h.execute(&world, ImportModel::from_mesh("part", Mesh::from_facets(wedge())));
+        let stock = SetStock::new(&world, StockShape::FromModel { source: "part".into() }, Location::default()).expect("stock");
+        h.execute(&world, stock);
+        let tool = catalog().into_iter().find(|(n, _)| *n == TOOL).map(|(_, t)| t).expect("tool");
+        h.execute(&world, AddTool::new(&world, TOOL, tool).expect("add tool"));
+        h.execute(&world, CreateSetup::new(&world, None, None).expect("materialize Setup1"));
+        add_face(&world, &mut h, "Face1", SrcRef::Stock, 40.0);
+        h.execute(&world, CreateSetup::new(&world, None, Some("Setup1")).expect("Setup2"));
+        h.execute(&world, AlignPartToSetup::angles(&world, "Setup2", [deg, 0.0, 0.0]).expect("lean it"));
+        assert_eq!(setup_stock::effective(&world, "Setup2"), Some(StockSource::FromPrevious));
+        add_face(&world, &mut h, "Face2", SrcRef::Entity("part".into()), part_top(&world) - 4.0);
+        let path = model::find_by_name(&world, "Face2").and_then(|e| model::toolpath_of(&world, &e)).expect("Face2 generated");
+        let beside: Vec<_> = path
+            .path
+            .notes
+            .iter()
+            .filter(|n| n.starts_with(CARRIED_OUTSIDE_DECLARED) || n.starts_with(CARRIED_OUTSIDE_NOTED))
+            .collect();
+        assert!(beside.is_empty(), "leaned {deg}: {beside:?}");
+    }
 }
