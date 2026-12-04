@@ -120,6 +120,49 @@ fn a_corner_radius_stopping_short_of_an_open_edge_leaves_a_lip() {
     assert!(r.left.is_empty() && r.freed.is_empty(), "{r:?}");
 }
 
+/// A prism along Y from a convex outline in X-Z.
+fn prism(xz: &[(f64, f64)], y0: f64, y1: f64) -> Vec<Triangle> {
+    let v = |i: usize, y: f64| p(xz[i % xz.len()].0, y, xz[i % xz.len()].1);
+    let mut out = Vec::new();
+    for i in 0..xz.len() {
+        out.push(Triangle { a: v(i, y0), b: v(i + 1, y0), c: v(i + 1, y1) });
+        out.push(Triangle { a: v(i, y0), b: v(i + 1, y1), c: v(i, y1) });
+    }
+    for i in 1..xz.len() - 1 {
+        for y in [y0, y1] {
+            out.push(Triangle { a: v(0, y), b: v(i, y), c: v(i + 1, y) });
+        }
+    }
+    out
+}
+
+#[test]
+fn metal_left_on_a_slope_is_measured_to_the_part_within_half_a_voxel() {
+    // The part's slope is the plane 2x + z = 30; a setup turned to face
+    // it takes the stock down to 2 over it: a skin 2 thick, off every
+    // grid line and diagonal.
+    let part = prism(&[(-15.0, 0.0), (15.0, 0.0), (0.0, 30.0), (-15.0, 30.0)], -20.0, 20.0);
+    let (c, s) = (1.0 / 5f64.sqrt(), 2.0 / 5f64.sqrt());
+    let slope = Rigid { r: [[c, 0.0, -s], [0.0, 1.0, 0.0], [s, 0.0, c]], t: [0.0; 3] };
+    let moves = cols(30.0 * c + 2.0, -38.0, 11.0, -24.0, 24.0, 2.0);
+    let env = Envelope::cut(slope, p(-34.0, -20.0, -14.0), p(7.0, 20.0, 27.0), EDGE, &[flat(&moves, 4.0)]).expect("slope envelope");
+    let stock = Body::on_floor(Dexel::block(-15.0, -20.0, 15.0, 20.0, 30.0, EDGE).expect("stock grid"), 0.0);
+    let within = [Within { body: &stock, to_setup: Rigid::IDENTITY }];
+    let r = program_left(&LeftInput {
+        within: &within,
+        envelopes: &[env],
+        part: &part,
+        min: p(-15.0, -20.0, 0.0),
+        max: p(15.0, 20.0, 30.0),
+        edge: EDGE,
+        min_proud: 0.75,
+    })
+    .expect("reading");
+    assert_eq!(r.left.len(), 1, "{r:?}");
+    let proud = r.left[0].proud.expect("touches the part");
+    assert!((2.0 - EDGE / 2.0..=2.0 + EDGE / 2.0).contains(&proud), "the skin is 2 thick: {proud}");
+}
+
 #[test]
 fn a_program_that_clears_the_top_leaves_nothing() {
     let s = stock(30.0);
