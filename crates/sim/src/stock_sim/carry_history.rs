@@ -19,6 +19,11 @@ use crate::geometry::Point3;
 /// to the column hull on it, as on [`super::carry_exact::READ_BUDGET`].
 pub(super) const RAY_SPENT: &str = "exact side-on carry exhausted its ray budget";
 
+/// A stock mesh is read along an axis only (`steel_on_axis_line`): a
+/// slanted line is refused by name, and the tilted carry takes the
+/// column hull (#5435).
+pub(super) const SLANTED_MESH: &str = "exact carry reads a stock mesh along an axis only - not along a slanted line";
+
 pub(super) type Span = (f64, f64);
 const RAY_EPS: f64 = 0.0001;
 const RAY_BUDGET: usize = 100_000;
@@ -178,6 +183,9 @@ impl History {
         }
         let mut spans = if let Some(mesh) = &self.mesh {
             let (a, d) = self.frame.ray(x, y);
+            if d.iter().filter(|v| **v != 0.0).count() != 1 {
+                return Err(SLANTED_MESH.into());
+            }
             let mut mesh_budget = MESH_RAY_BUDGET;
             let raw = mesh
                 .steel_on_axis_line(a, d, &mut mesh_budget)
@@ -269,7 +277,9 @@ impl Cut {
     /// Ambiguous surface intervals remain material, including sub-cell skins.
     fn keep(&self, x: f64, y: f64, span: Span, budget: &mut usize, out: &mut Vec<Span>) -> Result<(), String> {
         let (p, direction) = self.frame.ray(x, y);
-        if direction[2] != 0.0 {
+        // Along the cutter's own axis: its floor. A slanted ray (#5435)
+        // takes the subdivision below, a level one the flat span.
+        if direction[0] == 0.0 && direction[1] == 0.0 {
             let floor = self.profile.floor(p.x, p.y);
             if floor == f64::INFINITY {
                 out.push(span);
@@ -285,7 +295,7 @@ impl Cut {
             }
             return Ok(());
         }
-        if self.profile.straight_flat() {
+        if direction[2] == 0.0 && self.profile.straight_flat() {
             match self.profile.flat_span(p, direction) {
                 Some(removed) => out.extend(minus(vec![span], removed)),
                 None => out.push(span),
@@ -334,8 +344,19 @@ impl Cut {
 
 fn cylinder_span(frame: Frame, cx: f64, cy: f64, r: f64, x: f64, y: f64) -> Option<Span> {
     let (a, d) = frame.ray(x, y);
-    if d[2] != 0.0 {
+    if d[0] == 0.0 && d[1] == 0.0 {
         return ((a.x - cx).hypot(a.y - cy) <= r).then_some((f64::NEG_INFINITY, f64::INFINITY));
+    }
+    if d[2] != 0.0 || (d[0] != 0.0 && d[1] != 0.0) {
+        // A slanted ray (#5435): |a.xy + s d.xy - c| = r, a quadratic in s.
+        let (px, py) = (a.x - cx, a.y - cy);
+        let (qa, half_b) = (d[0] * d[0] + d[1] * d[1], px * d[0] + py * d[1]);
+        let rest = half_b * half_b - qa * (px * px + py * py - r * r);
+        if rest < 0.0 {
+            return None;
+        }
+        let root = rest.sqrt();
+        return Some(((-half_b - root) / qa, (-half_b + root) / qa));
     }
     let (perp, axis_a, axis_d) = if d[0] != 0.0 {
         (a.y - cy, a.x - cx, d[0])

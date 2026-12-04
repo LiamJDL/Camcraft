@@ -76,6 +76,7 @@ mod carry_profile;
 mod carry_capsule;
 // #874: the side-on quarter turns.
 mod carry_side;
+mod carry_tilt;
 mod columns;
 mod cut;
 mod dexel;
@@ -153,6 +154,7 @@ pub use carry::{Body, LatticeTurn, CARRY_TURN_REFUSAL};
 pub use carry_boundary::RegionStock;
 pub use carried_boundary_scan::{boundary_box_penetration, boundary_mesh_penetration};
 pub use carry_side::{CarryTurn, SideTurn, FIELD_SIDE_CARRY_REFUSAL};
+pub use carry_tilt::{TiltTurn, FIELD_TILT_CARRY_REFUSAL};
 pub use columns::Columns;
 pub use partial::{clamp_frac, partial_move, PartialCut};
 pub use cut::{auto_cell, first_posed, simulate, SimOp, POSED_REFUSAL};

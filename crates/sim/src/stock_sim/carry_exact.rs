@@ -6,6 +6,7 @@ use std::sync::Arc;
 use super::carry::{Body, LatticeTurn};
 use super::carry_history::{Cut, History, Span};
 use super::carry_side::SideTurn;
+use super::carry_tilt::TiltTurn;
 use super::dexel::Dexel;
 use super::kernel::{cells_across, MAX_CELLS_PER_AXIS};
 use crate::geometry::Point3;
@@ -47,6 +48,11 @@ impl Frame {
 
     fn side(turn: &SideTurn) -> Self {
         Self { q: turn.q.map(|r| r.map(f64::from)), t: Point3::new(turn.t[0], turn.t[1], turn.t[2]) }
+    }
+
+    /// Any rigid turn (#5435): its rays run slanted through the old frame.
+    pub(super) fn tilted(turn: &TiltTurn) -> Self {
+        Self { q: turn.r, t: Point3::new(turn.t[0], turn.t[1], turn.t[2]) }
     }
 
     pub(super) fn apply(self, p: Point3) -> Point3 {
@@ -110,10 +116,22 @@ impl History {
         out
     }
 
+    /// The stock box's bounds in the reader's frame: all eight corners,
+    /// as a tilted frame turns the box off its axes (#5435).
     pub(super) fn bounds(&self) -> (Point3, Point3) {
-        let a = self.frame.apply(self.lo);
-        let b = self.frame.apply(self.hi);
-        (Point3::new(a.x.min(b.x), a.y.min(b.y), a.z.min(b.z)), Point3::new(a.x.max(b.x), a.y.max(b.y), a.z.max(b.z)))
+        let mut lo = Point3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
+        let mut hi = Point3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+        for i in 0..8 {
+            let pick = |bit: usize, a: f64, b: f64| if i & bit == 0 { a } else { b };
+            let p = self.frame.apply(Point3::new(
+                pick(1, self.lo.x, self.hi.x),
+                pick(2, self.lo.y, self.hi.y),
+                pick(4, self.lo.z, self.hi.z),
+            ));
+            lo = Point3::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z));
+            hi = Point3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
+        }
+        (lo, hi)
     }
 
     pub(super) fn read(&self, floor_judged: bool) -> Result<Body, String> {
@@ -203,8 +221,14 @@ impl History {
 
 impl Body {
     pub(super) fn exact_side(&self, turn: &SideTurn) -> Option<Result<Body, String>> {
+        self.exact_turned(Frame::side(turn))
+    }
+
+    /// The retained history read through `frame` along the new tool axis
+    /// (a side-on turn, #874; any rigid turn, #5435).
+    pub(super) fn exact_turned(&self, frame: Frame) -> Option<Result<Body, String>> {
         self.dex.history.as_ref().map(|h| {
-            let mut h = h.turned(Frame::side(turn));
+            let mut h = h.turned(frame);
             h.active = true;
             h.entry = None;
             h.entry = Some(Arc::new(h.clone()));
