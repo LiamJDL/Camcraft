@@ -6,11 +6,13 @@
 use std::collections::HashMap;
 use std::path::Path;
 
+use camcraft_sim::machine_model::urdf::{read_urdf, UrdfJointType, UrdfOrigin, UrdfShape};
 use camcraft_simview::check::urdf::UrdfModel;
 use serde_json::Value;
 
 use crate::mesh::{cuboid, cylinder, sphere, Bvh, Tri, Xf};
 use crate::nc::{Ax, Offsets};
+use crate::solid::Solid;
 
 /// Which side of the machine a body is on: only a body of one side meeting a body of the other is a finding.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,6 +48,29 @@ pub struct Body {
     pub bvh: Bvh,
     /// A tool body: shown and judged only while this tool is in the spindle.
     pub tool: Option<u32>,
+    /// Convex solids in the body's own frame: a pair whose bodies both have them is judged on them, signed (how far
+    /// one is in the other, for a hit); any other pair on the triangles.
+    pub solids: Vec<Solid>,
+    /// What the report groups it under: its machine part, or "tool".
+    pub group: String,
+    /// A zone the machine file marks as not measured: meeting it warns and never fails.
+    pub assumed: bool,
+    /// The tool changer's: judged only while the tool changes.
+    pub change: bool,
+}
+
+/// The tool change as the machine runs it (side-mount arm): Z to the park and X Y to it, then the arm pulls the tool
+/// down out of the spindle, swings it round to the pocket across its shaft and brings the new one back the same way.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ToolChange {
+    /// Machine X Y Z of the change.
+    pub park: [f64; 3],
+    /// The arm's shaft from the spindle axis, X Y, mm.
+    pub shaft: [f64; 2],
+    /// How far the arm pulls the tools down before it turns, mm.
+    pub drop: f64,
+    /// Seconds the change takes.
+    pub secs: f64,
 }
 
 pub struct Scene {
@@ -61,6 +86,37 @@ pub struct Scene {
     pub notes: Vec<String>,
     /// The trunnion's work offset: its A B are where the part sits level.
     pub trunnion: String,
+    /// Each machine part's rigid group: parts joined by fixed joints never move against each other.
+    pub rigid: Vec<usize>,
+    /// Each machine part's quiet sets, one bit each: the machine's own bodies (and the tools on them) in a common set
+    /// are not judged against each other (`machine_checks.quiet` in the machine file).
+    pub quiet: Vec<u64>,
+    /// Each rotary axis (3 = A, 4 = B): the part its joint turns, and which parts turn with it.
+    pub turns: Vec<(usize, usize, Vec<bool>)>,
+    pub change: Option<ToolChange>,
+}
+
+/// A URDF origin (metres; roll pitch yaw about the fixed X Y Z) as a transform in mm.
+fn origin_xf(o: &UrdfOrigin) -> Xf {
+    let [r, p, y] = o.rpy;
+    let ((sr, cr), (sp, cp), (sy, cy)) = (r.sin_cos(), p.sin_cos(), y.sin_cos());
+    // Rz(y) Ry(p) Rx(r), by rows.
+    Xf {
+        r: [[cy * cp, cy * sp * sr - sy * cr, cy * sp * cr + sy * sr], [sy * cp, sy * sp * sr + cy * cr, sy * sp * cr - cy * sr], [-sp, cp * sr, cp * cr]],
+        t: o.xyz.map(|v| v * 1000.0),
+    }
+}
+
+/// A URDF box, cylinder or sphere as a convex solid in its link's frame, mm; `None` for a mesh.
+fn solid_of(shape: &UrdfShape, o: &UrdfOrigin) -> Option<Solid> {
+    let x = origin_xf(o);
+    let col = |k: usize| [x.r[0][k], x.r[1][k], x.r[2][k]];
+    Some(match shape {
+        UrdfShape::Box { size } => Solid::Box { c: x.t, axes: [col(0), col(1), col(2)], e: size.map(|s| s * 500.0) },
+        UrdfShape::Cylinder { radius, length } => Solid::Cyl { c: x.t, u: col(2), r: radius * 1000.0, hh: length * 500.0 },
+        UrdfShape::Sphere { radius } => Solid::Ball { c: x.t, r: radius * 1000.0 },
+        UrdfShape::Mesh { .. } => return None,
+    })
 }
 
 /// A model to place: an STL in the coordinates of a work offset, shifted, with its role.
@@ -142,18 +198,88 @@ impl Scene {
         let head = machine.model.tool_part().ok_or("the machine file's urdf block states no tool_link")?;
         let platter = machine.model.table_part().ok_or("the machine file's urdf block states no table_link")?;
         let table = link("table").unwrap_or(platter);
+        let base_dir = mch.parent().unwrap_or_else(|| Path::new("."));
+        let doc = std::fs::read_to_string(base_dir.join(&machine.file)).map_err(|e| format!("{}: {e}", machine.file)).and_then(|t| read_urdf(&t))?;
+        let mval: Value = serde_json::from_str(&mtext).unwrap_or(Value::Null);
+        let checks = &mval["machine_checks"];
+        let names = |v: &Value| -> Vec<String> { v.as_array().into_iter().flatten().filter_map(|n| n.as_str().map(str::to_owned)).collect() };
+        let under = |mut p: usize, top: usize| loop {
+            if p == top {
+                break true;
+            }
+            match machine.model.part_parent(p) {
+                Some(q) => p = q,
+                None => break false,
+            }
+        };
+
+        // Parts joined by a fixed joint never move against each other: one rigid group.
+        let mut rigid: Vec<usize> = (0..ids.len()).collect();
+        fn root(r: &mut [usize], mut i: usize) -> usize {
+            while r[i] != i {
+                r[i] = r[r[i]];
+                i = r[i];
+            }
+            i
+        }
+        for j in doc.joints.iter().filter(|j| j.kind == UrdfJointType::Fixed) {
+            if let (Some(p), Some(c)) = (link(&j.parent), link(&j.child)) {
+                let (p, c) = (root(&mut rigid, p), root(&mut rigid, c));
+                rigid[c] = p;
+            }
+        }
+        for i in 0..rigid.len() {
+            rigid[i] = root(&mut rigid, i);
+        }
+        let mut quiet = vec![0u64; ids.len()];
+        for (k, set) in checks["quiet"].as_array().into_iter().flatten().enumerate().take(64) {
+            for n in names(set) {
+                match link(&n) {
+                    Some(p) => quiet[p] |= 1 << k,
+                    None => notes.push(format!("machine_checks: quiet names {n}, which is no part of the URDF model")),
+                }
+            }
+        }
+        let flagged = |key: &str| -> Vec<usize> { names(&checks[key]).iter().filter_map(|n| link(n)).collect() };
+        let (assumed_parts, change_parts) = (flagged("warn_only"), flagged("change_only"));
+        // Each rotary axis: the part its joint turns, and every part that turns with it.
+        let joint_of = |letter: &str| -> Option<String> { mval["kinematics"].as_object()?.values().find_map(|k| k["urdf"]["joints"][letter]["joint"].as_str().map(str::to_owned)) };
+        let mut turns = Vec::new();
+        for (k, letter) in [(3, "A"), (4, "B")] {
+            let child = joint_of(letter).and_then(|jn| doc.joints.iter().find(|j| j.name == jn).cloned()).and_then(|j| link(&j.child));
+            if let Some(child) = child {
+                turns.push((k, child, (0..ids.len()).map(|p| under(p, child)).collect::<Vec<bool>>()));
+            }
+        }
+        let tc = &checks["tool_change"];
+        let nums = |v: &Value| -> Vec<f64> { v.as_array().into_iter().flatten().filter_map(num).collect() };
+        let change = match (nums(&tc["park_mm"]).as_slice(), nums(&tc["shaft_mm"]).as_slice(), num(&tc["drop_mm"])) {
+            (&[x, y, z], &[sx, sy], Some(drop)) => Some(ToolChange { park: [x, y, z], shaft: [sx, sy], drop, secs: num(&tc["secs"]).unwrap_or(4.0) }),
+            _ => None,
+        };
+
+        let heads = camcraft_simview::check::urdf::head_side(&machine.model);
+        let mut seen = vec![0usize; ids.len()];
         let mut bodies = Vec::new();
         for b in &machine.model.bodies {
             let id = b.part_id.as_str();
-            let side = match id {
-                "enclosure" => Side::Enclosure,
-                "table" | "tr_body" | "cradle" | "platter" => Side::Work,
-                "head" | "spindle" => Side::Spindle,
-                _ if b.part == platter || b.part == table => Side::Work,
-                _ if b.part == head => Side::Spindle,
-                _ => Side::Frame,
+            let side = if id == "enclosure" {
+                Side::Enclosure
+            } else if heads.as_ref().is_some_and(|h| h[b.part]) {
+                Side::Spindle
+            } else if under(b.part, table) {
+                Side::Work
+            } else {
+                Side::Frame
             };
-            bodies.push(Body { name: id.to_owned(), side, role: Role::Machine, link: b.part, local: Xf::ID, bvh: Bvh::new(tris_of(&b.triangles)), tool: None });
+            // The loader makes a link's bodies from its collision shapes in order (its visual ones when it has none).
+            let k = seen[b.part];
+            seen[b.part] += 1;
+            let geo = doc.links.iter().find(|l| l.name == id).and_then(|l| if l.collisions.is_empty() { l.visuals.get(k) } else { l.collisions.get(k) });
+            let name = geo.and_then(|g| g.name.clone()).unwrap_or_else(|| if k == 0 { id.to_owned() } else { format!("{id} #{}", k + 1) });
+            let solids = geo.and_then(|g| solid_of(&g.shape, &g.origin)).into_iter().collect();
+            let (assumed, change) = (assumed_parts.contains(&b.part), change_parts.contains(&b.part));
+            bodies.push(Body { name, side, role: Role::Machine, link: b.part, local: Xf::ID, bvh: Bvh::new(tris_of(&b.triangles)), tool: None, solids, group: id.to_owned(), assumed, change });
         }
 
         let jtext = std::fs::read_to_string(job).map_err(|e| format!("{}: {e}", job.display()))?;
@@ -210,11 +336,11 @@ impl Scene {
                     let low = name.to_lowercase();
                     let holder = ["holder", "arbor", "flange", "collet", "shank", "nut"].iter().any(|w| low.contains(w));
                     let role = if holder { Role::Holder } else { Role::Cutter };
-                    let tris = if let Some(d) = s.get("ball_d_mm").and_then(num) {
+                    let (tris, solid) = if let Some(d) = s.get("ball_d_mm").and_then(num) {
                         if role == Role::Cutter {
                             cutters.insert(t, (d / 2.0, true));
                         }
-                        sphere([0.0, 0.0, d / 2.0], d / 2.0)
+                        (sphere([0.0, 0.0, d / 2.0], d / 2.0), Solid::Ball { c: [0.0, 0.0, d / 2.0], r: d / 2.0 })
                     } else if let Some(d) = s.get("d_mm").and_then(num) {
                         let z = s.get("z_mm").and_then(Value::as_array);
                         let z0 = z.and_then(|z| z.first()).and_then(num).unwrap_or(0.0);
@@ -226,12 +352,12 @@ impl Scene {
                         if role == Role::Cutter && z0 <= 1e-9 && !cutters.get(&t).is_some_and(|c| c.1) {
                             cutters.insert(t, (d / 2.0, false));
                         }
-                        cylinder(d / 2.0, z0, z1, 48)
+                        (cylinder(d / 2.0, z0, z1, 48), Solid::upright(d / 2.0, z0, z1))
                     } else {
                         notes.push(format!("job: T{t} piece {i} ({name}) has no size: left out"));
                         continue;
                     };
-                    bodies.push(Body { name: format!("T{t} {name}"), side: Side::Spindle, role, link: head, local, bvh: Bvh::new(tris), tool: Some(t) });
+                    bodies.push(Body { name: format!("T{t} {name}"), side: Side::Spindle, role, link: head, local, bvh: Bvh::new(tris), tool: Some(t), solids: vec![solid], group: "tool".into(), assumed: false, change: false });
                 }
             }
         }
@@ -243,24 +369,51 @@ impl Scene {
                 notes.push(format!("job: fixture {name}: {w} is not in the job file: left out"));
                 continue;
             };
+            if f.get("present").and_then(Value::as_bool) == Some(false) {
+                notes.push(format!("job: fixture {name} is marked not fitted: not checked"));
+                continue;
+            }
+            if let Some(u) = f.get("use").and_then(Value::as_str) {
+                notes.push(format!("job: fixture {name} names library hardware {u}: give its head_d_mm and head_k_mm in the job file; left out"));
+                continue;
+            }
             let (Some(z0), Some(k)) = (f.get("seat_work_z_mm").and_then(num), f.get("head_k_mm").and_then(num)) else {
                 notes.push(format!("job: fixture {name}: no seat or height: left out"));
                 continue;
             };
             let on_platter = f.get("on_platter").and_then(Value::as_bool).unwrap_or(true);
-            let mut tris = Vec::new();
+            let (mut tris, mut solids) = (Vec::new(), Vec::new());
             for b in f.get("boxes").and_then(Value::as_array).into_iter().flatten() {
                 let r = |a: &str| b.get(a).and_then(Value::as_array).and_then(|v| Some((num(v.first()?)?, num(v.get(1)?)?)));
                 if let (Some(x), Some(y)) = (r("x"), r("y")) {
                     tris.extend(cuboid([x.0, y.0, z0], [x.1, y.1, z0 + k]));
+                    solids.push(Solid::cuboid([x.0, y.0, z0], [x.1, y.1, z0 + k]));
                 }
+            }
+            // Bolt heads and clamp knobs: a cylinder of head_d_mm standing at each of at[].
+            let heads: Vec<(f64, f64)> = f.get("at").and_then(Value::as_array).into_iter().flatten().filter_map(|a| Some((num(a.get(0)?)?, num(a.get(1)?)?))).collect();
+            match f.get("head_d_mm").and_then(num) {
+                Some(d) => {
+                    for (x, y) in heads {
+                        let mut c = cylinder(d / 2.0, z0, z0 + k, 32);
+                        c.iter_mut().flatten().for_each(|v| (v[0], v[1]) = (v[0] + x, v[1] + y));
+                        tris.extend(c);
+                        solids.push(Solid::Cyl { c: [x, y, z0 + k / 2.0], u: [0.0, 0.0, 1.0], r: d / 2.0, hh: k / 2.0 });
+                    }
+                }
+                None if !heads.is_empty() => notes.push(format!("job: fixture {name}: at[] with no head_d_mm: its heads left out")),
+                None => {}
+            }
+            if solids.is_empty() {
+                notes.push(format!("job: fixture {name}: neither boxes[] nor at[]: nothing to check"));
+                continue;
             }
             let (lnk, local) = if on_platter {
                 (platter, probe(wo)?)
             } else {
                 (table, Xf::shift([wo[0] - pivot[0], wo[1] - pivot[1], wo[2] - pivot[2]]))
             };
-            bodies.push(Body { name, side: Side::Work, role: Role::Fixture, link: lnk, local, bvh: Bvh::new(tris), tool: None });
+            bodies.push(Body { name, side: Side::Work, role: Role::Fixture, link: lnk, local, bvh: Bvh::new(tris), tool: None, solids, group: "fixture".into(), assumed: false, change: false });
         }
 
         for m in models {
@@ -269,8 +422,13 @@ impl Scene {
             let tris = tris_of(&mesh.facets);
             let local = probe(wo)?.after(&Xf::shift(m.shift));
             let name = Path::new(&m.path).file_stem().map_or_else(|| m.path.clone(), |s| s.to_string_lossy().into_owned());
-            bodies.push(Body { name, side: Side::Work, role: m.role, link: platter, local, bvh: Bvh::new(tris), tool: None });
+            let group = match m.role {
+                Role::Stock => "stock",
+                Role::Fixture => "fixture",
+                _ => "part",
+            };
+            bodies.push(Body { name, side: Side::Work, role: m.role, link: platter, local, bvh: Bvh::new(tris), tool: None, solids: Vec::new(), group: group.into(), assumed: false, change: false });
         }
-        Ok(Scene { title, machine, bodies, offsets, lengths, cutters, notes, trunnion: tw })
+        Ok(Scene { title, machine, bodies, offsets, lengths, cutters, notes, trunnion: tw, rigid, quiet, turns, change })
     }
 }
