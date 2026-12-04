@@ -62,6 +62,7 @@ use super::dexel::Dexel;
 use super::gouge::dist_pt_tri;
 use super::kernel::StockError;
 
+use crate::cl::{ArcPlane, Move};
 use crate::geo2d::Point2;
 use crate::geometry::{Point3, Triangle};
 use crate::solid_rest::{crossings_from_claims, plane_claim, Claim, Crossings};
@@ -125,6 +126,9 @@ impl Envelope {
     /// The grid or the ops are invalid (`Dexel::block`, `simulate`).
     pub fn cut(to_setup: Rigid, min: Point3, max: Point3, cell: f64, ops: &[SimOp]) -> Result<Envelope, StockError> {
         let mut low = Dexel::block(min.x - cell, min.y - cell, max.x + cell, max.y + cell, max.z + cell, cell)?;
+        // Only the columns are read: a block's cut history would keep
+        // every move's exact sweep for nothing.
+        low.history = None;
         simulate(&mut low, ops)?;
         Ok(Envelope { to_setup, low })
     }
@@ -290,7 +294,9 @@ fn read_grid(input: &LeftInput, min: Point3, max: Point3, edge: f64, cell: f64, 
             let (lo, hi) = box_in(&s.to_setup, min, max);
             // A setup's column grid stays under the column engine's 1023 a side.
             let cell = cell.max((hi.x - lo.x).max(hi.y - lo.y) / 1000.0);
-            Envelope::cut(s.to_setup, lo, hi, cell, s.ops)
+            let moves: Vec<Vec<Move>> = s.ops.iter().map(|o| near(o, lo, hi, cell)).collect();
+            let ops: Vec<SimOp> = s.ops.iter().zip(&moves).map(|(o, m)| SimOp { moves: m, ..*o }).collect();
+            Envelope::cut(s.to_setup, lo, hi, cell, &ops)
         })
         .collect::<Result<Vec<_>, _>>()?;
     let (part, open) = mesh_solid(&g, input.part);
@@ -319,6 +325,36 @@ fn read_grid(input: &LeftInput, min: Point3, max: Point3, edge: f64, cell: f64, 
         })
         .collect();
     Ok(Read { voxels: [g.nx, g.ny, g.nz], unjudged: open.iter().filter(|o| **o).count(), touching, freed })
+}
+
+/// `op`'s moves that can lower a column of the setup-frame box `lo..hi`
+/// cut on `cell`: the rest pass off its columns or over its top. Each
+/// move only lowers its own columns, so the envelope is the same; a fine
+/// read's box is small, and every move chorded on its fine cell cost
+/// seconds a box. An arc's bound is its ends grown by its diameter.
+fn near(op: &SimOp, lo: Point3, hi: Point3, cell: f64) -> Vec<Move> {
+    let grow = op.radius + 2.0 * cell;
+    op.moves
+        .iter()
+        .filter(|m| {
+            let (a, b) = (m.from, m.to);
+            let arc = m.arc.map_or(0.0, |c| {
+                let (u, v) = (c.center.x, c.center.y);
+                2.0 * match c.plane {
+                    ArcPlane::Xy => (a.x - u).hypot(a.y - v),
+                    ArcPlane::Xz => (a.x - u).hypot(a.z - v),
+                    ArcPlane::Yz => (a.y - u).hypot(a.z - v),
+                }
+            });
+            let g = grow + arc;
+            a.x.min(b.x) - g <= hi.x
+                && a.x.max(b.x) + g >= lo.x
+                && a.y.min(b.y) - g <= hi.y
+                && a.y.max(b.y) + g >= lo.y
+                && a.z.min(b.z) - arc <= hi.z + cell
+        })
+        .copied()
+        .collect()
 }
 
 /// `p` in piece `q`'s box, a voxel of `q`'s grid round it.
