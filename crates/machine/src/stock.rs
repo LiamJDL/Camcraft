@@ -45,12 +45,12 @@ fn dot(a: V, b: V) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-fn mul(r: &Rot, v: V) -> V {
+pub(crate) fn turn(r: &Rot, v: V) -> V {
     [dot(r[0], v), dot(r[1], v), dot(r[2], v)]
 }
 
 /// The rotation that stands the unit vector `u` up on +Z, about the horizontal line square to both.
-fn upright(u: V) -> Rot {
+pub(crate) fn upright(u: V) -> Rot {
     let (c, s) = (u[2], u[0].hypot(u[1]));
     if s < 1e-12 {
         return if c > 0.0 { [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]] } else { [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, -1.0]] };
@@ -208,7 +208,7 @@ impl Plan {
                         runs.push(Run { rot: upright(xa), axis: xa, start: total, cuts: Vec::new(), lo: [0.0; 3], hi: [0.0; 3] });
                     }
                     let Some(run) = runs.last_mut() else { continue };
-                    run.cuts.push(Cut { a: mul(&run.rot, ta), b: mul(&run.rot, tb), r, ball });
+                    run.cuts.push(Cut { a: turn(&run.rot, ta), b: turn(&run.rot, tb), r, ball });
                     total += 1;
                 }
             }
@@ -223,7 +223,7 @@ impl Plan {
             return Err("the stock model is empty or flat".into());
         }
         for run in &mut runs {
-            (run.lo, run.hi) = bounds(stock.iter().flatten().map(|p| mul(&run.rot, *p)));
+            (run.lo, run.hi) = bounds(stock.iter().flatten().map(|p| turn(&run.rot, *p)));
         }
         let min_r = runs.iter().flat_map(|r| &r.cuts).map(|c| c.r).fold(f64::INFINITY, f64::min);
         let cell = auto_cell(if min_r.is_finite() { min_r } else { 1.0 }, size[0], size[1]).max((size[0] * size[1] * size[2] / TEXELS).cbrt());
@@ -279,7 +279,7 @@ impl Plan {
         let (rot, g, c) = (&self.runs[j].rot, &self.grid, self.grid.cell);
         let [gx, gy, _] = g.dims;
         for (n, o) in out.iter_mut().enumerate() {
-            let q = mul(rot, [g.at(0, n % gx), g.at(1, n / gx % gy), g.at(2, n / (gx * gy))]);
+            let q = turn(rot, [g.at(0, n % gx), g.at(1, n / gx % gy), g.at(2, n / (gx * gy))]);
             if let Some(k) = d.col(Point2::new(q[0], q[1])) {
                 *o = o.max((q[2] - d.top_at(k)).clamp(-c, c) as f32);
             }

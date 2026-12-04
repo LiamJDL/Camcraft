@@ -59,6 +59,8 @@ pub struct Scene {
     /// Each tool's cutting radius at its tip, and whether it is a ball.
     pub cutters: HashMap<u32, (f64, bool)>,
     pub notes: Vec<String>,
+    /// The trunnion's work offset: its A B are where the part sits level.
+    pub trunnion: String,
 }
 
 /// A model to place: an STL in the coordinates of a work offset, shifted, with its role.
@@ -269,6 +271,6 @@ impl Scene {
             let name = Path::new(&m.path).file_stem().map_or_else(|| m.path.clone(), |s| s.to_string_lossy().into_owned());
             bodies.push(Body { name, side: Side::Work, role: m.role, link: platter, local, bvh: Bvh::new(tris), tool: None });
         }
-        Ok(Scene { title, machine, bodies, offsets, lengths, cutters, notes })
+        Ok(Scene { title, machine, bodies, offsets, lengths, cutters, notes, trunnion: tw })
     }
 }
