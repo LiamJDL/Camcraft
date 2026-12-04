@@ -394,3 +394,10 @@ fn a_live_session_asks_before_a_post_file_write_or_a_post_choice() {
     assert_eq!(requires_approval("preview_post", &json!({ "source": "" })), None);
     assert_eq!(requires_approval("list_posts", &json!({})), None);
 }
+
+/// A live app session asks the user before the machine check reads its job, machine and program files.
+#[test]
+fn a_live_session_asks_before_the_machine_check_reads_its_files() {
+    use camcraft_app::mcp::{requires_approval, GateKind};
+    assert_eq!(requires_approval("check_machine", &json!({ "job": "/x.json" })), Some(GateKind::FilePathAccess));
+}
