@@ -230,6 +230,9 @@ pub struct MachineModel {
     table_part: Option<usize>,
 }
 
+/// A part's frame: its rotation rows and its shift (`p -> r * p + t`).
+pub type PartFrame = ([[f64; 3]; 3], [f64; 3]);
+
 impl MachineModel {
     /// The id of each part, in part order (a URDF link name on a URDF model).
     pub fn part_ids(&self) -> impl Iterator<Item = &str> {
@@ -253,6 +256,16 @@ impl MachineModel {
     #[must_use]
     pub fn table_part(&self) -> Option<usize> {
         self.table_part
+    }
+
+    /// Each part frame for these axis values, in part order: the
+    /// rotation rows `r` and the shift `t` that carry a point of the part
+    /// (a body's own triangles) into the machine frame, `p -> r * p + t`,
+    /// in mm. The frames [`MachineModel::pose`] applies, for a caller that
+    /// moves the bodies itself (a display that keeps them on the GPU).
+    pub fn part_frames(&self, values: &[(&str, f64)]) -> Result<Vec<PartFrame>, String> {
+        let stated = pose::joint_values(&self.links, &self.drives, values)?;
+        Ok(pose::frames(&self.links, stated)?.iter().map(pose::Frame::parts).collect())
     }
 
     /// The bodies in the machine frame for `values`. On a generated

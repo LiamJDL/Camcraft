@@ -55,6 +55,11 @@ impl Frame {
         Frame { r, t: sub(pivot, turned) }
     }
 
+    /// The rotation rows and the shift: `p -> r * p + t`.
+    pub(super) fn parts(&self) -> ([V3; 3], V3) {
+        (self.r, self.t)
+    }
+
     pub(super) fn apply(&self, p: V3) -> V3 {
         add([dot(self.r[0], p), dot(self.r[1], p), dot(self.r[2], p)], self.t)
     }
