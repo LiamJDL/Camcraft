@@ -4,6 +4,10 @@
 //! Stored, saved, set undoably, and refused by name.
 //!
 //! Provenance: our own fixtures over our own commands; made-up parts only.
+//!
+//! Gate map: covers app::setup_hold, app::commands (setup, setup_delete,
+//! setup_holds_on), app::project (entity, setup_links, apply, wire),
+//! app::mcp (setup_tools), app::schema.
 
 use flecs_ecs::prelude::World;
 

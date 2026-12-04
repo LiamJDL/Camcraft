@@ -8,6 +8,9 @@
 //! Provenance: our own tests over the made-up trunnion of
 //! `haas_trunnion_ab.rs` (round numbers, no real machine's data); the
 //! expected words are that test's, made from a rotation built by hand.
+//!
+//! Gate map: covers app::setup_trunnion, app::setup_stock_view, app::fixture,
+//! app::mcp (fixture_tools).
 
 use flecs_ecs::prelude::World;
 

@@ -10,6 +10,8 @@
 //!
 //! Provenance: our own tests over a made-up A B trunnion mill (round
 //! numbers, no real machine's data) and a made-up block of stock.
+//!
+//! Gate map: covers app::posting_index_swing, post::machine (def, parse).
 
 use camcraft_app::commands::{
     AddTool, CreateOperation, CreateSetup, GenerateOperation, History, LoadMachine, SetPostOptions, SetStock,
