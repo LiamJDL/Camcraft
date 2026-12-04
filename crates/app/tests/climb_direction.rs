@@ -98,6 +98,7 @@ fn generate(world: &World, src: SrcRef, params: OpParams) -> Toolpath {
         coolant: Default::default(),
         after: Default::default(),
         suppressed: false,
+        rpm: None,
     };
     match operation::generate(world, &op, "") {
         Ok((t, w)) => {

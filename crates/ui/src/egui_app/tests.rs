@@ -71,6 +71,7 @@ mod frame_cost_caches;
 mod frame_cost_probe;
 mod pick_mode;
 mod spindle_row;
+mod op_speed_row;
 mod kit_review_5268;
 mod stock_size;
 mod dxf_profile;

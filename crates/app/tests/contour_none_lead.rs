@@ -195,6 +195,7 @@ fn refusal_for(lead: Lead) -> String {
         coolant: Default::default(),
         after: Default::default(),
         suppressed: false,
+        rpm: None,
     };
     operation::generate(&world, &op, "Op1").map(|_| String::new()).unwrap_or_else(|e| e.to_string())
 }

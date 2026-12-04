@@ -23,6 +23,10 @@ fn source_name(source: Option<SourceLocation<'_>>) -> String {
 /// The fix that a spindle-range finding names (#3792).
 pub const SPINDLE_FIX: &str = "set the tool's speed (edit_tool) or apply_cutting_data";
 
+/// The fix for an operation that commands its own spindle speed (#5172):
+/// the tool's speed does not reach it, the operation's does.
+pub const OP_SPINDLE_FIX: &str = "set the operation's own speed (edit_operation rpm) or apply_cutting_data";
+
 /// Each stated spindle limit that `rpm` is outside of, as (side, limit):
 /// the maximum first. A zero RPM is an unspun tool and is never outside.
 fn outside_spindle_range(machine: &Machine, rpm: f64) -> Vec<(&'static str, f64)> {
@@ -123,6 +127,17 @@ impl MachineCheck {
             say(
                 self,
                 format!("{name}: tool {tool_name} runs {rpm:.0} rpm, {side} the machine's {limit:.0}{fix}"),
+            );
+        }
+    }
+
+    /// `check_spindle` for an operation that commands its own speed
+    /// (#5172): the same limits, the fix names the operation's speed.
+    pub fn check_op_spindle(&mut self, machine: &Machine, op_name: &str, tool_name: &str, rpm: f64) {
+        for (side, limit) in outside_spindle_range(machine, rpm) {
+            say(
+                self,
+                format!("{op_name}: tool {tool_name} runs {rpm:.0} rpm, {side} the machine's {limit:.0} - {OP_SPINDLE_FIX}"),
             );
         }
     }

@@ -313,6 +313,7 @@ fn the_twins_inherit_the_closed_chain_law() {
             coolant: Default::default(),
             after: Default::default(),
             suppressed: false,
+            rpm: None,
         };
         let err = match operation::generate(&world, &op, "") {
             Ok((path, _)) => panic!("{name} generated from an open run: {} moves", path.moves.len()),

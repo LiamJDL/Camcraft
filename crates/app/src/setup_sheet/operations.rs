@@ -73,6 +73,12 @@ pub(super) fn render_operations(world: &World, target: Option<&String>, out: &mu
             cells[2],
             cells[3],
         ));
+        // #5172: an operation's own spindle speed, under its row: the one
+        // the program commands (`posting::own_speed`).
+        let tool = model::find_by_name(world, &op.tool).and_then(|t| model::tool_of(world, &t));
+        if let Some(rpm) = tool.and_then(|t| crate::posting::own_speed(&op, &t)) {
+            out.push_str(&format!("      own spindle speed {rpm:.0} rpm\n"));
+        }
         for n in notes {
             out.push_str(&n);
             out.push('\n');

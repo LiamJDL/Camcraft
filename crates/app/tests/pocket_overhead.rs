@@ -159,6 +159,7 @@ fn generate(world: &World, floor: f64, params: &OpParams) -> Result<(Toolpath, u
         coolant: Default::default(),
         after: Default::default(),
         suppressed: false,
+        rpm: None,
     };
     operation::generate(world, &op, "").map(|(t, w)| (t, w.len())).map_err(|e| e.to_string())
 }

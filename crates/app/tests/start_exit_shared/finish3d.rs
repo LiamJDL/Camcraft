@@ -67,6 +67,7 @@ fn finish3d(start: Pick, exit: Pick, waterlines: bool) -> camcraft_app::schema::
         coolant: Default::default(),
         after: Default::default(),
         suppressed: false,
+        rpm: None,
     }
 }
 

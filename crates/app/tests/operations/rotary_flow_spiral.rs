@@ -154,6 +154,7 @@ fn generate(world: &World, spiral: bool) -> Result<(), String> {
         coolant: Default::default(),
         after: Default::default(),
         suppressed: false,
+        rpm: None,
     };
     camcraft_app::operation::generate(world, &op, "B").map(|_| ()).map_err(|e| e.to_string())
 }

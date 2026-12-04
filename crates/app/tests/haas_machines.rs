@@ -205,6 +205,7 @@ fn judged(m: &Machine, to: [f64; 3], feed: f64, rpm: f64) -> machine::MachineChe
             coolant: Default::default(),
             after: Default::default(),
             suppressed: false,
+            rpm: None,
             params: OpParams::Face {
                 holes: Default::default(),
                 tilt: None,

@@ -111,6 +111,7 @@ pub(crate) mod machine_axis_chain;
 pub(crate) mod machine_file_editor;
 mod feeds_page;
 mod spindle_row;
+mod op_speed_row;
 mod approach_page;
 mod lead_page;
 mod start_exit_rows;

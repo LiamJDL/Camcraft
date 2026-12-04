@@ -530,6 +530,11 @@ pub enum CommandKind {
         params: OpParams,
         area: AreaControls,
     },
+    /// The Feeds tab's own spindle speed (#5172): `None` runs the tool's.
+    EditOperationRpm {
+        name: String,
+        rpm: Option<f64>,
+    },
     /// The op page's Coolant row (#112): the post's fluid word for one
     /// operation, one undo unit through `EditOperationParams`.
     EditOperationCoolant {
@@ -3981,6 +3986,14 @@ impl State {
                     }
                 }
             }
+            CommandKind::EditOperationRpm { name, rpm } => match EditOperationParams::with_rpm(&self.world, &name, rpm) {
+                Ok(command) => {
+                    self.history.execute(&self.world, command);
+                    self.doc_version += 1;
+                    self.status = rpm.map_or_else(|| format!("{name} runs its tool's spindle speed"), |r| format!("{name} runs its own spindle speed, {r:.0} rpm"));
+                }
+                Err(err) => self.refuse(ErrorScope::Operation, format!("spindle speed not changed: {err}")),
+            },
             CommandKind::EditOperationCoolant { name, coolant } => {
                 match EditOperationParams::with_coolant(&self.world, &name, coolant) {
                     Ok(command) => {

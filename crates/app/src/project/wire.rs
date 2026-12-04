@@ -138,6 +138,7 @@ pub fn collect(world: &World) -> ProjectFile {
                 coolant: op.coolant,
                 after: op.after,
                 suppressed: op.suppressed,
+                rpm: op.rpm,
                 setup: op.setup,
             });
             // Parametric stock regenerates its facets on load; offsets, tools,

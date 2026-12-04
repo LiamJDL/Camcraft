@@ -86,6 +86,8 @@ fn body(ui: &mut Ui, state: &mut State, name: &str, op: &camcraft_app::schema::O
             // two ChangeTools never race on one tool.)
             super::spindle_row::row(ui, state, &tool_name, &tool);
         }
+        // #5172: this operation's own speed, under the tool's.
+        super::op_speed_row::row(ui, state, name, op, &tool);
     }
 
     // The suggestion readout, then the one explicit Apply.
@@ -123,7 +125,8 @@ fn body(ui: &mut Ui, state: &mut State, name: &str, op: &camcraft_app::schema::O
                 })
                 .unwrap_or(0.0);
             let tool_now = model::find_by_name(&state.world, &tool_name).and_then(|t| model::tool_of(&state.world, &t));
-            let rpm_now = tool_now.as_ref().map_or(0.0, |t| t.rpm);
+            // #5172: the speed this operation runs - its own when it has one.
+            let rpm_now = op.rpm.unwrap_or_else(|| tool_now.as_ref().map_or(0.0, |t| t.rpm));
             // A turning tool that already states this Vc and f/rev.
             let data_same = s.turning.is_none()
                 || tool_now.and_then(|t| t.turning).is_some_and(|d| d.vc == s.vc && d.feed_per_rev == s.fz);
