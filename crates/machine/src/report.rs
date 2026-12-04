@@ -77,10 +77,10 @@ pub fn summary(s: &Scene, read: &Read, sw: &Sweep, shown: usize) -> String {
     let best = |key: &dyn Fn(&Closest) -> Option<String>, warn: bool| {
         let mut m: BTreeMap<String, &Closest> = BTreeMap::new();
         for c in sw.closest.iter().filter(|c| assumed(c) == warn) {
-            if let Some(k) = key(c) {
-                if m.get(&k).is_none_or(|o| c.gap < o.gap) {
-                    m.insert(k, c);
-                }
+            if let Some(k) = key(c)
+                && m.get(&k).is_none_or(|o| c.gap < o.gap)
+            {
+                m.insert(k, c);
             }
         }
         m
