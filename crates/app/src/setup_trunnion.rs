@@ -20,6 +20,7 @@
 //! public XYZAC trunnion chain; no vendor material consulted.
 
 use flecs_ecs::prelude::World;
+use serde_json::Value;
 
 use crate::post::cnc::Record;
 use crate::post::trunnion_mount;
@@ -105,4 +106,150 @@ pub fn insert(world: &World, declared: Option<&str>, records: &mut Vec<Record>) 
         trunnion_mount::insert(records, &mount);
     }
     Ok(())
+}
+
+/// A setup's A and B on an A-over-B trunnion (#5436, the machine view):
+/// the words the Haas post writes for it - its part turn solved into the
+/// A tilt and the B platter when the post option `trunnionSetups` is
+/// index, the zero words when it is clamp or the part is not turned.
+/// `Ok(None)` when the setup's machine is no A-over-B trunnion as the post
+/// reads one (A about X carrying B about Z). B is the word nearest B's
+/// zero: the post may carry it 360 from there, which is the same table.
+///
+/// Provenance: a port of `assets/posts/haas.cps` `trunnion()`, `tWord`
+/// and `trunWords`, so the two read the rotaries alike.
+///
+/// # Errors
+/// What the post refuses: a turned setup with neither option, a turn the
+/// A tilt and the B platter cannot make, a word past its travel; and a
+/// post whose options cannot be read.
+pub fn ab_words(world: &World, setup: Option<&str>) -> Result<Option<[f64; 2]>, String> {
+    let Some(m) = crate::machine::of_setup(world, setup).1 else { return Ok(None) };
+    let Some((a, b)) = ab_axes(&crate::post::machine::script_props(&crate::post::machine::mirror(&m))) else {
+        return Ok(None);
+    };
+    let zero = [a.zero, b.zero];
+    let r = crate::posting::part_turn(world, setup).map_or(IDENTITY, |t| [[t[0], t[1], t[2]], [t[3], t[4], t[5]], [t[6], t[7], t[8]]]);
+    if (0..3).all(|i| (0..3).all(|j| (r[i][j] - IDENTITY[i][j]).abs() <= 1e-9)) {
+        return Ok(Some(zero));
+    }
+    let post = crate::setup_mount::post_of(world, setup);
+    let (_, cps) = crate::posting::script_of(&post)?;
+    let opts = crate::posting::program_options_for_script(world, &cps, Some(&post), setup, None)?;
+    match opts.get("trunnionSetups").and_then(Value::as_str) {
+        Some("index") => solve(r, &a, &b).map(Some),
+        Some("clamp") => Ok(Some(zero)),
+        _ => Err(format!(
+            "setup '{}' turns the part - set the post option trunnionSetups to index (the A B trunnion turns it) or clamp (it is clamped that way, A0 B0)",
+            setup::effective(world, setup).unwrap_or_default()
+        )),
+    }
+}
+
+type M3 = [[f64; 3]; 3];
+const IDENTITY: M3 = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+
+/// One rotary of the trunnion as the post reads it.
+struct Axis {
+    k: [f64; 3],
+    sign: f64,
+    zero: f64,
+    travel: Option<[f64; 2]>,
+}
+
+/// haas.cps `trunnion()`: A about X carrying B about Z, both turning the part.
+fn ab_axes(props: &Value) -> Option<(Axis, Axis)> {
+    let rs = props.get("rotaries")?.as_array()?;
+    // The post keeps the last rotary of each name.
+    let named = |l: &str| rs.iter().rev().find(|r| r.get("name").and_then(Value::as_str).is_some_and(|n| n.eq_ignore_ascii_case(l)));
+    let (a, b) = (named("A")?, named("B")?);
+    let still = |r: &Value| r.get("turnsPart") == Some(&Value::Bool(false));
+    if !b.get("parent").and_then(Value::as_str).is_some_and(|p| p.eq_ignore_ascii_case("A")) || still(a) || still(b) {
+        return None;
+    }
+    let num = |v: Option<&Value>| v.and_then(Value::as_f64).filter(|x| x.is_finite());
+    let axis = |r: &Value, along: usize| -> Option<Axis> {
+        let d = r.get("direction")?.as_array()?;
+        let d = [num(d.first())?, num(d.get(1))?, num(d.get(2))?];
+        let n = dot(d, d).sqrt();
+        let k = d.map(|x| x / n);
+        if n <= 0.0 || k[along].abs() < 0.999 {
+            return None;
+        }
+        let travel = r.get("travel").and_then(Value::as_array).filter(|t| t.len() == 2);
+        let travel = travel.and_then(|t| Some([num(t.first())?, num(t.get(1))?])).filter(|t| t[1] > t[0]);
+        let sign = if r.get("signConvention").and_then(Value::as_str) == Some("table_rh") { 1.0 } else { -1.0 };
+        Some(Axis { k, sign, zero: num(r.get("zeroOffset")).unwrap_or(0.0), travel })
+    };
+    Some((axis(a, 0)?, axis(b, 2)?))
+}
+
+/// haas.cps `trunWords`: the A and B words whose table turn is `r`.
+fn solve(r: M3, a: &Axis, b: &Axis) -> Result<[f64; 2], String> {
+    let (ka, kb) = (a.k, b.k);
+    let v = mv(r, kb); // where the turn takes the platter's axis
+    let phi_a = dot(cross(kb, v), ka).atan2(dot(kb, v));
+    let u = mv(mm(rot(ka, -phi_a), r), ka); // what is left turns about B
+    let phi_b = dot(cross(ka, u), kb).atan2(dot(ka, u));
+    let back = mm(rot(ka, phi_a), rot(kb, phi_b));
+    let d2: f64 = (0..9).map(|i| (back[i / 3][i % 3] - r[i / 3][i % 3]).powi(2)).sum();
+    let miss = (2.0 * (d2 / 8.0).sqrt().min(1.0).asin()).to_degrees();
+    if miss.is_nan() || miss > 0.001 {
+        return Err(format!("the A tilt and the B platter cannot make this turn - the nearest they come misses it by {} degrees", trim(miss)));
+    }
+    let past = |l: &str, phi: f64, ax: &Axis| {
+        let t = ax.travel.unwrap_or_default();
+        format!("it needs {l}{}, past the {l} travel {} to {} degrees", trim(ax.zero + ax.sign * phi.to_degrees()), trim(t[0]), trim(t[1]))
+    };
+    let aw = word(phi_a.to_degrees(), a).ok_or_else(|| past("A", phi_a, a))?;
+    let bw = word(phi_b.to_degrees(), b).ok_or_else(|| past("B", phi_b, b))?;
+    Ok([aw, bw])
+}
+
+/// haas.cps `tWord` from the zero word: the word for a turn of `deg`,
+/// inside the travel, 360s apart the same, the one nearest the zero;
+/// upright is exactly the zero word.
+fn word(deg: f64, ax: &Axis) -> Option<f64> {
+    const EPS: f64 = 1e-6;
+    let inside = |c: f64| ax.travel.is_none_or(|t| c >= t[0] - EPS && c <= t[1] + EPS);
+    let base = if deg.abs() < 1e-9 { ax.zero } else { ax.zero + ax.sign * deg };
+    if base == ax.zero && inside(base) {
+        return Some(base);
+    }
+    (-2..=2).map(|k| base + 360.0 * f64::from(k)).filter(|c| inside(*c)).fold(None, |best, c| match best {
+        Some(b) if (c - ax.zero).abs() >= (b - ax.zero).abs() - EPS => Some(b),
+        _ => Some(c),
+    })
+}
+
+fn trim(x: f64) -> String {
+    format!("{x:.3}").trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+
+fn mv(m: M3, p: [f64; 3]) -> [f64; 3] {
+    m.map(|row| dot(row, p))
+}
+
+fn mm(m: M3, n: M3) -> M3 {
+    m.map(|row| [0, 1, 2].map(|j| row[0] * n[0][j] + row[1] * n[1][j] + row[2] * n[2][j]))
+}
+
+/// The turn right-handed about unit `k` by `phi` radians (Rodrigues).
+fn rot(k: [f64; 3], phi: f64) -> M3 {
+    let (s, c) = phi.sin_cos();
+    let v = 1.0 - c;
+    let [x, y, z] = k;
+    [
+        [x * x * v + c, x * y * v - z * s, x * z * v + y * s],
+        [y * x * v + z * s, y * y * v + c, y * z * v - x * s],
+        [z * x * v - y * s, z * y * v + x * s, z * z * v + c],
+    ]
 }

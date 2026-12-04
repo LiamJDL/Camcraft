@@ -248,6 +248,14 @@ pub fn unreadable_for(world: &World, declared: Option<&str>) -> Vec<String> {
 /// is held on, turned with the part by `t`
 /// ([`crate::setup_relative::transform_between`]); `Err` when that turn
 /// cannot be read - the steel is then unreadable, never left unturned.
+/// The setup a fixture is fitted in, when that is not `declared`'s own:
+/// it is the hold the setup stands on (#5436). `None` for its own steel.
+#[must_use]
+pub fn held_from(world: &World, e: &Entity, declared: Option<&str>) -> Option<String> {
+    let own = setup::effective(world, def_of(world, e).and_then(|d| d.setup).as_deref());
+    own.filter(|o| setup::effective(world, declared).as_deref() != Some(o.as_str()))
+}
+
 pub fn pose_in(world: &World, e: &Entity, declared: Option<&str>) -> Result<Option<Location>, String> {
     let def = def_of(world, e);
     if def.as_ref().is_some_and(|d| d.fixed) {

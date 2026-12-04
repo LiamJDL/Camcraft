@@ -14,6 +14,8 @@ use crate::commands::{Locate, MoveFixture, TagFixture, UntagFixture};
 use crate::fixture_locate::{self, LocateBody, LocateOffset, LocateSpec, Mate, Mover};
 use crate::operation::GeoSel;
 use crate::fixture;
+use crate::geometry::{Point3, Triangle, transform_point};
+use flecs_ecs::prelude::World;
 use crate::model;
 use crate::schema::Location;
 use crate::script::{fnum, Env};
@@ -27,7 +29,7 @@ pub(super) const TOOLS: &[Tool] = &[
     Tool { name: "remove_fixture", description: "Unmark a fixture: the model stays, the verifier stops checking against it.", schema: s_fixture_name, run: remove_fixture },
     Tool { name: "move_fixture", description: "Place a fixture: position [x, y, z] in mm and an optional unit quaternion rotation [x, y, z, w] (omitted keeps the current one).", schema: s_move_fixture, run: move_fixture },
     Tool { name: "locate_part", description: "Locate the part in a fixture (or, with move \"fixture\", the fixture on the part) by mates: each mate pairs a part face or vertex id (or, with body \"stock\", a face or vertex id of the setup's stock) with the fixture face or vertex it sits on (list_features prints the ids). One to three mates - floor, fixed jaw, stop (3-2-1) - then an optional offset [dx, dy, dz] mm and turn (degrees about the first face mate's normal). One undoable step; refusals and an interpenetration warning are said by name.", schema: s_locate_part, run: locate_part },
-    Tool { name: "get_fixture_findings", description: "The verifier's fixture check, live: every setup's fixtures and machine table with their boxes, and each collision of a toolpath with them (op, move index, struck part, message). Needs every operation generated.", schema: s_empty, run: get_fixture_findings },
+    Tool { name: "get_fixture_findings", description: "The verifier's fixture check, live: every setup's fixtures (the hold it stands on included, held_from naming the setup they are fitted in) and machine table with their boxes, and each collision of a toolpath with them (op, move index, struck part, message). Needs every operation generated. meshes true adds each setup's work: the work offset it posts, its A and B (the words the post turns an A over B trunnion to; null on any other machine, with ab_refused when the post would refuse the setup) and meshes - the stock reaching it, the parts and its fixtures - as flat [x, y, z] lists, three points a triangle, in its work frame (the program's own coordinates, mm).", schema: s_fixture_findings, run: get_fixture_findings },
 ];
 
 fn add_fixture(env: &mut Env, a: &Map<String, Value>) -> Result<Value, String> {
@@ -121,7 +123,7 @@ fn bounds(min: [f64; 3], max: [f64; 3]) -> Value {
 }
 
 /// Every setup context's steel: the tagged models, then the table.
-fn workholding_view(env: &Env) -> Vec<Value> {
+fn workholding_view(env: &Env, meshes: bool) -> Vec<Value> {
     let w = &env.world;
     let mut contexts: Vec<Option<String>> = setup::names(w).into_iter().map(Some).collect();
     if contexts.is_empty() {
@@ -138,21 +140,77 @@ fn workholding_view(env: &Env) -> Vec<Value> {
                     json!({
                         "name": n,
                         "fixed": fixture::def_of(w, e).is_some_and(|f| f.fixed),
+                        "held_from": fixture::held_from(w, e, d),
                         "bounds": b.map(|b| bounds([b.min.x, b.min.y, b.min.z], [b.max.x, b.max.y, b.max.z])),
                     })
                 })
                 .collect();
             let table = fixture::table_box(w, d).map(|b| bounds([b.min.x, b.min.y, b.min.z], [b.max.x, b.max.y, b.max.z]));
             let machine = crate::machine::of_setup(w, d).1.map(|m| m.model);
-            json!({ "setup": s, "machine": machine, "fixtures": fixtures, "table": table })
+            json!({ "setup": s, "machine": machine, "fixtures": fixtures, "table": table, "work": meshes.then(|| work_view(w, d)) })
         })
         .collect()
 }
 
-fn get_fixture_findings(env: &mut Env, _a: &Map<String, Value>) -> Result<Value, String> {
+/// #5436: a setup as its program sees it - the work offset it posts, the
+/// A and B the post turns a trunnion to, and every mesh on the table in
+/// its work frame (the program's own coordinates: the WCS's inverse, then
+/// its flips), each a flat [x, y, z] list, three points a triangle.
+fn work_view(w: &World, d: Option<&str>) -> Value {
+    let wcs = setup::wcs_entity(w, d).and_then(|e| model::transform_of(w, &e)).unwrap_or_default();
+    let inv = crate::setup_align::inverse(wcs);
+    let flip = crate::setup_wcs_flip::of_setup(w, d);
+    // A flip is a mirror: an odd number turns each facet inside out, so
+    // two corners swap to keep it facing out.
+    let odd = flip.iter().filter(|f| **f).count() % 2 == 1;
+    let at = |p: Point3| {
+        let q = transform_point(p, inv.pos, inv.rot);
+        [(q.x, flip[0]), (q.y, flip[1]), (q.z, flip[2])].map(|(v, f)| fnum(if f { -v } else { v }))
+    };
+    let tris = |ts: &[Triangle]| -> Value {
+        Value::Array(ts.iter().flat_map(|t| if odd { [t.a, t.c, t.b] } else { [t.a, t.b, t.c] }).flat_map(at).collect())
+    };
+    // The stock reaching the setup: what the setups before it left, carried in.
+    let mut stock = json!({ "kind": "stock", "name": "stock" });
+    match d.map(|s| crate::setup_stock_view::incoming_shape_in(w, s, Location::default())) {
+        Some(Ok(sh)) => stock["triangles"] = tris(&sh.mesh),
+        Some(Err(why)) => stock["refused"] = json!(why),
+        None => stock["refused"] = json!("no setup is declared - add_setup names one"),
+    }
+    let mut meshes = vec![stock];
+    let skip = crate::stock_source::stock_only_model(w);
+    for (n, e) in model::model_entities(w) {
+        if crate::stock_source::judged(w, &e, skip)
+            && let Some(f) = crate::setup_align::facets_in(w, &e, d).filter(|f| !f.is_empty())
+        {
+            meshes.push(json!({ "kind": "part", "name": n, "triangles": tris(&f) }));
+        }
+    }
+    for (n, e) in fixture::hold(w, d) {
+        let mut row = json!({ "kind": "fixture", "name": n, "held_from": fixture::held_from(w, &e, d) });
+        match fixture::world_facets_in(w, &e, d) {
+            Some(f) => row["triangles"] = tris(&f),
+            None => row["refused"] = json!("its mesh cannot be read in this setup"),
+        }
+        meshes.push(row);
+    }
+    let (a, b, why) = match crate::setup_trunnion::ab_words(w, d) {
+        Ok(Some([a, b])) => (fnum(a), fnum(b), None),
+        Ok(None) => (Value::Null, Value::Null, None),
+        Err(why) => (Value::Null, Value::Null, Some(why)),
+    };
+    json!({ "offset": crate::setup_offsets::wcs_name(w, d), "a": a, "b": b, "ab_refused": why, "meshes": meshes })
+}
+
+fn get_fixture_findings(env: &mut Env, a: &Map<String, Value>) -> Result<Value, String> {
+    let meshes = match a.get("meshes") {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(b)) => *b,
+        Some(other) => return Err(format!("\"meshes\" is true or false, got {other}")),
+    };
     let w = &env.world;
     let mut out = json!({
-        "workholding": workholding_view(env),
+        "workholding": workholding_view(env, meshes),
         // The active setup's machine (kept for older callers); each
         // workholding entry names its own setup's machine (#388).
         "machine": crate::machine::of(w).1.map(|m| m.model),
@@ -191,8 +249,11 @@ fn get_fixture_findings(env: &mut Env, _a: &Map<String, Value>) -> Result<Value,
 
 // ---- input schemas ----------------------------------------------------
 
-fn s_empty() -> Value {
-    obj(json!({}), &[])
+fn s_fixture_findings() -> Value {
+    obj(
+        json!({ "meshes": { "type": "boolean", "description": "true: add each setup's work offset, A and B, and its stock, part and fixture meshes in its work frame." } }),
+        &[],
+    )
 }
 
 fn s_add_fixture() -> Value {
