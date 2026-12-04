@@ -9,8 +9,8 @@
 
 use super::tools::{opt_str, req_str, Tool};
 use crate::commands::{
-    ActivateSetup, CommandError, CreateSetup, DeleteSetup, LoadMachine, SetOperationSetup, SetProgramInfo, SetSetupMachine, SetSetupPost,
-    SetSetupWorkOffset, SetStockSourceOnly, SetWcsOrigin,
+    ActivateSetup, CommandError, CreateSetup, DeleteSetup, LoadMachine, SetOperationSetup, SetProgramInfo, SetSetupHoldsOn, SetSetupMachine,
+    SetSetupPost, SetSetupWorkOffset, SetStockSourceOnly, SetWcsOrigin,
 };
 use crate::geometry::{Point3, IDENTITY_Q};
 use crate::model;
@@ -31,6 +31,7 @@ pub(super) const TOOLS: &[Tool] = &[
     Tool { name: "set_raw_stock_only", description: "For a stock made from a model (set_stock from_model): say whether that source model is raw stock only - a casting or blank you cut into, not the finished part - so the post's gouge verdict does not judge it (on), or is judged like every model (off, the default). An operation that machines the model judges it again. With report_inherited_deficits also on, the post reports the stock's deficits that the program leaves at their incoming heights as a located note instead of gouges; it resets when the project is opened. One undo step.", schema: s_raw_stock_only, run: set_raw_stock_only },
     Tool { name: "load_machine", description: "Mount a machine: a built-in by name or a .mch file, or clear it. With setup, the machine is that setup's own (clear: the setup follows the document's machine again); without, it is the document's.", schema: s_load_machine, run: load_machine },
     Tool { name: "set_setup_post", description: "Give a declared setup its own post: a built-in post name or a .cps path; null clears it (the setup follows the document's post again). One undo step. This sets the field only - posting judges whether the post serves the setup's machine.", schema: s_setup_post, run: set_setup_post },
+    Tool { name: "set_setup_holds_on", description: "Say which setup's hardware holds a setup's part: the machine turns the part (a trunnion position, a rotary index) and nobody re-clamps it, so that setup's fixtures are posed into this one with the part. on null: the part sits on the setup's own fixtures. Refused by name for itself, an unknown setup, a loop of holds, or a setup on another machine; one undo puts the old hold back.", schema: s_set_setup_holds_on, run: set_setup_holds_on },
 ];
 
 // ---- shared readers (the fixture tools use them too) --------------------
@@ -235,6 +236,15 @@ fn set_program(env: &mut Env, a: &Map<String, Value>) -> Result<Value, String> {
 }
 
 /// #1233: `SetSetupPost` through the session History, as the Setup pane runs it.
+fn set_setup_holds_on(env: &mut Env, a: &Map<String, Value>) -> Result<Value, String> {
+    let name = req_str(a, "setup")?;
+    let on = opt_str(a, "on")?.map(str::to_owned);
+    let cmd = SetSetupHoldsOn::new(&env.world, name, on).map_err(cmd_err)?;
+    env.history.execute(&env.world, cmd);
+    let w = &env.world;
+    Ok(json!({ "setup": name, "holds_on": crate::setup_hold::stored(w, name), "root": crate::setup_hold::root(w, name) }))
+}
+
 fn set_setup_post(env: &mut Env, a: &Map<String, Value>) -> Result<Value, String> {
     let next = match a.get("post") {
         None => return Err("\"post\" is required (a post name or .cps path, or null to clear)".into()),
@@ -364,6 +374,16 @@ fn set_raw_stock_only(env: &mut Env, a: &Map<String, Value>) -> Result<Value, St
         reply["report_inherited_deficits"] = json!(report_inherited_deficits);
     }
     Ok(reply)
+}
+
+fn s_set_setup_holds_on() -> Value {
+    obj(
+        json!({
+            "setup": { "type": "string", "description": "A declared setup's name." },
+            "on": { "type": ["string", "null"], "description": "The setup whose hardware holds the part; null: the setup's own fixtures." }
+        }),
+        &["setup"],
+    )
 }
 
 fn s_setup_name() -> Value {

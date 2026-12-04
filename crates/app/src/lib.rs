@@ -167,6 +167,8 @@ pub mod sheet_job;
 // #3406: part-in-spindle mode on a mill - lathe tools on the table.
 pub mod part_in_spindle;
 pub mod setup_sheet;
+// A setup that holds the part on another setup's hardware (holds_on).
+pub mod setup_hold;
 // #320: a setup's stock source - its own, or what the setup before leaves.
 pub mod setup_stock;
 // #406: the incoming stock's sheet for the viewport.

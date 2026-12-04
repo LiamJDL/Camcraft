@@ -496,6 +496,12 @@ pub struct ToolAssembly(pub Vec<AssemblyLink>);
 /// a later change of that setup's alignment carry into this one. `None`,
 /// the default and every file before v56, links nothing. Written only by
 /// `SetSetupRelative` and the project loader.
+/// `holds_on` names the setup whose hardware holds this setup's part
+/// ([`crate::setup_hold`]): the machine turns the part - a trunnion
+/// position, a rotary index - and nobody re-clamps it, so that setup's
+/// fixtures are posed into this one. `None`, the default and every
+/// earlier file, holds the part on the setup's own fixtures. Written
+/// only by `SetSetupHoldsOn` and the project loader.
 /// `stock_source` (#320) is where the setup's stock comes from: its own,
 /// or what the setup before it leaves. `None`, the default and every
 /// file before v57, reads as #317's implicit rule
@@ -547,6 +553,7 @@ pub struct SetupDef {
     pub post: Option<PostRef>,
     pub relative_to: Option<String>,
     pub stock_source: Option<crate::setup_stock::StockSource>,
+    pub holds_on: Option<String>,
     pub post_options: Option<PostOptions>,
     pub post_properties: Option<PostScriptOptions>,
     pub nose_to_axis: Option<f64>,

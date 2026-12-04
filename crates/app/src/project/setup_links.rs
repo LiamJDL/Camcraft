@@ -11,24 +11,30 @@ use std::collections::HashMap;
 
 use super::*;
 
-/// Refuse a file whose setup links do not form a forest.
+/// Refuse a file whose setup links - the relative placements, and the
+/// holds (`holds_on`, [`crate::setup_hold`]) - do not each form a forest.
 pub(super) fn check(file: &ProjectFile) -> Result<(), ProjectError> {
+    forest(file, "is placed relative to", |s| s.relative_to.as_deref())?;
+    forest(file, "holds the part on", |s| s.holds_on.as_deref())
+}
+
+fn forest(file: &ProjectFile, verb: &str, link: fn(&SetupDto) -> Option<&str>) -> Result<(), ProjectError> {
     let links: HashMap<&str, Option<&str>> = file
         .entities
         .iter()
-        .filter_map(|e| e.setup.as_ref().map(|s| (e.name.as_str(), s.relative_to.as_deref())))
+        .filter_map(|e| e.setup.as_ref().map(|s| (e.name.as_str(), link(s))))
         .collect();
     for (&name, &to) in &links {
         let Some(to) = to else { continue };
         if !links.contains_key(to) {
-            return Err(corrupt(format!("setup '{name}' is placed relative to '{to}', which is not a setup")));
+            return Err(corrupt(format!("setup '{name}' {verb} '{to}', which is not a setup")));
         }
         // Walk up at most one step per setup: more is a loop.
         let mut at = Some(to);
         for _ in 0..links.len() {
             match at {
                 Some(n) if n == name => {
-                    return Err(corrupt(format!("setup '{name}' is placed relative to itself through a loop of links")));
+                    return Err(corrupt(format!("setup '{name}' {verb} itself through a loop of links")));
                 }
                 Some(n) => at = links.get(n).copied().flatten(),
                 None => break,
