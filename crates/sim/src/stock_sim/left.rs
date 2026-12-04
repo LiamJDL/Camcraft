@@ -29,16 +29,21 @@
 //!   per voxel column (ray parity). A column whose crossings do not pair
 //!   is unjudged: counted, never leftover.
 //! - **A piece is one face-connected run of leftover voxels.** One that
-//!   shares a face with the part is metal left standing, measured by how
-//!   far it reaches from the part through its own voxels; it is reported
+//!   shares a face with the part is metal left standing; it is reported
 //!   past `min_proud`. One that touches the part nowhere is a piece the
 //!   program cut free.
+//! - **How proud is measured to the part's own facets.** The shortest
+//!   paths through a piece's own voxels pick its farthest voxel; that
+//!   voxel's centre is measured to the facets, half a voxel on for the
+//!   metal past it. The path alone counts the voxel beside the part a
+//!   whole voxel from it and runs long on a slope: up to a voxel high.
 //! - **The voxel edge is stated.** The caller picks it from the stock's
 //!   volume and a voxel budget ([`left_edge`]); the report carries it.
 
 use super::carry::Body;
 use super::cut::{simulate, SimOp};
 use super::dexel::Dexel;
+use super::gouge::dist_pt_tri;
 use super::kernel::StockError;
 
 use crate::geo2d::Point2;
@@ -186,7 +191,18 @@ pub fn program_left(input: &LeftInput) -> Result<LeftReport, StockError> {
     let g = Grid::of(input.min, input.max, input.edge)?;
     let (part, open) = part_solid(&g, input.part);
     let rest = leftover(&g, &part, &open, input.within, input.envelopes);
-    let (left, freed) = pieces(&g, &rest, &part, input.min_proud);
+    // The path measure is at most half a voxel over the facet measure,
+    // so a piece it passes over is never past `min_proud`.
+    let (left, freed) = pieces(&g, &rest, &part, input.min_proud - g.h / 2.0);
+    let mut left: Vec<Piece> = left
+        .into_iter()
+        .filter_map(|mut p| {
+            let d = input.part.iter().map(|t| dist_pt_tri(p.at, t)).fold(f64::INFINITY, f64::min) + g.h / 2.0;
+            p.proud = Some(d);
+            (d > input.min_proud).then_some(p)
+        })
+        .collect();
+    left.sort_by(|a, b| b.proud.unwrap_or(0.0).total_cmp(&a.proud.unwrap_or(0.0)));
     Ok(LeftReport {
         edge: g.h,
         voxels: [g.nx, g.ny, g.nz],

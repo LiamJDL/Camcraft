@@ -27,8 +27,8 @@ impl Ord for Mm {
 }
 
 /// Split `rest` into pieces: those sharing a face with the part and
-/// reaching farther than `min_proud` from it (metal left standing,
-/// farthest first), and those touching the part nowhere (cut free,
+/// reaching farther than `min_proud` from it (metal left standing),
+/// and those touching the part nowhere (cut free,
 /// largest first). How far a piece reaches is the longest of the
 /// shortest paths through its own voxels (all 26 neighbours) from the
 /// voxels beside the part, each of those a voxel's step from it.
@@ -83,7 +83,6 @@ pub(super) fn pieces(g: &Grid, rest: &Bits, part: &Bits, min_proud: f64) -> (Vec
             left.push(piece(g, &run, Some((far, dist[far]))));
         }
     }
-    left.sort_by(|a: &Piece, b: &Piece| b.proud.unwrap_or(0.0).total_cmp(&a.proud.unwrap_or(0.0)));
     freed.sort_by_key(|f| Reverse(f.voxels));
     (left, freed)
 }
