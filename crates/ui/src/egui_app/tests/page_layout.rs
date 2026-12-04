@@ -118,6 +118,9 @@ pub(super) fn assert_shell_layout(h: &H) {
     assert!(s.y >= props.bottom() - 1.0, "shell: the status line {s:?} sits under the dock {props:?}");
     let door = h.get_by_label("Debug info").rect();
     assert!(door.top() >= props.bottom() - 1.0, "shell: Debug info {door:?} is on the status strip");
+    // #5233: the units chip is on the strip, right of the status line.
+    let units = at(&texts, h.state().state.units().suffix());
+    assert!(units.y >= props.bottom() - 1.0 && units.x > s.x, "shell: the units chip {units:?} is right of the status line {s:?}");
 }
 
 #[test]

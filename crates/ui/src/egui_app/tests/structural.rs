@@ -41,8 +41,8 @@ mod break_through;
 #[path = "structural/donate.rs"]
 mod donate;
 
-#[path = "structural/ops_count.rs"]
-mod ops_count;
+#[path = "structural/status_chips.rs"]
+mod status_chips;
 
 /// Every painted text of the last frame with its top-left, in paint order,
 /// then the view cube's face labels with the centre of each printed box

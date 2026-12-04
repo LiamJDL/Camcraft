@@ -368,6 +368,8 @@ pub fn collect_job(world: &World, op: &Operation, op_name: &str) -> Result<GenJo
         {
             Some(selection_geometry_impl(world, setup, items, &op.params, None))
         }
+        // #4081: a Laser Profile on a whole DXF profile cuts all its chains.
+        (OpParams::LaserProfile(_), src @ SrcRef::Entity(_)) => super::laser_sketch::whole_profile(world, src),
         _ => None,
     };
     let slot_bound = match (&op.params, &op.src) {

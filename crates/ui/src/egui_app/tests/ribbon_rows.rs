@@ -169,7 +169,7 @@ mod issue_2064_pins {
         center_y: f32,
         width: f32,
         strip_fill: egui::Color32,
-        out: &mut Vec<f32>,
+        out: &mut Vec<(f32, f32)>,
     ) {
         match shape {
             egui::Shape::Rect(r)
@@ -179,7 +179,7 @@ mod issue_2064_pins {
                     && r.rect.height() >= 8.0
                     && r.rect.height() <= 120.0 =>
             {
-                out.push(r.rect.height());
+                out.push((r.rect.top(), r.rect.height()));
             }
             egui::Shape::Vec(v) => {
                 for s in v {
@@ -192,12 +192,13 @@ mod issue_2064_pins {
 
     fn bottom_strip_height(h: &crate::egui_app::test_harness::Harness<'static, super::super::ShellUi>) -> f32 {
         let cr = h.ctx.content_rect();
-        let strip_fill: egui::Color32 = super::super::theme::current().strip_fill();
+        // #5233: the status strip is on the panel ground (`ink`), as in revD.
+        let strip_fill: egui::Color32 = super::super::theme::current().ink;
         let mut heights = Vec::new();
         for c in &h.output().shapes {
             walk_status_rects(&c.shape, cr.center().y, cr.width(), strip_fill, &mut heights);
         }
-        heights.into_iter().next().expect("status strip background rect must paint")
+        heights.into_iter().max_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, h)| h).expect("status strip background rect must paint")
     }
 
     #[test]
@@ -224,8 +225,8 @@ mod issue_2064_pins {
         let _t3 = apply_geom(&mut h, "status_h_direct", r#""status_h": 42.0"#);
         let explicit_strip = bottom_strip_height(&h);
         assert!(
-            (explicit_strip - base_strip - 20.0).abs() <= 1.5,
-            "status_h=42 should grow status bar by 20px from 22 (delta = {})",
+            (explicit_strip - base_strip - 18.0).abs() <= 1.5,
+            "status_h=42 should grow status bar by 18px from 24 (delta = {})",
             explicit_strip - base_strip
         );
 
