@@ -106,7 +106,9 @@ pub fn rise(world: &World, declared: Option<&str>) -> Rise {
 /// links and where it stands, the larger winning); `None` - no subplate.
 fn tallest(world: &World, declared: Option<&str>) -> Result<Option<Stack>, String> {
     let mut tallest: Option<Stack> = None;
-    for (name, e) in fixture::tagged(world, declared) {
+    // A held setup stands on its hold's subplates, read where they stand
+    // in their own setup - the stack does not turn with the part.
+    for (name, e) in fixture::hold(world, declared) {
         let Some(def) = fixture::def_of(world, &e) else { continue };
         let Some((t, _)) = def.accessory.as_ref().and_then(subplate::figures) else { continue };
         let linked = stack_of(world, &name, t, def.plate.mount.as_ref())?;

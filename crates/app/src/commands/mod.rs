@@ -79,6 +79,8 @@ pub mod face_to_size;
 pub mod setup_relative;
 // #320: a setup's stock source.
 pub mod setup_stock;
+// The setup whose hardware holds a setup's part.
+pub mod setup_holds_on;
 pub mod set_units;
 // M6.1 C / #877: the theme, a user preference (not undoable, not saved
 // with the project - `app::prefs` keeps it).
@@ -189,6 +191,7 @@ pub use part_in_spindle::{SetPartInSpindle, SetTableStation};
 pub use face_to_size::{FaceToSize, FaceToSizeSpec};
 pub use setup_relative::SetSetupRelative;
 pub use setup_stock::SetSetupStockSource;
+pub use setup_holds_on::SetSetupHoldsOn;
 pub use set_units::SetUnits;
 pub use theme::{check_theme, theme_of, theme_set};
 pub use color_vision::{color_vision_of, color_vision_set};

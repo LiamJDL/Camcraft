@@ -54,7 +54,7 @@ pub(super) fn prepare(world: &World, opts: &NcSimOptions, requested: f64) -> Res
     // Known coarse fixtures are already grown by their chord in steel_box.
     // The unknown sentinel deliberately cannot grow a box: refuse it here.
     if opts.fixtures.is_none() {
-        for (name, entity) in crate::fixture::tagged(world, setup) {
+        for (name, entity) in crate::fixture::hold(world, setup) {
             if fidelity::chord_of(world, &entity).is_some_and(fidelity::is_unknown) {
                 return Err(format!(
                     "fixture '{name}' was {}",

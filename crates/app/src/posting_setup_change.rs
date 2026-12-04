@@ -46,7 +46,7 @@ fn stop_of(world: &World) -> Option<AfterOperation> {
     match o.between_setups {
         BetweenSetups::Pause => Some(AfterOperation::ProgramStop),
         BetweenSetups::OptionalStop => Some(AfterOperation::OptionalStop),
-        BetweenSetups::Continue | BetweenSetups::FilePerSetup => None,
+        BetweenSetups::Continue | BetweenSetups::FilePerSetup | BetweenSetups::FilePerHold => None,
     }
 }
 
@@ -123,21 +123,29 @@ pub(super) fn ask(changes: &HashMap<String, String>, name: &str, records: &mut V
 }
 
 /// The program's mounts split one per setup when the between-setups
-/// choice writes one file per setup (and the post is not one file per
-/// operation already); unchanged otherwise.
+/// choice writes one file per setup, and into runs of setups on one hold
+/// (`setup_hold::root`, program order, never across a mount) when it
+/// writes one file per hold (#5437) - unless the post is one file per
+/// operation already; unchanged otherwise.
 #[must_use]
 pub(super) fn split(world: &World, mounts: Vec<crate::setup_mount::Mount>) -> Vec<crate::setup_mount::Mount> {
     let o = crate::setup_post_options::in_force(world);
-    if o.per_op || o.between_setups != BetweenSetups::FilePerSetup {
+    let per_hold = o.between_setups == BetweenSetups::FilePerHold;
+    if o.per_op || !(per_hold || o.between_setups == BetweenSetups::FilePerSetup) {
         return mounts;
     }
     mounts
         .into_iter()
         .flat_map(|m| {
             let (machine, post) = (m.machine, m.post);
-            m.setups
-                .into_iter()
-                .map(move |s| crate::setup_mount::Mount { setups: vec![s], machine: machine.clone(), post: post.clone() })
+            let mut runs: Vec<Vec<String>> = Vec::new();
+            for s in m.setups {
+                match runs.last_mut() {
+                    Some(run) if per_hold && crate::setup_hold::root(world, &run[0]) == crate::setup_hold::root(world, &s) => run.push(s),
+                    _ => runs.push(vec![s]),
+                }
+            }
+            runs.into_iter().map(move |setups| crate::setup_mount::Mount { setups, machine: machine.clone(), post: post.clone() })
         })
         .collect()
 }

@@ -481,7 +481,8 @@ pub struct PostOptionsDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end_units: Option<String>,
     /// What the post does between setups (#1532): `"optional-stop"`,
-    /// `"continue"` or `"file-per-setup"`; absent is the default pause
+    /// `"continue"`, `"file-per-setup"` or `"file-per-hold"` (#5437);
+    /// absent is the default pause
     /// (M0), additive (no version step).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub between_setups: Option<String>,

@@ -250,12 +250,22 @@ fn turning_bodies(world: &World, declared: Option<&str>) -> Vec<flecs_ecs::prelu
             .map(|(_, e)| e),
     );
     bodies.extend(
-        fixture::tagged(world, declared)
+        fixture::hold(world, declared)
             .into_iter()
             .filter(|(_, e)| !fixture::def_of(world, e).is_some_and(|d| d.fixed))
             .map(|(_, e)| e),
     );
     bodies
+}
+
+/// A turning body's facets in the setup's frame: the hardware the part
+/// is held on turned with it ([`fixture::world_facets_in`]).
+fn facets(world: &World, e: &flecs_ecs::prelude::Entity, declared: Option<&str>) -> Option<Vec<crate::geometry::Triangle>> {
+    if model::is_fixture(world, e) {
+        fixture::world_facets_in(world, e, declared)
+    } else {
+        setup_align::facets_in(world, e, declared)
+    }
 }
 
 /// The highest point of the setup's turning bodies above `origin`, in
@@ -264,7 +274,7 @@ fn turning_bodies(world: &World, declared: Option<&str>) -> Vec<flecs_ecs::prelu
 pub(super) fn highest(world: &World, declared: Option<&str>, origin: [f64; 3]) -> f64 {
     let mut top: f64 = 0.0;
     for e in turning_bodies(world, declared) {
-        for t in setup_align::facets_in(world, &e, declared).unwrap_or_default() {
+        for t in facets(world, &e, declared).unwrap_or_default() {
             for p in [t.a, t.b, t.c] {
                 let h = p.z - origin[2];
                 top = if h.is_finite() { top.max(h) } else { f64::INFINITY };
@@ -279,7 +289,7 @@ pub(super) fn highest(world: &World, declared: Option<&str>, origin: [f64; 3]) -
 pub(super) fn swept(world: &World, declared: Option<&str>, origin: [f64; 3], line: Option<[f64; 3]>) -> Swept {
     let mut out = Swept { r: 0.0, span: None };
     for e in turning_bodies(world, declared) {
-        for t in setup_align::facets_in(world, &e, declared).unwrap_or_default() {
+        for t in facets(world, &e, declared).unwrap_or_default() {
             for p in [t.a, t.b, t.c] {
                 // A vertex nobody can place sweeps without bound: refused.
                 let d = distance([p.x, p.y, p.z], origin, line);

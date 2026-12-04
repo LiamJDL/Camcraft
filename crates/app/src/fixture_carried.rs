@@ -283,14 +283,14 @@ fn between_columns(body: &Body, b: &FixtureBox, mesh: &FixtureMesh, budget: &mut
 /// One fixture's depth in `body`: the box flags, the mesh judges what it
 /// flagged (#1530). A coarse-fidelity fixture (#864) or a mesh that
 /// refuses keeps the box verdict, logged.
-fn fixture_depth(world: &World, fname: &str, fe: &Entity, body: &Body) -> Option<f64> {
-    let a = model::entity_world_aabb(world, fe)?;
+fn fixture_depth(world: &World, setup: Option<&str>, fname: &str, fe: &Entity, body: &Body) -> Option<f64> {
+    let a = crate::fixture::world_aabb_in(world, fe, setup)?;
     let b = FixtureBox { min: a.min, max: a.max };
     let boxed = penetration(body, &b)?;
     if crate::model_fidelity::chord_of(world, fe).is_some() {
         return Some(boxed);
     }
-    let Some(tris) = model::world_facets(world, fe) else { return Some(boxed) };
+    let Some(tris) = crate::fixture::world_facets_in(world, fe, setup) else { return Some(boxed) };
     match FixtureMesh::build(&tris) {
         Ok(mesh) => {
             let mut budget = MESH_VISIT_BUDGET;
@@ -322,7 +322,7 @@ pub fn carried_fixture_problems(world: &World) -> Vec<String> {
             continue;
         }
         seen.push(setup.clone());
-        let fixtures = crate::fixture::tagged(world, setup.as_deref());
+        let fixtures = crate::fixture::hold(world, setup.as_deref());
         if fixtures.is_empty() {
             continue;
         }
@@ -335,7 +335,7 @@ pub fn carried_fixture_problems(world: &World) -> Vec<String> {
         };
         let to = setup.as_deref().unwrap_or_default();
         for (fname, fe) in fixtures {
-            if let Some(d) = fixture_depth(world, &fname, &fe, &body) {
+            if let Some(d) = fixture_depth(world, setup.as_deref(), &fname, &fe, &body) {
                 out.push(format!(
                     "setup '{to}': fixture '{fname}' {FIXTURE_IN_CARRIED} setup '{origin}' ({d:.2} mm deep) - \
                      the part that setup leaves cannot be held as modelled; move the fixture or re-check the hold"
