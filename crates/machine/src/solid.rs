@@ -2,10 +2,12 @@
 //! more than the true distance: a ball's is exact; any other pair's is read along the line joining the closest pair of
 //! points that alternating projections find, with support functions, which can only under-read. A negative gap is how
 //! far one solid is in the other, read along the likeliest ways out (the separating axis test over the solids' own
-//! directions).
+//! directions), the best of them then turned round the sphere while it reads better; so is a gap whose projections
+//! did not settle.
 //! Provenance: our own (support functions, alternating projections between convex sets, the separating axis theorem).
 
 use crate::mesh::{add, cross, dot, mul, norm, sub, Xf, V};
+use std::f64::consts::FRAC_1_SQRT_2;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Solid {
@@ -184,21 +186,24 @@ pub fn gap(e: &Solid, o: &Solid) -> f64 {
     let mut a = e.centre();
     let mut b = o.proj(a);
     let first = sub(b, a);
+    let mut settled = false;
     for _ in 0..300 {
         let a1 = e.proj(b);
         let b1 = o.proj(a1);
         let mv = l1(sub(a1, a)) + l1(sub(b1, b));
         (a, b) = (a1, b1);
         if mv < 1e-7 {
+            settled = true;
             break;
         }
     }
     let d = sub(b, a);
     let n = norm(d);
     // Settled apart, the projections' direction gives the gap. In each other, or not settled in 300 rounds, that one
-    // direction can read far too deep (10.6 where the least overlap was 1.8): the best of it and the candidates below.
+    // direction can read far too deep (10.6 where the least overlap was 1.8), or far too close (0.01 where the gap was
+    // 0.65): the best of it and the candidates below.
     let along = if n > 1e-6 { sep(e, o, mul(d, 1.0 / n)) } else { f64::NEG_INFINITY };
-    if along >= 0.0 {
+    if settled && along >= 0.0 {
         return along;
     }
     let (ea, oa) = (e.axes(), o.axes());
@@ -212,9 +217,48 @@ pub fn gap(e: &Solid, o: &Solid) -> f64 {
     }
     dirs.extend(e.radial(o.centre()));
     dirs.extend(o.radial(e.centre()));
-    let best = dirs.into_iter().filter_map(unit).map(|n| sep(e, o, n).max(sep(e, o, neg(n)))).fold(along, f64::max);
+    let (mut best, mut bn) = (along, if n > 1e-6 { mul(d, 1.0 / n) } else { X3[2] });
+    for m in dirs.into_iter().filter_map(unit).flat_map(|m| [m, neg(m)]) {
+        let s = sep(e, o, m);
+        if s > best {
+            (best, bn) = (s, m);
+        }
+    }
+    let best = climb(e, o, bn, best);
     // Projections that met put the solids in each other; unsettled ones say nothing either way.
     if n > 1e-6 { best } else { best.min(0.0) }
+}
+
+/// From direction `n`, which reads `s`, step round the sphere while the separation grows. Every reading is a separation
+/// along some direction, so the gap stays a lower bound. It finds an edge against an edge, which no candidate meets
+/// square: a turned box 1.53 into a cylinder read 3.71 deep from the candidates alone.
+fn climb(e: &Solid, o: &Solid, mut n: V, mut s: f64) -> f64 {
+    const TURNS: [(f64, f64); 8] = [
+        (1.0, 0.0),
+        (-1.0, 0.0),
+        (0.0, 1.0),
+        (0.0, -1.0),
+        (FRAC_1_SQRT_2, FRAC_1_SQRT_2),
+        (-FRAC_1_SQRT_2, FRAC_1_SQRT_2),
+        (FRAC_1_SQRT_2, -FRAC_1_SQRT_2),
+        (-FRAC_1_SQRT_2, -FRAC_1_SQRT_2),
+    ];
+    // A move must gain a millionth of a millimetre, and there are at most 64: rounding alone cannot keep it going.
+    let (mut step, mut moves) = (0.05, 0);
+    while step > 1e-7 && moves < 64 {
+        let Some(t1) = unit(cross(n, if n[0].abs() < 0.9 { X3[0] } else { X3[1] })) else { break };
+        let t2 = cross(n, t1);
+        let better = TURNS.iter().find_map(|&(a, b)| {
+            let m = unit(add(n, add(mul(t1, a * step), mul(t2, b * step))))?;
+            let r = sep(e, o, m);
+            (r > s + 1e-6).then_some((r, m))
+        });
+        match better {
+            Some((r, m)) => (s, n, moves) = (r, m, moves + 1),
+            None => step *= 0.5,
+        }
+    }
+    s
 }
 
 #[cfg(test)]
