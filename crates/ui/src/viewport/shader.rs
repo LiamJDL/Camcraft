@@ -46,11 +46,14 @@ fn lit(world: vec3<f32>, sel: f32, cls: f32, open: f32) -> vec4<f32> {
     let to_eye = normalize(u.eye - world);
     let halfv = normalize(key_dir + to_eye);
     let spec = pow(max(abs(dot(n, halfv)), 0.0), 24.0) * 0.35 * key * open;
-    let base = vec3<f32>(0.66, 0.70, 0.76) * light + vec3<f32>(spec);
-    let hot = vec3<f32>(0.98, 0.72, 0.20) * light + vec3<f32>(spec);
     // #339 slice 4: a fixture the selected op strikes wears the gouge
     // colour (class STRUCK_CLASS; plain models carry class 0).
     let struck = step(3.5, cls);
+    // The machine's steel in Simulate (class 2, `machine_sim::STEEL_CLASS`)
+    // is a darker grey than the document's models.
+    let steel = step(1.5, cls) * (1.0 - struck);
+    let base = mix(vec3<f32>(0.66, 0.70, 0.76), vec3<f32>(0.40, 0.42, 0.46), steel) * light + vec3<f32>(spec);
+    let hot = vec3<f32>(0.98, 0.72, 0.20) * light + vec3<f32>(spec);
     let hit = u.gouge.xyz * light + vec3<f32>(spec);
     return vec4<f32>(mix(mix(base, hot, sel), hit, struck * 0.85), 1.0);
 }

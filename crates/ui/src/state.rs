@@ -2011,6 +2011,9 @@ pub struct State {
     /// is gone. Display-only (a Mutex because the scene is collected
     /// from `&State`).
     pub sim_tool_cache: std::sync::Mutex<camcraft_app::sim_tool_body::SimToolCache>,
+    /// The machine in Simulate: its files, the playback and the moment
+    /// last drawn (`machine_sim`). View state, this session's own.
+    pub machine_sim: crate::machine_sim::MachineSim,
     /// The move handles' centre of the dragged body (#1198, #2238): walked
     /// only when the facets or the shown pose change. Display-only (a Mutex
     /// because the handles are read from `&State`).
@@ -2572,6 +2575,7 @@ impl State {
             sim_script_cache: None,
             sim_op_starts: None,
             sim_tool_cache: std::sync::Mutex::default(),
+            machine_sim: crate::machine_sim::MachineSim::default(),
             move_center: std::sync::Mutex::default(),
             field_mode: None,
             stock_mesh: camcraft_app::stock_export::MeshCache::default(),

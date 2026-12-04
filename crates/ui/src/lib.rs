@@ -83,6 +83,7 @@ pub mod machined;
 // #4266: the playhead's work turn as the display reads it - membership
 // and the one shared transform.
 pub(crate) mod work_turn;
+pub(crate) mod machine_sim;
 mod setup_display;
 mod sketch_chip_memo;
 mod sketch_memo;

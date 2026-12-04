@@ -51,6 +51,10 @@ pub(crate) const NO_TURN: [u64; 8] = [0; 8];
 /// transform. `None` is the fallback draw (no turn at all).
 #[must_use]
 pub(crate) fn play_view(state: &State) -> Option<TurnView> {
+    // The machine in Simulate turns the work with its own rotary axes, the machine standing upright.
+    if crate::machine_sim::shown(state) {
+        return crate::machine_sim::turn(state).map(|(o, d, a)| TurnView::key(o, d, a));
+    }
     let sim = state.sim.as_ref()?;
     let (version, sc) = state.sim_script_cache.as_ref()?;
     if *version != state.doc_version || sc.is_empty() {

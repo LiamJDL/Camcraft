@@ -1068,6 +1068,7 @@ version = "0.29.0"
 dependencies = [
  "camcraft-app",
  "camcraft-gpu",
+ "camcraft-machine",
  "camcraft-ui-kit",
  "chrono",
  "eframe",
