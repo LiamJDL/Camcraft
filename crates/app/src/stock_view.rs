@@ -157,7 +157,7 @@ pub(crate) fn judged_target(world: &flecs_ecs::prelude::World, cell: f64) -> (Op
 /// The setup's stock entity as world triangles (the mesh the viewport
 /// already draws) in the sim's frame (`stock_follow::sim_frame`):
 /// refusing a turn the axis-aligned field lattice cannot hold.
-fn stock_facets(world: &flecs_ecs::prelude::World, setup: Option<&str>) -> Result<Vec<Triangle>, String> {
+pub(crate) fn stock_facets(world: &flecs_ecs::prelude::World, setup: Option<&str>) -> Result<Vec<Triangle>, String> {
     let name = crate::setup::stock_entity_name(world, setup);
     let e = model::find_by_name(world, &name)
         .ok_or_else(|| format!("no stock '{name}' - the eye draws material, not air"))?;

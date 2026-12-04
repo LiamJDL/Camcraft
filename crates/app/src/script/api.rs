@@ -361,8 +361,15 @@ pub(crate) fn v_verify(env: &mut Env, args: Vec<Value>) -> Result<Value, String>
         if let Some(line) = r.not_judged {
             g["not_judged"] = json!(line);
         }
-        if !r.warnings.is_empty() {
-            g["warnings"] = gate_warnings(env, &r.warnings, &mut operations);
+        // #5449, #1565: what the whole program leaves, read in the
+        // block's frame - advisory, so it rides with the warnings.
+        let mut warnings = r.warnings;
+        match crate::stock_sim::left::left_findings(&env.world) {
+            Ok(left) => warnings.extend(left),
+            Err(why) => g["left_not_judged"] = json!(why),
+        }
+        if !warnings.is_empty() {
+            g["warnings"] = gate_warnings(env, &warnings, &mut operations);
         }
         g
     } else {
