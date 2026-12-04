@@ -8,6 +8,12 @@ rust-version.workspace = true
 [[bin]]
 name = "camcraft-machine"
 path = "src/main.rs"
+required-features = ["view"]
+
+[features]
+default = ["view"]
+# The playback window and its off-screen pictures. The check itself needs none of them.
+view = ["dep:eframe", "dep:egui", "dep:egui-wgpu", "dep:winit", "dep:wgpu", "dep:pollster", "dep:png"]
 
 [dependencies]
 camcraft-geometry = { workspace = true }
@@ -16,11 +22,11 @@ camcraft-sim = { workspace = true }
 camcraft-simview = { path = "../simview" }
 serde_json = { workspace = true }
 rayon = { workspace = true }
-eframe = { workspace = true }
-egui = { workspace = true }
-egui-wgpu = { workspace = true }
+eframe = { workspace = true, optional = true }
+egui = { workspace = true, optional = true }
+egui-wgpu = { workspace = true, optional = true }
 # Named only for its default features (x11, wayland), as camcraft-ui-kit does: eframe turns them off.
-winit = { workspace = true }
-wgpu = { workspace = true }
-pollster = { workspace = true }
-png = { workspace = true }
+winit = { workspace = true, optional = true }
+wgpu = { workspace = true, optional = true }
+pollster = { workspace = true, optional = true }
+png = { workspace = true, optional = true }
