@@ -67,6 +67,18 @@ impl Play {
         (i, if g.secs > 0.0 { ((t - self.start[i]) / g.secs).clamp(0.0, 1.0) } else { 1.0 })
     }
 
+    /// Where the view first looks: the middle of the stock (else the part) at the program's start.
+    #[must_use]
+    pub fn home(&self) -> Camera {
+        let b = self.scene.bodies.iter().find(|b| b.role == Role::Stock).or_else(|| self.scene.bodies.iter().find(|b| b.role == Role::Part));
+        let c = b.and_then(|b| {
+            let (lo, hi) = b.bvh.bounds()?;
+            let fr = self.scene.frames(&self.at(0.0).1).ok()?;
+            Some(self.scene.place(&fr, b).apply([(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, (lo[2] + hi[2]) / 2.0]))
+        });
+        c.map_or_else(Camera::default, |target| Camera { target, dist: 900.0, ..Camera::default() })
+    }
+
     /// The tool tip in the machine frame at time `t`.
     #[must_use]
     pub fn tip(&self, t: f64) -> Option<V> {
@@ -399,7 +411,7 @@ impl App {
             ui.checkbox(&mut self.play.show_trace, "tool path");
             ui.checkbox(&mut self.play.show_part, "finished part");
             if ui.button("reset view").clicked() {
-                self.cam = Camera::default();
+                self.cam = self.play.home();
             }
         });
         ui.separator();
@@ -442,7 +454,8 @@ pub fn run(play: Play, title: &str) -> Result<(), String> {
             let gpu = Gpu::new(rs.device.clone(), rs.queue.clone(), &play.scene, &trace);
             let live = play.stock.clone().map(stock::Live::start).transpose()?;
             let snap = std::env::var("CAMCRAFT_MACHINE_SNAP").ok();
-            Ok(Box::new(App { play, gpu, renderer: rs.renderer.clone(), tex: None, cam: Camera::default(), t: 0.0, playing: false, speed: 20.0, error: None, snap, frames: 0, live, began: std::time::Instant::now() }))
+            let cam = play.home();
+            Ok(Box::new(App { play, gpu, renderer: rs.renderer.clone(), tex: None, cam, t: 0.0, playing: false, speed: 20.0, error: None, snap, frames: 0, live, began: std::time::Instant::now() }))
         }),
     )
     .map_err(|e| format!("window: {e}"))
