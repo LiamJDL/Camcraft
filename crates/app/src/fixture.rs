@@ -100,15 +100,16 @@ pub fn tagged(world: &World, declared: Option<&str>) -> Vec<(String, Entity)> {
 
 /// Every fixture standing in the `declared` setup context: its own
 /// [`tagged`] steel and, when it holds the part on another setup's
-/// hardware (`holds_on`), that hardware too - name-sorted. The checks
+/// hardware (`holds_on`), the steel of every setup along that chain to
+/// its root - name-sorted. The checks
 /// walk this, reading each through [`pose_in`]; the fixtures pages list
 /// [`tagged`], the steel the setup owns.
 #[must_use]
 pub fn hold(world: &World, declared: Option<&str>) -> Vec<(String, Entity)> {
-    let here = setup::effective(world, declared);
-    let root = here.as_deref().map(|h| crate::setup_hold::root(world, h)).filter(|r| here.as_deref() != Some(r.as_str()));
-    let mut setups = vec![here];
-    setups.extend(root.map(Some));
+    let setups: Vec<Option<String>> = match setup::effective(world, declared) {
+        Some(here) => crate::setup_hold::chain(world, &here).into_iter().map(Some).collect(),
+        None => vec![None],
+    };
     bound_to(world, &setups)
 }
 

@@ -30,7 +30,8 @@ pub fn stored(world: &World, name: &str) -> Option<String> {
 
 /// `name`, the setup it holds on, and so on to the root. A link to no
 /// setup, or back into the chain, ends it.
-fn chain(world: &World, name: &str) -> Vec<String> {
+#[must_use]
+pub fn chain(world: &World, name: &str) -> Vec<String> {
     let mut out = vec![name.to_string()];
     while let Some(next) = out.last().and_then(|at| stored(world, at)) {
         if out.contains(&next) || !setup::exists(world, &next) {

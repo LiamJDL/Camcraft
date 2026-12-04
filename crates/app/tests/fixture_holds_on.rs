@@ -67,10 +67,10 @@ fn doc(hold: bool) -> (World, History) {
     (world, h)
 }
 
-/// The box of a box carried from A into B, corner by corner.
-fn carried(world: &World, (lo, hi): (Point3, Point3)) -> (Point3, Point3) {
+/// The box of a box carried from setup `from` into `to`, corner by corner.
+fn carried(world: &World, from: &str, to: &str, (lo, hi): (Point3, Point3)) -> (Point3, Point3) {
     let pts: Vec<Point3> =
-        (0..8).map(|i| setup_relative::carry_point(world, "A", "B", corner(lo, hi, i)).expect("carried")).collect();
+        (0..8).map(|i| setup_relative::carry_point(world, from, to, corner(lo, hi, i)).expect("carried")).collect();
     let f = |pick: fn(f64, f64) -> f64, s: f64| {
         let mut out = p(s, s, s);
         for q in &pts {
@@ -93,7 +93,7 @@ fn box_of(world: &World, setup: &str, name: &str) -> Option<(Point3, Point3)> {
 fn held_fixtures_turn_with_the_part() {
     let (world, _h) = doc(true);
     for (name, b) in [("Plate", PLATE), ("Post", POST)] {
-        let want = carried(&world, b);
+        let want = carried(&world, "A", "B", b);
         let got = box_of(&world, "B", name).unwrap_or_else(|| panic!("{name} is in B's hold"));
         assert!(near(got.0, want.0) && near(got.1, want.1), "{name}: got {got:?}, want {want:?}");
     }
@@ -124,7 +124,7 @@ fn meshes_are_posed_vertex_by_vertex() {
     }
     let meshed = fixture::meshes_for(&world, Some("B"));
     let post = meshed.iter().find(|m| m.name == "Post").expect("the post's mesh is in B");
-    let want = carried(&world, POST);
+    let want = carried(&world, "A", "B", POST);
     assert!(near(post.aabb.min, want.0) && near(post.aabb.max, want.1), "{:?}", post.aabb);
 }
 
@@ -176,4 +176,26 @@ fn the_setup_sheet_lists_the_hold_as_fitted_once() {
     assert!(plate.contains("(fitted in setup A)"), "{plate}");
     let own = camcraft_app::setup_sheet::render(&world, Some("A")).expect("A's sheet");
     assert!(own.contains("Plate") && !own.contains("fitted in setup"), "{own}");
+}
+
+/// A chain of holds, C on B on A: a clamp fitted in B, the middle link,
+/// stands in C too, turned from B into C, beside the root's plate.
+#[test]
+fn a_middle_links_steel_stands_in_the_setups_after_it() {
+    let (world, mut h) = doc(true);
+    h.execute(&world, CreateSetup::new(&world, Some("C"), None).expect("C"));
+    let turn = Location { pos: p(0.0, 0.0, 7.0), rot: quat_from_axis_angle(1, std::f64::consts::FRAC_PI_2) };
+    h.execute(&world, AlignPartToSetup::new(&world, "C", Some(turn)).expect("turned"));
+    h.execute(&world, SetSetupHoldsOn::new(&world, "C", Some("B".into())).expect("holds on B"));
+    let clamp = (p(0.0, 0.0, 20.0), p(10.0, 4.0, 26.0));
+    let e = model::spawn(&world, "Clamp");
+    model::set_facets(&world, &e, cube(clamp.0, clamp.1).into());
+    model::set_rev(&world, &e, 1);
+    h.execute(&world, TagFixture::new(&world, "Clamp", Some("B")).expect("tagged in B"));
+    let want = carried(&world, "B", "C", clamp);
+    let got = box_of(&world, "C", "Clamp").expect("B's clamp is in C's hold");
+    assert!(near(got.0, want.0) && near(got.1, want.1), "got {got:?}, want {want:?}");
+    let plate = box_of(&world, "C", "Plate").expect("A's plate is in C's hold");
+    let want = carried(&world, "A", "C", PLATE);
+    assert!(near(plate.0, want.0) && near(plate.1, want.1), "plate: got {plate:?}, want {want:?}");
 }
