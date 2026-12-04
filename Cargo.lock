@@ -887,6 +887,7 @@ dependencies = [
  "camcraft-cl",
  "camcraft-gcode",
  "camcraft-geometry",
+ "camcraft-machine",
  "camcraft-motion",
  "camcraft-post",
  "camcraft-sim",

@@ -225,11 +225,16 @@ pub struct Inputs {
     pub notes: Vec<String>,
 }
 
+/// A job file's JSON.
+pub fn read_job(job: &Path) -> Result<Value, String> {
+    let jtext = std::fs::read_to_string(job).map_err(|e| format!("{}: {e}", job.display()))?;
+    serde_json::from_str(&jtext).map_err(|e| format!("{}: {e}", job.display()))
+}
+
 impl Inputs {
-    /// A job file's work offsets, tool stacks and fixture hardware, and the models given on the command line.
-    pub fn from_job(job: &Path, models: &[ModelSpec]) -> Result<Inputs, String> {
-        let jtext = std::fs::read_to_string(job).map_err(|e| format!("{}: {e}", job.display()))?;
-        let j: Value = serde_json::from_str(&jtext).map_err(|e| format!("{}: {e}", job.display()))?;
+    /// What a job file says the control holds: the work offsets (their A B too), the trunnion's offset and the tool
+    /// lengths. No tools and no bodies.
+    pub fn control_of(j: &Value) -> Result<Inputs, String> {
         let mut notes = Vec::new();
         let mut offsets = Offsets::new();
         for (k, v) in j.as_object().ok_or("the job file is not an object")? {
@@ -260,7 +265,13 @@ impl Inputs {
         if j.get("tool_offsets_provisional").and_then(Value::as_bool) == Some(true) {
             notes.push("job: the tool lengths are PROVISIONAL (not measured): every Z, and every clearance under the head, moves with them".into());
         }
+        Ok(Inputs { offsets, trunnion, lengths, notes, ..Inputs::default() })
+    }
 
+    /// A job file's work offsets, tool stacks and fixture hardware, and the models given on the command line.
+    pub fn from_job(job: &Path, models: &[ModelSpec]) -> Result<Inputs, String> {
+        let j = read_job(job)?;
+        let Inputs { offsets, trunnion, lengths, mut notes, .. } = Inputs::control_of(&j)?;
         let mut tools = Vec::new();
         if let Some(stacks) = j.get("tool_stack").and_then(Value::as_object) {
             for (k, segs) in stacks {

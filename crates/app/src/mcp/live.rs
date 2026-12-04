@@ -41,8 +41,9 @@ pub enum GateKind {
     /// File writes (`save_project`, `export_tool_library`, `save_post_script`, `export_fixture_dxf` with `path`).
     FileWrite,
     /// File-path reads or arguments (`import_model`, `import_tool_library`, `set_tool_body`,
-    /// `set_lathe_tool_body`, `attach_tool_body_piece`, `import_dxf_fixture` with `path`,
-    /// or any tool call carrying a non-null `path` or `output` argument).
+    /// `set_lathe_tool_body`, `attach_tool_body_piece`, `check_machine` (its job, machine and
+    /// program files), `import_dxf_fixture` with `path`, or any tool call carrying a non-null
+    /// `path` or `output` argument).
     FilePathAccess,
 }
 
@@ -84,7 +85,8 @@ pub fn requires_approval(tool: &str, args: &Value) -> Option<GateKind> {
         | "import_tool_library"
         | "set_tool_body"
         | "set_lathe_tool_body"
-        | "attach_tool_body_piece" => Some(GateKind::FilePathAccess),
+        | "attach_tool_body_piece"
+        | "check_machine" => Some(GateKind::FilePathAccess),
         "import_dxf_fixture" if has_non_null_arg(args, "path") => Some(GateKind::FilePathAccess),
         "list_tool_components" | "get_tool_assembly" | "sync_tool_component" if has_non_null_arg(args, "library") => {
             Some(GateKind::FilePathAccess)
