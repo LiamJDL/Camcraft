@@ -151,10 +151,11 @@ pub fn scene_of(world: &World, machine: &Path, job: &Path, setup: Option<&str>) 
     let declared = match setup {
         Some(s) if setup::exists(world, s) => Some(s.to_owned()),
         Some(s) => return Err(format!("no setup '{s}'")),
-        None => {
-            let first = posting::program_ops(world).ok().and_then(|ops| ops.into_iter().next()).and_then(|(_, e)| model::operation_of(world, &e));
-            setup::effective(world, first.and_then(|op| op.setup).or_else(|| setup::active(world)).as_deref())
-        }
+        // The first operation's own setup (one that names none is the first setup's); with no program, the active one.
+        None => match posting::program_ops(world).ok().and_then(|ops| ops.into_iter().next()).and_then(|(_, e)| model::operation_of(world, &e)) {
+            Some(op) => setup::effective(world, op.setup.as_deref()),
+            None => setup::active(world),
+        },
     };
     inputs.tools = tools(world, &mut inputs)?;
     inputs.work = work(world, declared.as_deref())?;
