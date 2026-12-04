@@ -20,11 +20,12 @@
 //!   for raw grids and stocks without that retained geometry - and for
 //!   retained cuts the exact read cannot finish inside its budgets
 //!   ([`READ_BUDGET`], [`RAY_SPENT`]): a whole-model rough leaves
-//!   thousands of sweeps, and every column reads every one. Refused, the
-//!   app judged the next setup against the raw block, the whole rough
-//!   larger; the column hull is at most one cell larger. It holds what
-//!   the columns hold: a feather edge thinner than a cell, between two
-//!   cut column centres, is below the grid, as it is before the turn.
+//!   thousands of sweeps, and a sweep along the old tool axis reaches
+//!   most of the turned columns. Refused, the app judged the next setup
+//!   against the raw block, the whole rough larger; the column hull is at
+//!   most one cell larger. It holds what the columns hold: a feather edge
+//!   thinner than a cell, between two cut column centres, is below the
+//!   grid, as it is before the turn.
 //!
 //! - **Only the sixteen side-on quarter turns.** A rotation that is a
 //!   signed permutation of the axes and puts the old X or Y on the new

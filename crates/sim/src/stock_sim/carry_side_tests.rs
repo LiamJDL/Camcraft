@@ -106,8 +106,9 @@ fn past_the_read_budget_a_side_turn_takes_the_column_hull() {
     let mut over = body.clone();
     let h = std::sync::Arc::make_mut(over.dex.history.as_mut().expect("retained cuts"));
     let cuts = h.cuts.clone();
-    // The turned lattice is 40 x 20 columns: 800 x (cuts + 1) reads must pass 10 million.
-    while h.cuts.len() <= 20_000 {
+    // The turned lattice is 40 x 20 columns, and each cut reaches at most
+    // 640 of them through its tiles: 60,000 cuts pass the 10 million pairs.
+    while h.cuts.len() <= 60_000 {
         h.cuts.extend(cuts.iter().cloned());
     }
     assert_eq!(
@@ -134,8 +135,9 @@ fn past_the_read_budget_a_side_turn_takes_the_column_hull() {
 #[test]
 fn past_the_read_budget_a_turned_body_cuts_its_columns() {
     // Turned exactly, then one program whose sweeps pass the whole-lattice
-    // budget (40 x 20 columns x (cuts + 1) over 10 million): the columns
-    // take the cut instead of the read refusing the program.
+    // budget (each skim reaches 640 of the 40 x 20 columns through its
+    // tiles: 40,000 of them pass 10 million pairs): the columns take the
+    // cut instead of the read refusing the program.
     let turned = machined()
         .exact_side(&side())
         .expect("retained cuts")
@@ -147,7 +149,7 @@ fn past_the_read_budget_a_turned_body_cuts_its_columns() {
     let before = columns.volume();
     let mut stock = CarriedStock::Column(turned);
     // A 4 wide skim 1 deep across the turned top (new z 12).
-    let moves = vec![feed((-5.0, -5.0, 11.0), (25.0, -5.0, 11.0)); 13_000];
+    let moves = vec![feed((-5.0, -5.0, 11.0), (25.0, -5.0, 11.0)); 40_000];
     stock
         .simulate(&[SimOp {
             moves: &moves,
@@ -365,4 +367,121 @@ fn a_column_the_memory_clears_stays_air_when_the_part_is_turned_over() {
             }
         }
     }
+}
+
+/// The turn back from `side`: the old y onto the tool axis again.
+fn back() -> SideTurn {
+    SideTurn::from_matrix(
+        [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, -1.0, 0.0]],
+        [0.0; 3],
+    )
+    .expect("turn back")
+}
+
+fn cut_with(stock: &mut CarriedStock, moves: &[Move], radius: f64, ball: bool, cone: Option<f64>) {
+    stock
+        .simulate(&[SimOp {
+            moves,
+            radius,
+            ball,
+            cone,
+            corner: None,
+        }])
+        .expect("cut");
+}
+
+#[test]
+fn the_broad_phase_reads_what_every_cut_reads() {
+    // Every reach rule on the machined block: straight moves, an XY arc,
+    // an XZ arc, a ball and a cone. Turned side-on, each column the read
+    // wrote (each column testing only its tile's cuts) is the column read
+    // against every cut.
+    let mut stock = CarriedStock::Column(machined());
+    let xy = feed((16.0, 4.0, 7.0), (12.0, 8.0, 7.0)).with_arc(crate::geo2d::Point2::new(16.0, 8.0), false);
+    // A quarter of a vertical circle, down from z 9 to z 7 (a vertical
+    // arc never passes a z extreme inside its sweep).
+    let xz = feed((14.0, 2.0, 9.0), (16.0, 2.0, 7.0)).with_arc_in(
+        crate::geo2d::Point2::new(16.0, 9.0),
+        false,
+        crate::cl::ArcPlane::Xz,
+    );
+    cut_with(&mut stock, &[xy, xz], 1.0, false, None);
+    cut_with(&mut stock, &[feed((15.0, 10.0, 8.0), (19.0, 10.0, 6.0))], 1.5, true, None);
+    cut_with(&mut stock, &[feed((2.0, 10.0, 10.5), (2.0, 10.0, 7.0))], 1.0, false, Some(0.6));
+    let body = stock.into_body().expect("column body");
+    let exact = body
+        .exact_side(&side())
+        .expect("retained cuts")
+        .expect("inside the budgets");
+    let h = exact.dex.history.as_ref().expect("retained cuts");
+    let d = &exact.dex;
+    let mut culled = 0;
+    for iy in 0..d.ny {
+        for ix in 0..d.nx {
+            let (x, y) = (d.x0 + (ix as f64 + 0.5) * d.cell, d.y0 + (iy as f64 + 0.5) * d.cell);
+            culled += h
+                .cuts
+                .iter()
+                .filter(|c| {
+                    let b = c.reach();
+                    x < b[0] || x > b[1] || y < b[2] || y > b[3]
+                })
+                .count();
+            let all = h.spans(x, y).expect("every cut");
+            let k = ix + iy * d.nx;
+            match (all.first(), all.last()) {
+                (Some(f), Some(t)) => {
+                    assert_eq!(exact.floor_at(k), f.0, "floor at ({x}, {y})");
+                    assert_eq!(d.top_at(k), t.1, "top at ({x}, {y})");
+                }
+                _ => assert!(exact.empty_at(k), "({x}, {y}) is air against every cut"),
+            }
+        }
+    }
+    assert!(culled > 0, "no cut was ever skipped: the broad phase was not tested");
+}
+
+#[test]
+fn a_hole_across_the_turn_comes_back_past_the_old_budget() {
+    // A 20 x 12 x 10 block on a 0.1 lattice: 600 face passes over its top,
+    // then a 2 mm drill at (10, 6) to z 3. Turned side-on, the read has
+    // 200 x 100 columns: every column against every cut is over ten
+    // million, and the column hull filled the hole, which runs across the
+    // new tool axis. Each column reading only its tile's cuts, the read
+    // stays exact and the cuts ride on: turned back, the hole is open to
+    // its floor.
+    let mut stock = CarriedStock::Column(Body::on_floor(
+        Dexel::block(0.0, 0.0, 20.0, 12.0, 10.0, 0.1).expect("block"),
+        0.0,
+    ));
+    let passes: Vec<Move> = (0..600)
+        .map(|i| {
+            let y = f64::from(i % 60) * 0.2;
+            feed((-5.0, y, 9.9), (25.0, y, 9.9))
+        })
+        .collect();
+    cut_with(&mut stock, &passes, 1.0, false, None);
+    let drill = Move::new(
+        MoveKind::Plunge,
+        Point3::new(10.0, 6.0, 12.0),
+        Point3::new(10.0, 6.0, 3.0),
+        Some(100.0),
+    );
+    cut_with(&mut stock, &[drill], 1.0, false, None);
+    let body = stock.into_body().expect("column body");
+    let cuts = body.dex.history.as_ref().expect("retained cuts").cuts.len();
+    let turned = body
+        .exact_side(&side())
+        .expect("retained cuts")
+        .expect("inside the budget");
+    assert!(
+        turned.dex.nx * turned.dex.ny * (cuts + 1) > 10_000_000,
+        "{} x {} columns and {cuts} cuts were inside the old budget",
+        turned.dex.nx,
+        turned.dex.ny
+    );
+    let back = turned.carry_side(&back()).expect("turned back");
+    let d = &back.dex;
+    let k = ((10.05 - d.x0) / d.cell) as usize + ((6.05 - d.y0) / d.cell) as usize * d.nx;
+    assert!((d.top_at(k) - 3.0).abs() < 1e-6, "the hole stands at {}", d.top_at(k));
 }

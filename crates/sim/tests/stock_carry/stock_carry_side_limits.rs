@@ -27,8 +27,9 @@ fn cut(stock: &mut CarriedStock, moves: &[Move]) {
         .expect("valid cuts outside stock");
 }
 
-/// A `size` cube on the floor, cut `n` times well outside it (the cuts
-/// are retained, the stock is untouched), carried side-on.
+/// A `size` cube on the floor, cut `n` times well clear of it along the
+/// new tool axis, across every turned column (the cuts are retained and
+/// read on every column, the stock is untouched), carried side-on.
 fn outside_cuts_then_side(size: f64, n: usize) -> Body {
     let mut stock = CarriedStock::Column(Body::on_floor(
         Dexel::block(0.0, 0.0, size, size, size, 1.0).expect("block"),
@@ -36,8 +37,8 @@ fn outside_cuts_then_side(size: f64, n: usize) -> Body {
     ));
     let outside = Move::new(
         MoveKind::Feed,
-        Point3::new(size + 100.0, size + 100.0, 0.0),
-        Point3::new(size + 101.0, size + 100.0, 0.0),
+        Point3::new(0.0, size + 100.0, 0.0),
+        Point3::new(size, size + 100.0, 0.0),
         Some(300.0),
     );
     cut(&mut stock, &vec![outside; n]);
