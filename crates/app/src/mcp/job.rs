@@ -398,7 +398,8 @@ pub(super) fn finding(op: &str, w: &Warning) -> Value {
 pub(super) fn verify(env: &mut Env, a: &Map<String, Value>) -> Result<Value, String> {
     let name = super::tools::opt_str(a, "name")?;
     let args = name.map(|n| vec![json!(n)]).unwrap_or_default();
-    let mut report = api::v_verify(env, args)?;
+    let left = super::compact::flag(a, "left")?;
+    let mut report = api::verify_with(env, args, left)?;
     let scope: Vec<String> = report["operations"]
         .as_array()
         .map(|ops| ops.iter().filter_map(|o| o["key"].as_str().map(str::to_owned)).collect())
