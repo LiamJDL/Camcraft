@@ -131,10 +131,10 @@ fn workholding_view(env: &Env) -> Vec<Value> {
         .iter()
         .map(|s| {
             let d = s.as_deref();
-            let fixtures: Vec<Value> = fixture::tagged(w, d)
+            let fixtures: Vec<Value> = fixture::hold(w, d)
                 .iter()
                 .map(|(n, e)| {
-                    let b = model::entity_world_aabb(w, e);
+                    let b = fixture::world_aabb_in(w, e, d);
                     json!({
                         "name": n,
                         "fixed": fixture::def_of(w, e).is_some_and(|f| f.fixed),
