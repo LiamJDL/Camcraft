@@ -38,8 +38,8 @@ pub type Rot = [[f64; 3]; 3];
 /// Signed heights on the display lattice, metal below zero.
 type Field = Vec<f32>;
 
-/// A mesh for the moment asked: run, cuts, the fraction's bits.
-type Meshed = (usize, usize, u64, Result<Vec<Tri>, String>);
+/// A mesh for the moment asked: run, cuts, the fraction's bits, and the mesh as the caller's `finish` made it.
+type Meshed<T> = (usize, usize, u64, Result<T, String>);
 
 fn dot(a: V, b: V) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
@@ -332,8 +332,9 @@ pub fn cut_to(plan: &Plan, run: usize, k: usize) -> Result<Vec<Tri>, String> {
     Ok(plan.surface(&f))
 }
 
-/// The stock thread: every run cut whole once, then the newest moment asked for, on the metal the runs before it left.
-fn serve(plan: &Plan, asks: &Receiver<(usize, usize, f64)>, done: &Sender<Meshed>) {
+/// The stock thread: every run cut whole once, then the newest moment asked for, on the metal the runs before it left,
+/// each mesh handed through `finish`.
+fn serve<T>(plan: &Plan, asks: &Receiver<(usize, usize, f64)>, done: &Sender<Meshed<T>>, finish: &dyn Fn(Vec<Tri>) -> T) {
     let fulls = match plan.fulls(plan.runs.len() - 1) {
         Ok(f) => f,
         Err(e) => {
@@ -370,25 +371,27 @@ fn serve(plan: &Plan, asks: &Receiver<(usize, usize, f64)>, done: &Sender<Meshed
             cur = Some((r, k, d));
             Ok(plan.surface(&f))
         };
-        if done.send((r, k, frac.to_bits(), mesh())).is_err() {
+        if done.send((r, k, frac.to_bits(), mesh().map(finish))).is_err() {
             return;
         }
     }
 }
 
 /// The stock thread, live: ask for a moment, take the newest mesh when it is ready.
-pub struct Live {
+pub struct Live<T = Vec<Tri>> {
     asks: Sender<(usize, usize, f64)>,
-    meshes: Receiver<Meshed>,
+    meshes: Receiver<Meshed<T>>,
     asked: (usize, usize, u64),
     shown: (usize, usize, u64),
 }
 
-impl Live {
-    pub fn start(plan: Arc<Plan>) -> Result<Live, String> {
+impl<T: Send + 'static> Live<T> {
+    /// The thread started on `plan`; each mesh it makes, in the platter's frame, comes back as `finish` makes it (on
+    /// the thread, so the work it does costs the caller nothing).
+    pub fn start(plan: Arc<Plan>, finish: impl Fn(Vec<Tri>) -> T + Send + 'static) -> Result<Live<T>, String> {
         let (asks, rx) = channel();
         let (done, meshes) = channel();
-        std::thread::Builder::new().name("stock".into()).spawn(move || serve(&plan, &rx, &done)).map_err(|e| format!("stock: {e}"))?;
+        std::thread::Builder::new().name("stock".into()).spawn(move || serve(&plan, &rx, &done, &finish)).map_err(|e| format!("stock: {e}"))?;
         Ok(Live { asks, meshes, asked: (usize::MAX, 0, 0), shown: (usize::MAX, 0, 0) })
     }
 
@@ -401,8 +404,8 @@ impl Live {
         }
     }
 
-    /// The newest mesh, in the platter's frame, if one is ready; a failure by name.
-    pub fn poll(&mut self) -> Option<Result<Vec<Tri>, String>> {
+    /// The newest mesh, as `finish` made it, if one is ready; a failure by name.
+    pub fn poll(&mut self) -> Option<Result<T, String>> {
         let mut last = None;
         while let Ok((r, k, f, m)) = self.meshes.try_recv() {
             self.shown = (r, k, f);

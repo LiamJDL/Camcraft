@@ -438,7 +438,7 @@ pub fn run(play: Play, title: &str) -> Result<(), String> {
             let rs = cc.wgpu_render_state.clone().ok_or("no wgpu render state")?;
             let trace = play.trace();
             let gpu = Gpu::new(rs.device.clone(), rs.queue.clone(), &play.scene, &trace);
-            let live = play.stock.clone().map(stock::Live::start).transpose()?;
+            let live = play.stock.clone().map(|p| stock::Live::start(p, |m| m)).transpose()?;
             let snap = std::env::var("CAMCRAFT_MACHINE_SNAP").ok();
             let cam = play.home();
             Ok(Box::new(App { play, gpu, renderer: rs.renderer.clone(), tex: None, cam, t: 0.0, playing: false, speed: 20.0, error: None, snap, frames: 0, live, began: std::time::Instant::now() }))
