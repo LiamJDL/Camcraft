@@ -496,6 +496,12 @@ pub struct ToolAssembly(pub Vec<AssemblyLink>);
 /// a later change of that setup's alignment carry into this one. `None`,
 /// the default and every file before v56, links nothing. Written only by
 /// `SetSetupRelative` and the project loader.
+/// `holds_on` names the setup whose hardware holds this setup's part
+/// ([`crate::setup_hold`]): the machine turns the part - a trunnion
+/// position, a rotary index - and nobody re-clamps it, so that setup's
+/// fixtures are posed into this one. `None`, the default and every
+/// earlier file, holds the part on the setup's own fixtures. Written
+/// only by `SetSetupHoldsOn` and the project loader.
 /// `stock_source` (#320) is where the setup's stock comes from: its own,
 /// or what the setup before it leaves. `None`, the default and every
 /// file before v57, reads as #317's implicit rule
@@ -547,6 +553,7 @@ pub struct SetupDef {
     pub post: Option<PostRef>,
     pub relative_to: Option<String>,
     pub stock_source: Option<crate::setup_stock::StockSource>,
+    pub holds_on: Option<String>,
     pub post_options: Option<PostOptions>,
     pub post_properties: Option<PostScriptOptions>,
     pub nose_to_axis: Option<f64>,
@@ -950,11 +957,16 @@ pub enum BetweenSetups {
     Continue,
     /// One file per setup, each a whole program of its own.
     FilePerSetup,
+    /// One file per hold (#5437): the setups that stand on one hold (a
+    /// part the trunnion turns, nobody re-clamping it) run straight on in
+    /// one file; each new hold starts the next file, the files numbered on
+    /// from the document's program number in the order they run.
+    FilePerHold,
 }
 
 impl BetweenSetups {
     /// Every choice, in the order the post page lists them.
-    pub const ALL: [BetweenSetups; 4] = [Self::Pause, Self::OptionalStop, Self::Continue, Self::FilePerSetup];
+    pub const ALL: [BetweenSetups; 5] = [Self::Pause, Self::OptionalStop, Self::Continue, Self::FilePerSetup, Self::FilePerHold];
 
     /// The project file's and MCP's word.
     #[must_use]
@@ -964,6 +976,7 @@ impl BetweenSetups {
             Self::OptionalStop => "optional-stop",
             Self::Continue => "continue",
             Self::FilePerSetup => "file-per-setup",
+            Self::FilePerHold => "file-per-hold",
         }
     }
 
@@ -981,6 +994,7 @@ impl BetweenSetups {
             Self::OptionalStop => "Optional stop (M1)",
             Self::Continue => "Run straight on",
             Self::FilePerSetup => "One file per setup",
+            Self::FilePerHold => "One file per hold",
         }
     }
 }

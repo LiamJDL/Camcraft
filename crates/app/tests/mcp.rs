@@ -64,6 +64,9 @@ mod post_tools;
 // #3631: a 2D Pocket tool that no position fits, warned at edit time.
 #[path = "mcp/pocket_tool_fit.rs"]
 mod pocket_tool_fit;
+// #5436: get_fixture_findings with meshes, the hold a setup stands on.
+#[path = "mcp/held_workholding.rs"]
+mod held_workholding;
 // #3915: import_model's `changes` when it updates a model.
 #[path = "mcp/reimport_changes.rs"]
 mod reimport_changes;

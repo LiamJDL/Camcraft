@@ -257,10 +257,10 @@ pub fn struck_by(world: &World, op_name: &str) -> Option<Struck> {
             covered.extend(mine);
         }
     };
-    for (name, entity) in fixture::tagged(world, ctx) {
-        let Some(b) = model::entity_world_aabb(world, &entity) else { continue };
+    for (name, entity) in fixture::hold(world, ctx) {
+        let Some(b) = fixture::world_aabb_in(world, &entity, ctx) else { continue };
         let b = FixtureBox { min: b.min, max: b.max };
-        let mesh = model::world_facets(world, &entity).map(|tris| MeshedFixture::new(name.clone(), b, tris.into()));
+        let mesh = fixture::world_facets_in(world, &entity, ctx).map(|tris| MeshedFixture::new(name.clone(), b, tris.into()));
         let fixed = fixture::def_of(world, &entity).is_some_and(|d| d.fixed);
         judge(name, b, fixed, mesh.as_ref());
     }

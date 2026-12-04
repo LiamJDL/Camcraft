@@ -64,8 +64,8 @@ use flecs_ecs::prelude::{Entity, World};
 pub use camcraft_sim::fixture::*;
 pub use camcraft_sim::fixture_mesh::MeshedFixture;
 
-use crate::geometry::Point3;
-use crate::schema::FixtureDef;
+use crate::geometry::{Aabb, Point3, Triangle, transform_point};
+use crate::schema::{FixtureDef, Location};
 use crate::{machine, model, setup};
 
 /// The marker component of a fixture entity, if it wears one.
@@ -89,20 +89,36 @@ pub(crate) fn profile_collision_chord_error(world: &World, entity: &Entity) -> f
 }
 
 /// Every tagged model sharing `declared`'s EFFECTIVE setup (the
-/// implicit-setup law resolves both sides), name-sorted - THE entity
-/// list of stage B: boxes, digests, lists and the fixtures page all
-/// walk this, so they can never disagree about who is a fixture.
+/// implicit-setup law resolves both sides), name-sorted - the steel the
+/// setup OWNS: lists and the fixtures page walk this. The boxes and
+/// every check walk [`hold`], which is this plus the hardware the part
+/// is held on, so they can never disagree about who is a fixture.
 #[must_use]
 pub fn tagged(world: &World, declared: Option<&str>) -> Vec<(String, Entity)> {
-    let want = setup::effective(world, declared);
+    bound_to(world, &[setup::effective(world, declared)])
+}
+
+/// Every fixture standing in the `declared` setup context: its own
+/// [`tagged`] steel and, when it holds the part on another setup's
+/// hardware (`holds_on`), the steel of every setup along that chain to
+/// its root - name-sorted. The checks
+/// walk this, reading each through [`pose_in`]; the fixtures pages list
+/// [`tagged`], the steel the setup owns.
+#[must_use]
+pub fn hold(world: &World, declared: Option<&str>) -> Vec<(String, Entity)> {
+    let setups: Vec<Option<String>> = match setup::effective(world, declared) {
+        Some(here) => crate::setup_hold::chain(world, &here).into_iter().map(Some).collect(),
+        None => vec![None],
+    };
+    bound_to(world, &setups)
+}
+
+fn bound_to(world: &World, setups: &[Option<String>]) -> Vec<(String, Entity)> {
     model::named_entities(world)
         .into_iter()
         .filter(|(_, e)| {
             model::is_fixture(world, e)
-                && setup::effective(
-                    world,
-                    def_of(world, e).and_then(|d| d.setup).as_deref(),
-                ) == want
+                && setups.contains(&setup::effective(world, def_of(world, e).and_then(|d| d.setup).as_deref()))
         })
         // A tagged entity that is also setup furniture (a hand-corrupted
         // document) is not workholding steel - it is someone's stock.
@@ -158,9 +174,9 @@ pub fn boxes_for(world: &World, declared: Option<&str>) -> Vec<FixtureBox> {
 /// The link planner (#339 slice 5) names the steel a link cannot clear.
 #[must_use]
 pub fn named_boxes_for(world: &World, declared: Option<&str>) -> Vec<(String, FixtureBox)> {
-    let mut out: Vec<(String, FixtureBox)> = tagged(world, declared)
+    let mut out: Vec<(String, FixtureBox)> = hold(world, declared)
         .into_iter()
-        .filter_map(|(name, e)| steel_box(world, &e).map(|b| (name, b)))
+        .filter_map(|(name, e)| steel_box(world, &e, declared).map(|b| (name, b)))
         .collect();
     out.extend(table_box(world, declared).map(|b| (MACHINE_TABLE.to_string(), b)));
     out
@@ -170,8 +186,8 @@ pub fn named_boxes_for(world: &World, declared: Option<&str>) -> Vec<(String, Fi
 /// side by its chord error when it was imported coarser than the STEP
 /// importer promises (#864). The mesh's vertices lie on the true steel,
 /// so a curved face can stand that far outside the box of its facets.
-fn steel_box(world: &World, e: &Entity) -> Option<FixtureBox> {
-    let b = model::entity_world_aabb(world, e)?;
+fn steel_box(world: &World, e: &Entity, declared: Option<&str>) -> Option<FixtureBox> {
+    let b = world_aabb_in(world, e, declared)?;
     // Profile facets are also chords of the intended curved solid. Grow the
     // broad phase, and never let those facets acquit the resulting box hit.
     let profile_error = profile_collision_chord_error(world, e);
@@ -210,8 +226,8 @@ pub(crate) fn for_each_workholding_box(
     declared: Option<&str>,
     mut visit: impl FnMut(&str, FixtureBox, bool),
 ) {
-    for (name, e) in tagged(world, declared) {
-        let Some(b) = steel_box(world, &e) else { continue };
+    for (name, e) in hold(world, declared) {
+        let Some(b) = steel_box(world, &e, declared) else { continue };
         visit(&name, b, def_of(world, &e).is_some_and(|d| d.fixed));
     }
     if let Some(table) = table_box(world, declared) {
@@ -224,7 +240,49 @@ pub(crate) fn for_each_workholding_box(
 /// box law passes over, so a law that must not pass it silently names it.
 #[must_use]
 pub fn unreadable_for(world: &World, declared: Option<&str>) -> Vec<String> {
-    tagged(world, declared).into_iter().filter(|(_, e)| steel_box(world, e).is_none()).map(|(n, _)| n).collect()
+    hold(world, declared).into_iter().filter(|(_, e)| steel_box(world, e, declared).is_none()).map(|(n, _)| n).collect()
+}
+
+/// Where a fixture of [`hold`] stands in the `declared` setup's frame:
+/// `Ok(None)` its own pose - the setup's own steel, or `fixed` steel,
+/// which stays in the machine frame; `Ok(Some(t))` the hardware the part
+/// is held on, turned with the part by `t`
+/// ([`crate::setup_relative::transform_between`]); `Err` when that turn
+/// cannot be read - the steel is then unreadable, never left unturned.
+/// The setup a fixture is fitted in, when that is not `declared`'s own:
+/// it is the hold the setup stands on (#5436). `None` for its own steel.
+#[must_use]
+pub fn held_from(world: &World, e: &Entity, declared: Option<&str>) -> Option<String> {
+    let own = setup::effective(world, def_of(world, e).and_then(|d| d.setup).as_deref());
+    own.filter(|o| setup::effective(world, declared).as_deref() != Some(o.as_str()))
+}
+
+pub fn pose_in(world: &World, e: &Entity, declared: Option<&str>) -> Result<Option<Location>, String> {
+    let def = def_of(world, e);
+    if def.as_ref().is_some_and(|d| d.fixed) {
+        return Ok(None);
+    }
+    match (setup::effective(world, def.and_then(|d| d.setup).as_deref()), setup::effective(world, declared)) {
+        (Some(own), Some(here)) if own != here => crate::setup_relative::transform_between(world, &own, &here).map(Some),
+        _ => Ok(None),
+    }
+}
+
+/// A fixture's world facets as it stands in `declared` ([`pose_in`]);
+/// `None` with no facets or a turn that cannot be read.
+#[must_use]
+pub fn world_facets_in(world: &World, e: &Entity, declared: Option<&str>) -> Option<Vec<Triangle>> {
+    let tris = model::world_facets(world, e)?;
+    let Some(t) = pose_in(world, e, declared).ok()? else { return Some(tris) };
+    let at = |p: Point3| transform_point(p, t.pos, t.rot);
+    Some(tris.iter().map(|tr| Triangle::new(at(tr.a), at(tr.b), at(tr.c))).collect())
+}
+
+/// The bounds of [`world_facets_in`]: [`model::entity_world_aabb`] for
+/// steel in its own pose.
+#[must_use]
+pub fn world_aabb_in(world: &World, e: &Entity, declared: Option<&str>) -> Option<Aabb> {
+    crate::setup_align::bounds(world_facets_in(world, e, declared)?.iter().flat_map(|t| [t.a, t.b, t.c]))
 }
 
 /// Every tagged model's world mesh, paired with the very box
@@ -233,15 +291,15 @@ pub fn unreadable_for(world: &World, declared: Option<&str>) -> Vec<String> {
 /// ([`camcraft_sim::fixture_mesh::MeshedFixture::mesh`]).
 #[must_use]
 pub fn meshes_for(world: &World, declared: Option<&str>) -> Vec<MeshedFixture> {
-    tagged(world, declared)
+    hold(world, declared)
         .into_iter()
         // #864: a fixture imported coarser than promised is judged by its
         // (grown) box alone - its mesh is never trusted to acquit a hit.
         .filter(|(_, e)| crate::model_fidelity::chord_of(world, e).is_none())
         .filter(|(_, e)| profile_collision_chord_error(world, e) == 0.0)
         .filter_map(|(name, e)| {
-            let b = model::entity_world_aabb(world, &e)?;
-            let tris = model::world_facets(world, &e)?;
+            let tris = world_facets_in(world, &e, declared)?;
+            let b = crate::setup_align::bounds(tris.iter().flat_map(|t| [t.a, t.b, t.c]))?;
             Some(MeshedFixture::new(name, FixtureBox { min: b.min, max: b.max }, tris.into()))
         })
         .collect()

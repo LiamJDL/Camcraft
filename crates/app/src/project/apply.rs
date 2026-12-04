@@ -1082,6 +1082,7 @@ pub(super) fn check_and_apply(world: &World, mut file: ProjectFile) -> Result<Ve
                     post: sdto.post.as_ref().map(SetupPostDto::to_ref),
                     relative_to: sdto.relative_to.clone(),
                     stock_source,
+                    holds_on: sdto.holds_on.clone(),
                     post_options,
                     post_properties,
                     // #821: absent in every earlier file - states none.

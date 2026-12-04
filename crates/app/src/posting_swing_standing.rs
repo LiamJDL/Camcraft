@@ -189,7 +189,8 @@ pub(super) fn standing_problems(world: &World) -> Standing {
             )),
             Some(_) => {}
         }
-        for (fname, fe) in fixture::tagged(world, op.setup.as_deref()) {
+        // Fixed steel is never turned with the part: its own facets stand.
+        for (fname, fe) in fixture::hold(world, op.setup.as_deref()) {
             if !fixture::def_of(world, &fe).is_some_and(|d| d.fixed) {
                 continue; // it turns with the work: part of the sweep
             }

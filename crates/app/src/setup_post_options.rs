@@ -282,22 +282,31 @@ fn script_disagreement_problem(
     want: &PostOptions,
     here: &str,
 ) -> Option<String> {
+    // Each file posts its own options: one per setup, or per hold (#5437),
+    // where a hold's file posts with its first setup's.
     if want.per_op || want.between_setups == BetweenSetups::FilePerSetup {
         return None;
     }
-    let active_post = setup_mount::post_of(world, Some(active));
+    let (first, whom) = if want.between_setups == BetweenSetups::FilePerHold {
+        let first = crate::posting::file_runs(world).into_iter().find(|r| r.iter().any(|s| s == here))?.first()?.clone();
+        let whom = format!("setup '{first}', whose options its hold's file posts with");
+        (first, whom)
+    } else {
+        (active.to_owned(), format!("the active setup '{active}'"))
+    };
+    let first_post = setup_mount::post_of(world, Some(&first));
     let here_post = setup_mount::post_of(world, Some(here));
-    if post_key(&active_post) != post_key(&here_post) {
+    if post_key(&first_post) != post_key(&here_post) {
         return None;
     }
-    let active_map = script_for_post(world, Some(active), &active_post);
+    let first_map = script_for_post(world, Some(&first), &first_post);
     let here_map = script_for_post(world, Some(here), &here_post);
-    let differ = differing_script_keys(&active_post, &active_map, &here_map);
+    let differ = differing_script_keys(&first_post, &first_map, &here_map);
     if differ.is_empty() {
         return None;
     }
     Some(format!(
-        "setup '{here}' posts with other post script options ({}) than the active setup '{active}' - post the setups one at a time",
+        "setup '{here}' posts with other post script options ({}) than {whom} - post the setups one at a time",
         differ.join(", ")
     ))
 }

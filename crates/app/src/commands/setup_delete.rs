@@ -57,6 +57,11 @@ impl DeleteSetup {
                 "'{child}' is placed relative to '{name}' - unlink it first"
             )));
         }
+        if let Some(child) = crate::setup_hold::held_on(world, name).first() {
+            return Err(CommandError::Invalid(format!(
+                "'{child}' holds the part on '{name}' - change its hold first"
+            )));
+        }
         let owned = |n: &str| {
             n != STOCK_NAME
                 && !LEGACY_WCS_NAMES.contains(&n)

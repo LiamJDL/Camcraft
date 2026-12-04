@@ -223,14 +223,25 @@ pub(super) fn render_fixtures(world: &World, ctx: Option<&str>, out: &mut String
 /// the operator reads exactly the assumption the collision verdict
 /// stood on, never a guess at it.
 fn fixture_lines(world: &World, setup: Option<&str>) -> Vec<String> {
-    let mut out: Vec<String> = fixture::tagged(world, setup)
+    let here = setup::effective(world, setup);
+    let mut out: Vec<String> = fixture::hold(world, setup)
         .into_iter()
         .filter_map(|(name, entity)| {
-            let loc = model::transform_of(world, &entity)?;
-            let box_ = model::entity_world_aabb(world, &entity)?;
-            let fixed = fixture::def_of(world, &entity).is_some_and(|d| d.fixed);
+            let mut loc = model::transform_of(world, &entity)?;
+            if let Ok(Some(t)) = fixture::pose_in(world, &entity, setup) {
+                loc = crate::setup_align::compose(t, loc);
+            }
+            let box_ = fixture::world_aabb_in(world, &entity, setup)?;
+            let def = fixture::def_of(world, &entity);
+            let fixed = def.as_ref().is_some_and(|d| d.fixed);
+            // Steel of the setup the part is held on is fitted there, once.
+            let own = setup::effective(world, def.and_then(|d| d.setup).as_deref());
+            let fitted = match own.as_deref() {
+                Some(s) if own != here => format!("  (fitted in setup {s})"),
+                _ => String::new(),
+            };
             Some(format!(
-                "{name}  at X {}  Y {}  Z {}  footprint {} x {}  {}",
+                "{name}  at X {}  Y {}  Z {}  footprint {} x {}  {}{fitted}",
                 mm(loc.pos.x),
                 mm(loc.pos.y),
                 mm(loc.pos.z),

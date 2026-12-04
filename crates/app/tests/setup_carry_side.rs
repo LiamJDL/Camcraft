@@ -124,7 +124,8 @@ fn the_verdict_says_the_stock_was_turned_side_on() {
     let clause = camcraft_app::posting::sim_clause(&world);
     assert_eq!(clause.problem, None);
     let line = clause.not_judged.expect("the note");
-    assert!(line.starts_with("note: the stock carried from setup 'Setup1' into setup 'Setup2' is turned side-on"), "{line}");
+    let want = "note: the stock carried from setup 'Setup1' into setup 'Setup2' is turned X -90°, Y 0°, Z 0° and read again";
+    assert!(line.starts_with(want), "{line}");
     assert!(line.contains("never inside it"), "{line}");
     // A flip keeps the tool axis: no note.
     let flip = |w: &World| AlignPartToSetup::preset(w, "Setup2", AlignPreset::FlipX).expect("flip");

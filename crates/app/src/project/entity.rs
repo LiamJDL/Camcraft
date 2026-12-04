@@ -305,6 +305,10 @@ pub struct SetupDto {
     /// picked - is #317's implicit rule.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stock_source: Option<String>,
+    /// The setup whose hardware holds this setup's part (`holds_on`).
+    /// Absent - every older file, and a setup held on its own fixtures.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub holds_on: Option<String>,
     /// #389: the setup's own post options, additive (no version step).
     /// Absent follows the document's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
