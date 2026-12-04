@@ -28,6 +28,12 @@
 //! - **Leftover is material outside the part**, the part read as a solid
 //!   per voxel column (ray parity). A column whose crossings do not pair
 //!   is unjudged: counted, never leftover.
+//! - **A stock is its own mesh where it has one.** A voxel stands in it
+//!   by the mesh's ray parity on the reading's grid, as the part is read:
+//!   a body's columns are read at their centres and stand up to a cell
+//!   beside the mesh, which read as metal along every face the program
+//!   leaves as the stock came. A column whose crossings do not pair is
+//!   judged on the body.
 //! - **A piece is one face-connected run of leftover voxels.** One that
 //!   shares a face with the part (or with an unjudged column, where a
 //!   face of the part lies on the ray) is metal left standing; it is
@@ -90,6 +96,15 @@ impl Rigid {
             r[2][0] * p.x + r[2][1] * p.y + r[2][2] * p.z + t[2],
         )
     }
+
+    /// The map back: `r` is a rotation, so its inverse is its transpose.
+    #[must_use]
+    pub fn inverse(&self) -> Rigid {
+        let (r, t) = (&self.r, &self.t);
+        let rt = [[r[0][0], r[1][0], r[2][0]], [r[0][1], r[1][1], r[2][1]], [r[0][2], r[1][2], r[2][2]]];
+        let back = |i: usize| -(rt[i][0] * t[0] + rt[i][1] * t[1] + rt[i][2] * t[2]);
+        Rigid { r: rt, t: [back(0), back(1), back(2)] }
+    }
 }
 
 /// One setup's swept envelope. `low` is a column grid in the setup's
@@ -126,6 +141,10 @@ impl Envelope {
 pub struct Within<'a> {
     pub body: &'a Body,
     pub to_setup: Rigid,
+    /// The stock's own facets in the body's frame (empty: the body
+    /// alone). The body's columns are read at their centres and stand up
+    /// to a cell beside the mesh.
+    pub facets: &'a [Triangle],
 }
 
 impl Within<'_> {
@@ -274,8 +293,20 @@ fn read_grid(input: &LeftInput, min: Point3, max: Point3, edge: f64, cell: f64, 
             Envelope::cut(s.to_setup, lo, hi, cell, s.ops)
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let (part, open) = part_solid(&g, input.part);
-    let rest = leftover(&g, &part, &open, input.within, &envs);
+    let (part, open) = mesh_solid(&g, input.part);
+    let stocks: Vec<Option<(Bits, Vec<bool>)>> = input
+        .within
+        .iter()
+        .map(|w| {
+            (!w.facets.is_empty()).then(|| {
+                let back = w.to_setup.inverse();
+                let f: Vec<Triangle> =
+                    w.facets.iter().map(|t| Triangle { a: back.apply(t.a), b: back.apply(t.b), c: back.apply(t.c) }).collect();
+                mesh_solid(&g, &f)
+            })
+        })
+        .collect();
+    let rest = leftover(&g, &part, &open, input.within, &stocks, &envs);
     // The path measure is at most half a voxel over the facet measure,
     // so a piece it passes over never reaches past `floor`.
     let (touching, freed) = pieces(&g, &rest, &part, &open, floor - g.h / 2.0);
@@ -395,10 +426,10 @@ impl Bits {
     }
 }
 
-/// The part's solid on the grid, and the columns whose crossings do not
-/// pair. Facets are binned row by row, so one row's claims are held at
+/// A closed mesh's solid on the grid (the part's, or a stock's), and the
+/// columns whose crossings do not pair. Facets are binned row by row, so one row's claims are held at
 /// a time.
-fn part_solid(g: &Grid, facets: &[Triangle]) -> (Bits, Vec<bool>) {
+fn mesh_solid(g: &Grid, facets: &[Triangle]) -> (Bits, Vec<bool>) {
     let mut part = Bits::new(g.len());
     let mut open = vec![false; g.nx * g.ny];
     let idx = |lo: f64, hi: f64, o: f64, n: usize| -> Option<(usize, usize)> {
@@ -465,10 +496,11 @@ fn part_solid(g: &Grid, facets: &[Triangle]) -> (Bits, Vec<bool>) {
     (part, open)
 }
 
-/// The material outside the part: in every `within` body, under every
-/// envelope, in a judged column. Split across threads by word, so the
-/// bits are the same whatever the split.
-fn leftover(g: &Grid, part: &Bits, open: &[bool], within: &[Within], envs: &[Envelope]) -> Bits {
+/// The material outside the part: in every `within` body (on its mesh's
+/// solid, `stocks`, where it has one), under every envelope, in a judged
+/// column. Split across threads by word, so the bits are the same
+/// whatever the split.
+fn leftover(g: &Grid, part: &Bits, open: &[bool], within: &[Within], stocks: &[Option<(Bits, Vec<bool>)>], envs: &[Envelope]) -> Bits {
     let n = g.len();
     let mut rest = Bits::new(n);
     let threads = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get).max(1);
@@ -485,11 +517,16 @@ fn leftover(g: &Grid, part: &Bits, open: &[bool], within: &[Within], envs: &[Env
                             break;
                         }
                         let (i, j, k) = g.ijk(v);
-                        if part.get(v) || open[i + j * g.nx] {
+                        let col = i + j * g.nx;
+                        if part.get(v) || open[col] {
                             continue;
                         }
                         let p = g.centre(i, j, k);
-                        if within.iter().all(|h| h.holds(p)) && envs.iter().all(|e| e.keeps(p)) {
+                        let in_stock = within.iter().zip(stocks).all(|(h, s)| match s {
+                            Some((solid, unpaired)) if !unpaired[col] => solid.get(v),
+                            _ => h.holds(p),
+                        });
+                        if in_stock && envs.iter().all(|e| e.keeps(p)) {
                             bits |= 1 << b;
                         }
                     }
