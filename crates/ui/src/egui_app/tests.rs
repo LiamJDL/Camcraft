@@ -121,6 +121,8 @@ mod transport_precalc;
 // #4266: the sim playback's work turn as the scene draws it.
 mod sim_work_turn;
 mod sim_turn_shots;
+mod machine_sim_shots;
+mod machine_sim_cache;
 mod sim_op_steps;
 mod page_layout;
 mod page_layout_windows;

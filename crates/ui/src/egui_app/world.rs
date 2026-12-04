@@ -222,7 +222,8 @@ fn collect_parts(state: &State) -> (Vec<GpuPart>, Vec<ModelSrc>) {
     // #339 slice 4: the fixtures the selected op's warnings strike are
     // tinted (display only - the classes ride the vertex, nothing else).
     let models = crate::frame_cost::span("scene/parts.models");
-    let struck = state.fixture_highlight();
+    let mut struck = state.fixture_highlight();
+    struck.extend(crate::machine_sim::struck(state));
     // #4266: the playhead's work turn - ONE display transform for every
     // work-side scene element (`crate::work_turn::play_view`). The
     // membership rule (`work_turn::turns_with_work`) keeps fixed steel
@@ -258,17 +259,28 @@ fn collect_parts(state: &State) -> (Vec<GpuPart>, Vec<ModelSrc>) {
         })
         .collect();
     drop(models);
+    // The machine in Simulate: after the document's models, before the tool.
+    parts.extend(crate::machine_sim::parts(state));
     parts.extend(crate::frame_cost::time("scene/parts.sim_body", || sim_body_part(state)));
     let stock = crate::frame_cost::span("scene/parts.stock");
     if !state.active_stock_hidden() {
-        match (&state.program_sim, crate::machined::mesh(state)) {
+        match (crate::machine_sim::stock(state).and_then(|(s, _)| s), &state.program_sim, crate::machined::mesh(state)) {
+            // The machine in Simulate cuts its own stock as it plays, every setup on the one platter (the field view
+            // draws one setup's), in the document's frame and judged facet by facet: it rides the work's turn.
+            (Some(s), _, _) => parts.push(GpuPart {
+                verts: turned_tris(state, &s.tris, Some((s.tris.as_ptr() as u64, s.tris.len())), work_view.as_ref()),
+                selected: false,
+                stock: true,
+                fill: false,
+                classes: s.classes.clone(),
+            }),
             // The machined stock's extracted mesh (M13.1 owed) takes the
             // slot when the whole-program field view has one: the closed
             // shell the program leaves, through the stock pipeline like the
             // box it replaces. Judged per facet by the eye's law (#25,
             // `machined::vertex_classes`; plain material until judged), and
             // the GPU eye, when it traces, still paints over the slot.
-            (_, Some(mesh)) => parts.push(GpuPart {
+            (None, _, Some(mesh)) => parts.push(GpuPart {
                 verts: turned_tris(state, &mesh, Some((Arc::as_ptr(&mesh) as u64, mesh.len())), work_view.as_ref()),
                 selected: false,
                 stock: true,
@@ -278,7 +290,7 @@ fn collect_parts(state: &State) -> (Vec<GpuPart>, Vec<ModelSrc>) {
             // The Deviate sheet takes the stock's slot in the draw order:
             // it IS the stock's surface after the program, judged - same
             // blend law, and the solid it replaces would only veil it.
-            (Some(ps), None) => parts.push(GpuPart {
+            (None, Some(ps), None) => parts.push(GpuPart {
                 verts: turned_points(
                     state,
                     &ps.surface.verts,
@@ -290,7 +302,7 @@ fn collect_parts(state: &State) -> (Vec<GpuPart>, Vec<ModelSrc>) {
                 fill: false,
                 classes: ps.surface.vcls.clone(),
             }),
-            (None, None) => {
+            (None, None, None) => {
                 // The drawn block is the ACTIVE setup's stock, resolved by the
                 // same law the tree row and the pick use; a setup-free document
                 // resolves to the legacy "Stock" name and draws exactly as before.
@@ -386,7 +398,11 @@ pub(crate) fn sim_tool_tris(state: &State) -> Option<Vec<camcraft_app::geometry:
     // judge with. A pose the rotary cannot stand upright (or no line
     // carried) keeps today's tip-relative draw - the fallback, never a
     // guessed picture.
-    let (tip, axis) = work.and_then(|w| camcraft_app::sim_machine_view::posed_tool(tip, axis, &w)).unwrap_or((tip, axis));
+    // The machine in Simulate puts the tool where the program does: in
+    // its spindle, through the tool changes too.
+    let (tip, axis) = crate::machine_sim::tool_pose(state)
+        .or_else(|| work.and_then(|w| camcraft_app::sim_machine_view::posed_tool(tip, axis, &w)))
+        .unwrap_or((tip, axis));
     cache.posed(&state.world, op, tip, axis)
 }
 
@@ -529,6 +545,8 @@ fn view_bits(view: Option<&crate::work_turn::TurnView>) -> crate::frame_cache::T
 /// [`sim_tool_tris`] as a model part (depth-tested, shaded).
 fn sim_body_part(state: &State) -> Option<GpuPart> {
     let tris = sim_tool_tris(state)?;
-    let verts = tris.iter().flat_map(|t| [t.a, t.b, t.c].map(|p| [ftoz(p.x), ftoz(p.y), ftoz(p.z)])).collect();
-    Some(GpuPart { verts, selected: false, stock: false, fill: false, classes: Vec::new() })
+    let verts: Vec<[f32; 3]> = tris.iter().flat_map(|t| [t.a, t.b, t.c].map(|p| [ftoz(p.x), ftoz(p.y), ftoz(p.z)])).collect();
+    // A tool in a hit on the machine wears the gouge colour.
+    let classes = if crate::machine_sim::tool_hit(state) { vec![crate::viewport::STRUCK_CLASS; verts.len()] } else { Vec::new() };
+    Some(GpuPart { verts, selected: false, stock: false, fill: false, classes })
 }

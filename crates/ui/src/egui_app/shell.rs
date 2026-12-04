@@ -370,6 +370,7 @@ fn viewport_panel(
             }
         });
         crate::play_precalc::transport_row(ui, state);
+        crate::machine_sim::row(ui, state);
         if stop {
             state.sim = None;
         } else if !sc.is_empty()
