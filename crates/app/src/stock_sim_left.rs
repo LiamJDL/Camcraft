@@ -130,7 +130,7 @@ pub(crate) fn left_findings(world: &World) -> Result<Vec<GateWarning>, String> {
             op: String::new(),
             kind: "left_unjudged",
             message: format!(
-                "{} thin pieces of leftover were too many or too long to read again finer: metal there under {:.2} mm proud is not judged",
+                "{} thin pieces of leftover were too many to read again finer: metal there under {:.2} mm proud is not judged",
                 report.thin_unread,
                 LEFT_REPORT_MIN.max(3.0 * report.edge)
             ),

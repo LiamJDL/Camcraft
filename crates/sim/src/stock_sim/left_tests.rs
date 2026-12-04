@@ -1,7 +1,7 @@
 //! The leftover reading on made-up parts: a ridge the cutter stepped
 //! round, a lip a corner radius leaves at an open edge, a fin only a
 //! side setup could reach, a skin on a slope, a sliver too thin for the
-//! grid, a ball's corner round that is no finding, a stock face the
+//! grid, a ring too big for one finer read, a ball's corner round that is no finding, a stock face the
 //! program leaves as it came, a core a through cut freed, and an open
 //! shell that judges nothing.
 
@@ -299,4 +299,98 @@ fn a_fine_read_keeps_every_move_that_reaches_its_box() {
     ];
     let kept = near(&flat(&moves, 1.0), p(0.0, 0.0, 0.0), p(1.0, 1.0, 1.0), 0.1);
     assert_eq!(kept, moves[3..].to_vec());
+}
+
+/// A round boss `r` across its corners, `n` sides, `z0..z1` high, round
+/// the Z axis, facets facing out.
+fn boss(r: f64, n: usize, z0: f64, z1: f64) -> Vec<Triangle> {
+    let v = |k: usize, z: f64| {
+        let a = std::f64::consts::TAU * k as f64 / n as f64;
+        p(r * a.cos(), r * a.sin(), z)
+    };
+    let (c0, c1) = (p(0.0, 0.0, z0), p(0.0, 0.0, z1));
+    (0..n)
+        .flat_map(|k| {
+            let (a0, a1, b0, b1) = (v(k, z0), v(k + 1, z0), v(k, z1), v(k + 1, z1));
+            [
+                Triangle { a: a0, b: a1, c: b1 },
+                Triangle { a: a0, b: b1, c: b0 },
+                Triangle { a: c0, b: a1, c: a0 },
+                Triangle { a: c1, b: b0, c: b1 },
+            ]
+        })
+        .collect()
+}
+
+#[test]
+fn a_ring_too_big_for_one_finer_read_is_read_in_boxes_and_reported_once() {
+    // A boss 84 across, 20 high, alone in a 100 x 100 x 20 stock: the
+    // cutter circles it 0.55 off and clears the rest to the floor. The
+    // ring left is 0.55 thick, too thin for the first grid, and its box
+    // holds more than one finer read can.
+    let part = boss(42.0, 360, 0.0, 20.0);
+    let rc = 42.55 + 2.0;
+    let round: Vec<Point3> = (0..=720)
+        .map(|k| {
+            let a = std::f64::consts::TAU * f64::from(k) / 720.0;
+            p(rc * a.cos(), rc * a.sin(), 0.0)
+        })
+        .collect();
+    let mut moves: Vec<Move> = round.windows(2).map(|w| feed(w[0], w[1])).collect();
+    for k in 0..=108 {
+        let y = f64::from(k) - 54.0;
+        if y.abs() < rc {
+            let x = (rc * rc - y * y).sqrt();
+            moves.push(feed(p(-54.0, y, 0.0), p(-x, y, 0.0)));
+            moves.push(feed(p(x, y, 0.0), p(54.0, y, 0.0)));
+        } else {
+            moves.push(feed(p(-54.0, y, 0.0), p(54.0, y, 0.0)));
+        }
+    }
+    let s = Body::on_floor(Dexel::block(-50.0, -50.0, 50.0, 50.0, 20.0, EDGE).expect("stock grid"), 0.0);
+    let within = [Within { body: &s, to_setup: Rigid::IDENTITY, facets: &[] }];
+    let ops = [flat(&moves, 2.0)];
+    let (min, max) = (p(-50.0, -50.0, 0.0), p(50.0, 50.0, 20.0));
+    let r = program_left(&LeftInput { within: &within, setups: &[upright(&ops)], part: &part, min, max, edge: EDGE })
+        .expect("reading");
+    assert_eq!(r.thin_unread, 0, "every thin piece read again: {r:?}");
+    assert_eq!(r.left.len(), 1, "one ring: {:?}", r.left);
+    let ring = &r.left[0];
+    let proud = ring.proud.expect("touches the part");
+    assert!((0.45..=0.65).contains(&proud), "the ring is 0.55 thick: {proud}");
+    assert!(ring.edge < EDGE, "read again finer: {ring:?}");
+    assert!((41.9..42.7).contains(&ring.at.x.hypot(ring.at.y)), "on the ring: {ring:?}");
+    assert!(ring.max.x - ring.min.x > 80.0 && ring.max.y - ring.min.y > 80.0, "the whole ring: {ring:?}");
+}
+
+#[test]
+fn a_thin_pieces_boxes_each_fit_one_finer_read_and_hug_it() {
+    // The voxel centres of a ring 85 across and 20 high on a quarter grid.
+    let all: Vec<Point3> = (0..3600)
+        .flat_map(|k| {
+            let a = std::f64::consts::TAU * f64::from(k) / 3600.0;
+            (0..80).map(move |z| p(42.5 * a.cos(), 42.5 * a.sin(), 0.125 + 0.25 * f64::from(z)))
+        })
+        .collect();
+    let (lo, hi, m, t) = (p(-50.0, -50.0, 0.0), p(50.0, 50.0, 20.0), 0.875, 0.4 / 3.0);
+    let boxes = tiles(&mut all.clone(), m, lo, hi, t, FINE_BUDGET);
+    let vol = |(a, b): &(Point3, Point3)| (b.x - a.x) * (b.y - a.y) * (b.z - a.z);
+    for b in &boxes {
+        let side = (b.1.x - b.0.x).max(b.1.y - b.0.y).max(b.1.z - b.0.z);
+        assert!(side <= 500.0 * t && vol(b) / t.powi(3) <= FINE_BUDGET as f64, "fits one finer read: {b:?}");
+    }
+    for q in &all {
+        let held = |(a, b): &(Point3, Point3)| {
+            a.x <= (q.x - m).max(lo.x)
+                && b.x >= (q.x + m).min(hi.x)
+                && a.y <= (q.y - m).max(lo.y)
+                && b.y >= (q.y + m).min(hi.y)
+                && a.z <= (q.z - m).max(lo.z)
+                && b.z >= (q.z + m).min(hi.z)
+        };
+        assert!(boxes.iter().any(held), "{q:?} and its margin in a box");
+    }
+    let total: f64 = boxes.iter().map(vol).sum();
+    assert!(total < 0.5 * 86.75 * 86.75 * 20.0, "the boxes hug the ring: {total} in {} boxes", boxes.len());
+    assert!(boxes.len() <= FINE_MAX, "{} boxes", boxes.len());
 }

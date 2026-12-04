@@ -29,13 +29,13 @@ impl Ord for Mm {
 /// Split `rest` into pieces: those sharing a face with the part and
 /// reaching farther than `min_proud` from it (metal left standing),
 /// and those touching the part nowhere (cut free,
-/// largest first). How far a piece reaches is the longest of the
+/// largest first), each piece left standing with its voxels. How far a piece reaches is the longest of the
 /// shortest paths through its own voxels (all 26 neighbours) from the
 /// voxels beside the part, each of those a voxel's step from it. An
 /// `open` column (crossings that do not pair: a face of the part lies
 /// on its ray) is the part's surface here: a sliver against a face the
 /// grid's centres land on still touches it.
-pub(super) fn pieces(g: &Grid, rest: &Bits, part: &Bits, open: &[bool], min_proud: f64) -> (Vec<Piece>, Vec<Piece>) {
+pub(super) fn pieces(g: &Grid, rest: &Bits, part: &Bits, open: &[bool], min_proud: f64) -> (Vec<(Piece, Vec<usize>)>, Vec<Piece>) {
     let surface = |u: usize| part.get(u) || open.get(u % (g.nx * g.ny)).copied().unwrap_or(false);
     let mut seen = Bits::new(g.len());
     let (mut left, mut freed) = (Vec::new(), Vec::new());
@@ -84,11 +84,58 @@ pub(super) fn pieces(g: &Grid, rest: &Bits, part: &Bits, open: &[bool], min_prou
         }
         let far = (0..run.len()).max_by(|&a, &b| dist[a].total_cmp(&dist[b]).then(b.cmp(&a))).unwrap_or(0);
         if dist[far] > min_proud {
-            left.push(piece(g, &run, Some((far, dist[far]))));
+            left.push((piece(g, &run, Some((far, dist[far]))), run));
         }
     }
     freed.sort_by_key(|f| Reverse(f.voxels));
     (left, freed)
+}
+
+/// Boxes covering a thin piece's voxel centres `pts`, each grown by `m`
+/// and clipped to `lo..hi`, so that each is read on an edge no coarser
+/// than `t` within `budget` voxels and 500 voxels a side (the envelope's
+/// columns, half a voxel, then stay under the column engine's 1000). A
+/// box is split at the median of its longest side until it fits; one
+/// that fits is still split while it is over a sixteenth of the budget
+/// and its halves' boxes fill under half of it (a ring, an L), so the
+/// reads hug the piece. Provenance: median split, textbook
+/// bounding-volume hierarchy; nothing from vendor binaries.
+pub(super) fn tiles(pts: &mut [Point3], m: f64, lo: Point3, hi: Point3, t: f64, budget: usize) -> Vec<(Point3, Point3)> {
+    let b = bounds(pts, m, lo, hi);
+    let size = |b: &(Point3, Point3)| [b.1.x - b.0.x, b.1.y - b.0.y, b.1.z - b.0.z];
+    let vol = |b: &(Point3, Point3)| size(b).iter().map(|d| d.max(0.0)).product::<f64>();
+    let s = size(&b);
+    let n = vol(&b) / t.powi(3);
+    let fits = n <= budget as f64 && s.iter().all(|d| *d <= 500.0 * t);
+    if pts.len() < 2 || (fits && n <= budget as f64 / 16.0) {
+        return vec![b];
+    }
+    let ax = if s[0] >= s[1] && s[0] >= s[2] { 0 } else if s[1] >= s[2] { 1 } else { 2 };
+    let key = |p: &Point3| [p.x, p.y, p.z][ax];
+    let mid = pts.len() / 2;
+    pts.select_nth_unstable_by(mid, |a, c| key(a).total_cmp(&key(c)));
+    let (a, c) = pts.split_at_mut(mid);
+    if fits && vol(&bounds(a, m, lo, hi)) + vol(&bounds(c, m, lo, hi)) > vol(&b) / 2.0 {
+        return vec![b];
+    }
+    let mut out = tiles(a, m, lo, hi, t, budget);
+    out.extend(tiles(c, m, lo, hi, t, budget));
+    out
+}
+
+/// The box of `pts` grown by `m`, clipped to `lo..hi`.
+fn bounds(pts: &[Point3], m: f64, lo: Point3, hi: Point3) -> (Point3, Point3) {
+    let (mut a, mut b) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+    for p in pts {
+        for (k, v) in [p.x, p.y, p.z].into_iter().enumerate() {
+            a[k] = a[k].min(v);
+            b[k] = b[k].max(v);
+        }
+    }
+    (
+        Point3::new((a[0] - m).max(lo.x), (a[1] - m).max(lo.y), (a[2] - m).max(lo.z)),
+        Point3::new((b[0] + m).min(hi.x), (b[1] + m).min(hi.y), (b[2] + m).min(hi.z)),
+    )
 }
 
 /// One piece's numbers from its sorted voxels.
