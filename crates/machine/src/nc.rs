@@ -8,6 +8,8 @@
 
 use std::collections::HashMap;
 
+use crate::scene::ToolChange;
+
 /// Machine axis positions: X Y Z (mm), A B (degrees).
 pub type Ax = [f64; 5];
 
@@ -20,6 +22,9 @@ pub const RAPID: Ax = [25_400.0, 25_400.0, 25_400.0, 3_600.0, 3_600.0];
 pub enum Kind {
     Rapid,
     Feed,
+    /// The tool change's own motion: the axes stand at the park while a tool rides the changer's arm (`trip`), or,
+    /// with no trip, the arm itself stands swung down.
+    Change,
 }
 
 /// One straight piece of axis motion.
@@ -36,6 +41,18 @@ pub struct Seg {
     pub h: u32,
     /// Seconds the piece takes.
     pub secs: f64,
+    /// A tool riding the changer's arm (`Kind::Change`): its offset from where the spindle holds it, machine frame mm,
+    /// at the start and the end of the piece.
+    pub trip: Option<([f64; 3], [f64; 3])>,
+}
+
+/// How the reader runs the machine: what the control does that the program does not say.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Rules {
+    /// Every rapid straight (all axes in step), as a reference check does, not each axis at its own rate.
+    pub straight_rapids: bool,
+    /// The tool change: with it, every M6 goes to the park and swings both tools round the arm.
+    pub change: Option<ToolChange>,
 }
 
 /// The program read: the pieces in order, the source lines, and a note for everything taken on trust or skipped.
@@ -118,6 +135,30 @@ struct St {
 
 /// Reads `text` with these work offsets and tool lengths (H number -> mm, nose method), starting at `start`.
 pub fn read(text: &str, offsets: &Offsets, lengths: &HashMap<u32, f64>, start: Ax) -> Read {
+    read_with(text, offsets, lengths, start, &Rules::default())
+}
+
+/// The tool trips of one change, as offsets from where the spindle holds a tool: down out of the spindle, half round
+/// the arm's circle to the pocket opposite across its shaft, up into the pocket and down again, and on round the other
+/// half, so either way the arm turns is covered. 120 chords to the circle.
+#[must_use]
+pub fn trip_path(c: &ToolChange) -> Vec<[f64; 3]> {
+    let [sx, sy] = c.shaft;
+    let r = sx.hypot(sy);
+    let th = (-sy).atan2(-sx);
+    let ring: Vec<[f64; 3]> = (0..=120).map(|k| {
+        let a = th + std::f64::consts::PI * f64::from(k) / 60.0;
+        [sx + r * a.cos(), sy + r * a.sin(), -c.drop]
+    }).collect();
+    let mut out = vec![[0.0; 3]];
+    out.extend(&ring[..=60]);
+    out.push([2.0 * sx, 2.0 * sy, 0.0]);
+    out.extend(&ring[60..]);
+    out
+}
+
+/// [`read`] with the machine's own rules.
+pub fn read_with(text: &str, offsets: &Offsets, lengths: &HashMap<u32, f64>, start: Ax, rules: &Rules) -> Read {
     let mut r = Read { text: text.lines().map(str::to_owned).collect(), ..Read::default() };
     let mut st = St {
         pos: start,
@@ -263,14 +304,18 @@ pub fn read(text: &str, offsets: &Offsets, lengths: &HashMap<u32, f64>, start: A
         if let Some(f) = get('F') {
             st.f = f;
         }
+        // A move to where the axes already are is kept, as a point: its line is named when the tool sits in a hit there.
         let push = move |r: &mut Read, st: &mut St, b: Ax, kind: Kind, secs: f64| {
-            if b != st.pos {
-                r.segs.push(Seg { a: st.pos, b, kind, line, tool: st.tool, h: st.h, secs });
-                st.pos = b;
-            }
+            r.segs.push(Seg { a: st.pos, b, kind, line, tool: st.tool, h: st.h, secs, trip: None });
+            st.pos = b;
         };
         let rapid = |r: &mut Read, st: &mut St, b: Ax| {
             let a = st.pos;
+            if rules.straight_rapids {
+                let secs = (0..5).map(|k| (b[k] - a[k]).abs() / RAPID[k] * 60.0).fold(0.0, f64::max);
+                push(r, st, b, Kind::Rapid, secs);
+                return;
+            }
             let mut times: Vec<f64> = (0..5).map(|k| (b[k] - a[k]).abs() / RAPID[k] * 60.0).filter(|t| *t > 1e-9).collect();
             times.sort_by(f64::total_cmp);
             times.dedup_by(|x, y| (*x - *y).abs() < 1e-9);
@@ -419,10 +464,27 @@ pub fn read(text: &str, offsets: &Offsets, lengths: &HashMap<u32, f64>, start: A
         }
         if ms.contains(&6) {
             let mut up = st.pos;
-            up[2] = 0.0;
+            up[2] = rules.change.map_or(0.0, |c| c.park[2]);
             rapid(&mut r, &mut st, up);
+            if let Some(c) = rules.change {
+                // The control takes X Y to the park itself (A and B stay), and the arm swaps the tools there: the
+                // tool in the spindle out round the arm and into the pocket, the new one the same way in.
+                let mut park = st.pos;
+                park[0] = c.park[0];
+                park[1] = c.park[1];
+                rapid(&mut r, &mut st, park);
+                let path = trip_path(&c);
+                let secs = c.secs / 2.0 / (path.len() - 1) as f64;
+                for t in [st.tool, st.next] {
+                    for w in path.windows(2) {
+                        r.segs.push(Seg { a: st.pos, b: st.pos, kind: Kind::Change, line, tool: t, h: st.h, secs, trip: Some((w[0], w[1])) });
+                    }
+                }
+                r.segs.push(Seg { a: st.pos, b: st.pos, kind: Kind::Change, line, tool: st.next, h: st.h, secs: 0.0, trip: None });
+            } else {
+                note(&mut r, "m6", "tool changes: Z goes home and the tool swaps; the machine file states no tool change, so the changer arm's swing is not played".into());
+            }
             st.tool = st.next;
-            note(&mut r, "m6", "tool changes: Z goes home and the tool swaps; the changer arm's swing is not played".into());
         }
         if ms.iter().any(|m| *m == 0 || *m == 1) {
             note(&mut r, &format!("stop{line}"), format!("line {line}: program stop (M0/M01)"));

@@ -34,6 +34,8 @@ pub enum UrdfShape {
 /// One `<collision>` or `<visual>` element of a link.
 #[derive(Clone, Debug, PartialEq)]
 pub struct UrdfGeometry {
+    /// The element's optional `name`, as the file states it.
+    pub name: Option<String>,
     pub origin: UrdfOrigin,
     pub shape: UrdfShape,
 }
@@ -199,7 +201,8 @@ fn geometry(owner: &str, node: &XmlNode) -> Result<UrdfGeometry, String> {
             ))
         }
     };
-    Ok(UrdfGeometry { origin: origin(owner, node.child("origin"))?, shape })
+    let name = node.attr("name").map(str::trim).filter(|n| !n.is_empty()).map(str::to_owned);
+    Ok(UrdfGeometry { name, origin: origin(owner, node.child("origin"))?, shape })
 }
 
 fn link(node: &XmlNode) -> Result<UrdfLink, String> {

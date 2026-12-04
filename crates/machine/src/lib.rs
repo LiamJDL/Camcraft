@@ -8,6 +8,8 @@ pub mod mesh;
 pub mod nc;
 pub mod nets;
 pub mod plan;
+pub mod report;
 pub mod scene;
+pub mod solid;
 pub mod stock;
 pub mod view;
