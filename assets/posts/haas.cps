@@ -90,6 +90,10 @@ declaredOptions = {
   },
   // An air test: a new program run once with nothing in the spindle, before anything is cut.
   airTest: { type: "boolean", title: "Air test, spindle empty", group: "Behavior", description: "Move the machine with nothing in the spindle and nothing cut: no tool change and no G43 (Z is the spindle's gauge line), no coolant, the spindle stated stopped (M5). A stream that changes tools or starts the spindle is refused, not posted", default: false },
+  // A machinist's rules for a trunnion mill: a tool change is made cold, with Z at the top, the table parked and A and B
+  // left where they are; every operation can be started on its own, from its N.
+  coldStart: { type: "boolean", title: "Every operation a cold start", group: "Behavior", description: "Each operation starts at its own N block and states all it needs, so the program can be started at any operation: the safe start, M5 and M9, its tool called again (T.. M6; a Haas skips a change to the tool already in the spindle when Setting 49 is on), G43 H, on an A B trunnion the table turned at the top of Z (brakes released and clamped with rotaryBrake), then the spindle and the coolant, then the approach", default: false },
+  toolChangeXY: { type: "string", title: "Tool change X Y (machine)", group: "Behavior", description: "The machine X and Y (G53, program units) the table goes to for a tool change, after Z goes to the top: written before every T.. M6, and A and B do not move. Empty: X and Y stay where the last operation left them", default: "" },
   rotaryBrake: { type: "boolean", title: "Use rotary brake codes", group: "Rotary & 4th axis", description: "Write M11 (release the 4th-axis brake) before and M10 (engage it) after each A index (on an A B trunnion also M13 and M12 for B)", default: false },
   // A touch probe's control: the skip Z it reports, the codes that arm it and
   // the macro variables free for its trips. Each is the machine's own; the
@@ -267,7 +271,7 @@ function block(words) {  // join the non-empty words onto one line
     var prefix = "";
     if (!commentOnly) {
       var mode = optStr("showSequenceNumbers", "off");
-      if (mode === "every-block" || ((mode === "tool-change" || mode === "op-start") && seqNextForce)) {
+      if (mode === "every-block" || ((mode === "tool-change" || mode === "op-start" || optBool("coldStart", false)) && seqNextForce)) {
         prefix = nextSeq() + " ";
         seqNextForce = false;
       }
@@ -1344,6 +1348,7 @@ function offsetWord(value) {
 
 function onParameter(name, value) {
   if (name === "RetractPlane") hopZ = has(value) ? Number(value) : null;  // #1028
+  if (name === "SectionMode") secMode = String(value || "");
   if (name === "ClearancePlane") clearZ = has(value) ? Number(value) : null;  // #1633
   if (name === "Smoothing") { smoothTol = Number(value) || 0; return; }
   if (name === "SmoothingMode") { smoothMode = String(value || ""); return; }
@@ -1409,10 +1414,31 @@ function smoothOff() {
   smoothMode = "";
 }
 
+// The toolChangeXY option: before a T.. M6, Z to the machine's safe Z, then the table to the stated machine X Y (G53).
+// A and B stay where they are; the next section turns the table after the change, at the top.
+function toolChangePlace() {
+  var at = optStr("toolChangeXY", "").trim();
+  if (at === "") return;
+  var xy = tNums(at, 2);
+  if (!xy) throw new Error("toolChangeXY \"" + at + "\" must be the machine X and Y of a tool change: two numbers");
+  if (typeof machine === "undefined" || !has(machine.safeRetractZ)) throw new Error("toolChangeXY - " + mName() + " states no safe Z retract; the tool goes to the top of Z before the table moves for a tool change; state the Z axis's safe_retract in the machine file");
+  block(["G53", "G0", w("Z", machine.safeRetractZ)]);
+  block(["G53", "G0", "X" + fu(xy[0]), "Y" + fu(xy[1])]);
+}
+// coldStart on an A B trunnion: the index the section's first motion would write (G53 Z to the safe Z, the brakes, A B),
+// written before the spindle and the coolant start; that motion then finds it done. A solved simultaneous section turns at
+// its own first block, and a 4th axis at its first motion, which states its A.
+var secMode = "";         // the section's PARAM SectionMode
+function coldTurn() {
+  if (!trunnion() || secMode === "simultaneous 5-axis") return;
+  trunFor({}, "the operation's start");
+}
+
 function startPreamble() {
   if (sectionOpen) return;
   sectionOpen = true;
-  if (optStr("showSequenceNumbers", "off") === "op-start") seqNextForce = true;
+  var cold = optBool("coldStart", false);
+  if (optStr("showSequenceNumbers", "off") === "op-start" || cold) seqNextForce = true;
   // #574: a touch probe (a stated speed of 0) states its spindle
   // stopped before its first move, whatever the tool change did.
   var probeStop = spindleWait && !(sRpm > 0);
@@ -1444,6 +1470,16 @@ function startPreamble() {
   block(["G17", "G90", "G94"].concat(wcsIndex > 6 ? [] : [wcsWord], ["G40", "G49", "G80"]));
   if (wcsIndex > 6) block([wcsWord]);
   planeG = 17;              // the preamble states the plane
+  if (cold) {
+    // coldStart: the run may start here, after a reset, with anything in the spindle and the table anywhere.
+    if (air) throw new Error("coldStart calls every operation's tool, and an air test runs with nothing in the spindle - use one or the other");
+    if (optInt("toolInSpindle", 0) > 0) throw new Error("coldStart calls every operation's tool, and toolInSpindle runs the one tool put in by hand - use one or the other");
+    if (linkOn()) throw new Error("coldStart starts every operation from the top of Z, and probeLinkSections runs probe operations on with no lift - use one or the other");
+    block(["M5"]);
+    block(["M9"]);
+    if (tNo > 0) toolWait = true;          // called again: Setting 49 skips the change when that tool is in the spindle
+    if (sRpm > 0) spindleWait = true;      // and its speed stated again
+  }
   if (toolWait) {
     if (secStarted > 0 && optBool("optionalStop", false)) block(["M1"]);
     toolNote();
@@ -1454,11 +1490,15 @@ function startPreamble() {
       // program checks it is there instead of calling it.
       if (tNo !== loaded) throw new Error("toolInSpindle: T" + loaded + " is in the spindle by hand, the stream calls T" + tNo + " - a program run that way uses that one tool");
       block(["IF[#3026NE" + ni(tNo) + "]THEN#3000=101(T" + ni(tNo) + " NOT IN THE SPINDLE)"]);
-    } else block(["T" + ni(tNo), "M6"]);
+    } else {
+      toolChangePlace();
+      block(["T" + ni(tNo), "M6"]);
+    }
     block(["G43", "H" + ni(tNo)]);
     xyUnknown = true;          // #1633: the first traverse states its height again
     toolWait = false;
   }
+  if (cold) coldTurn();      // the table turns before the spindle and the coolant start
   secStarted += 1;
   if (spindleWait && sRpm > 0) {   // a touch probe (#173) states no spindle
     spinCcw = spinRev || tapLeft;  // #5137: a left-hand tap feeds in turning M4
@@ -1541,7 +1581,7 @@ function endPreamble() {
 }
 
 function onSection() { seatKnown = false; startPreamble(); }
-function onSectionEnd() { if (armedForm() === "off" && !linkOn()) probeDisarm(); endPreamble(); hopZ = null; clearZ = null; tTurn = null; tShift = null; probeKept = {}; }  // #1028, #1633: the next section states its own planes
+function onSectionEnd() { if (armedForm() === "off" && !linkOn()) probeDisarm(); endPreamble(); hopZ = null; clearZ = null; tTurn = null; tShift = null; probeKept = {}; secMode = ""; }  // #1028, #1633: the next section states its own planes
 
 // ------------------------------------------------------------- motions
 // While a canned-cycle group is open its expanded hole chain is the
