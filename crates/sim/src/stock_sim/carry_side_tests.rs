@@ -261,3 +261,35 @@ fn a_hole_stays_open_when_the_turned_read_lands_off_the_drills_cells() {
         assert!((t - 10.0).abs() < 1e-9, "the block lost material at ({x}, {y}): top {t}");
     }
 }
+
+/// A read laid on a kept body's cells keeps its walls where they are. The
+/// read's cells sit an eighth of a cell off the kept body's, with a wall at
+/// y = 6 (5 tall below it, 10 above), and each kept column takes the read's
+/// column under its centre. Taking the highest of the read's columns its
+/// cell overlaps stood the column at y 5.75 at 10: the wall moved into the
+/// air by up to a cell, and a shank over it read stock that is not there.
+#[test]
+fn a_read_laid_on_the_kept_cells_keeps_its_walls_where_they_are() {
+    use super::super::carry_exact::Frame;
+    let kept = Body::on_floor(Dexel::block(0.0, 0.0, 20.0, 12.0, 10.0, 0.5).expect("kept block"), 0.0);
+    let mut read = Body::on_floor(Dexel::block(0.0, -0.125, 20.0, 12.375, 10.0, 0.5).expect("read block"), 0.0);
+    read.dex.history = None;
+    for jy in 0..read.dex.ny {
+        for jx in 0..read.dex.nx {
+            if read.dex.center(jx, jy).y < 6.0 {
+                read.dex.lower(jx + jy * read.dex.nx, 5.0);
+            }
+        }
+    }
+    let out = read.remember(kept.memory_through(Frame::IDENTITY, true));
+    let d = &out.dex;
+    assert!(d.x0.abs() < 1e-12 && d.y0.abs() < 1e-12, "not laid on the kept cells: {} {}", d.x0, d.y0);
+    for jy in 0..d.ny {
+        for jx in 0..d.nx {
+            let (c, k) = (d.center(jx, jy), jx + jy * d.nx);
+            let want = if c.y < 6.0 { 5.0 } else { 10.0 };
+            let t = d.top_at(k);
+            assert!((t - want).abs() < 1e-9, "the wall moved: the column at ({}, {}) stands {t}, not {want}", c.x, c.y);
+        }
+    }
+}

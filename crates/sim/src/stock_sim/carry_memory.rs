@@ -49,6 +49,9 @@ impl Body {
     /// body's own cells: the read centres its slabs on the material, so it
     /// can land part of a cell off the cells that cut a hole, and read
     /// there the cells round the hole's rim hold the columns over it full.
+    /// Each kept column takes the read's column under its centre, not the
+    /// highest of the read's columns its cell overlaps: that would widen
+    /// every wall the read holds by up to a cell.
     pub(super) fn remember(mut self, memory: Vec<Kept>) -> Body {
         if !self.dex.history.as_ref().is_some_and(|h| h.active) {
             let back: Vec<(&Kept, LatticeTurn)> = memory
@@ -59,7 +62,7 @@ impl Body {
                 })
                 .collect();
             if let Some(Ok(mut home)) = back.last().map(|(k, turn)| k.body.carry(turn)) {
-                home.clip_under_kept(&self, &LatticeTurn::IDENTITY);
+                home.clip_under_centres(&self);
                 home.dex.history = self.dex.history.clone();
                 if let Ok(body) = Body::from_parts(home.dex, home.floor, self.floor_judged()) {
                     self = body;
@@ -71,6 +74,33 @@ impl Body {
         }
         self.memory = memory;
         self
+    }
+
+    /// No column stands above `read`'s column whose cell holds its centre,
+    /// nor below that column's floor; a centre over no column of `read`,
+    /// or over an empty one, is air. Both bodies share the frame.
+    pub(super) fn clip_under_centres(&mut self, read: &Body) {
+        let r = &read.dex;
+        for jy in 0..self.dex.ny {
+            for jx in 0..self.dex.nx {
+                let j = jx + jy * self.dex.nx;
+                if self.empty_at(j) {
+                    continue;
+                }
+                let c = self.dex.center(jx, jy);
+                let (ix, iy) = (((c.x - r.x0) / r.cell).floor(), ((c.y - r.y0) / r.cell).floor());
+                let k = (ix >= 0.0 && iy >= 0.0 && ix < r.nx as f64 && iy < r.ny as f64)
+                    .then(|| ix as usize + iy as usize * r.nx)
+                    .filter(|&k| !read.empty_at(k));
+                match k {
+                    Some(k) => {
+                        self.dex.lower(j, r.top_at(k));
+                        self.floor[j] = self.floor[j].max(read.floor_at(k));
+                    }
+                    None => self.dex.lower(j, f64::NEG_INFINITY),
+                }
+            }
+        }
     }
 
     /// No column stands outside what `was`, seen through `turn`, held
