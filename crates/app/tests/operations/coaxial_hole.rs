@@ -1,16 +1,18 @@
-//! #5158: a Drill or a Bore down a round hole that has a SMALLER through
-//! hole inside its own rim (a counterbore over a bolt hole, a pocket over
-//! an oil hole) was convicted at every cutting move, however far above
-//! the step it stopped. The region of a containment kind is the part's
-//! silhouette plus a rim loop per declared hole; the smaller hole runs
-//! through the part, so the silhouette shows its loop, inside the
-//! declared rim, and nesting read that loop as an island of material on
-//! the axis of the hole the tool cuts.
+//! #5158 (closed as a duplicate of #5189): a Drill or a Bore down a
+//! round hole that has a SMALLER through hole inside its own rim (a
+//! counterbore over a bolt hole, a pocket over an oil hole) was convicted
+//! at every cutting move, however far above the step it stopped. The
+//! region of a containment kind is the part's silhouette plus a rim loop
+//! per declared hole; the smaller hole runs through the part, so the
+//! silhouette shows its loop inside the declared rim, and the gouge law
+//! read that loop's edge as a wall on the axis of the hole the tool cuts.
 //!
-//! A silhouette HOLE wholly inside a declared rim is air inside the
-//! declared hole and is left out of the region. An island there (a core
-//! standing in a trepanned ring) is material and stays, and the solid
-//! law still reads the step under the hole - these pin all three.
+//! The #5189 rule (`hole_openings::opens_under`) leaves out a loop that
+//! lies inside the declared circle when nothing of the part stands in
+//! the hole between its floor and its mouth. These pin it on the #5158
+//! shapes: the smaller hole is air; a core standing in a trepanned ring
+//! is material and stays; and the solid law still reads the step under
+//! the hole.
 //!
 //! Gate map (#5158): covers app::operation::material_source (the rim
 //! loops of a containment region), app::operation::generate (the
@@ -20,9 +22,7 @@
 //! Provenance: our own fixtures (the `solid_part` harness) over our own
 //! law; no vendor material.
 
-mod common;
-
-use common::solid_part::{cap, circle, rect, walls};
+use crate::common::solid_part::{cap, circle, rect, walls};
 
 use camcraft_app::commands::{AddTool, CreateOperation, GenerateOperation, History, ImportModel, SetStock};
 use camcraft_app::drilling::{CycleChoice, Hole};

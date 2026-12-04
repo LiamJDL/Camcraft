@@ -99,10 +99,10 @@ pub fn action_bar(ui: &mut Ui, actions: &[Action<'_>], inks: &BarInks) -> Option
     let mut clicked = None;
     ui.separator();
     let draw = |ui: &mut Ui, i: usize, a: &Action<'_>, clicked: &mut Option<usize>| {
-        // #655: the working verbs are SolidCraft kit buttons in CamCraft's
-        // palette (its primary on the theme's accent, its normal button).
-        // The destructive ones keep the colour-vision danger ink, a CAM
-        // state colour.
+        // #655: the working verbs are SolidCraft kit buttons (its primary
+        // fill and white label - a bold label, the 3:1 tier - and its
+        // normal button). The destructive ones keep the colour-vision
+        // danger ink, a CAM state colour.
         let mut r = match a.kind {
             ActionKind::Primary => super::kit_primary(ui, a.enabled, a.label),
             ActionKind::Secondary => super::kit_button(ui, a.enabled, false, a.label),

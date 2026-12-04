@@ -58,9 +58,9 @@ fn model(file: &str) -> String {
         .into_owned()
 }
 
-/// The declared hole: 12 mm at the origin, from the top face to `floor`.
-fn hole(floor: f64, through: bool) -> Value {
-    json!([{ "xy": [0.0, 0.0], "radius": 6.0, "entry_z": 0.0, "floor_z": floor, "through": through, "stepped": false }])
+/// The declared hole: `radius` at the origin, from the top face to `floor`.
+fn hole(radius: f64, floor: f64, through: bool) -> Value {
+    json!([{ "xy": [0.0, 0.0], "radius": radius, "entry_z": 0.0, "floor_z": floor, "through": through, "stepped": false }])
 }
 
 /// The part, its own stock, a 10 mm end mill boring the declared hole to
@@ -107,7 +107,7 @@ fn gouges(v: &Value, op: &str) -> usize {
 
 #[test]
 fn a_hole_over_a_lower_opening_is_bored_and_drilled_without_a_gouge() {
-    let v = verdict("blind_over_lower_hole.step", &hole(-6.0, false), None);
+    let v = verdict("blind_over_lower_hole.step", &hole(6.0, -6.0, false), None);
     assert_eq!(gouges(&v, "BORE"), 0, "the bore fits the hole: {v}");
     assert_eq!(gouges(&v, "DRILL"), 0, "the drill fits the hole: {v}");
     assert_eq!(v["findings"], json!([]), "{v}");
@@ -119,8 +119,22 @@ fn a_flat_that_stands_inside_the_declared_hole_still_holds_the_post() {
     // The model's hole is the 12 mm circle less the segment past x = 4;
     // the declared hole is the whole circle, so both tools cut the flat.
     // 20 mm deep is within both tools' reach and deep enough to cut it.
-    let v = verdict("d_bore_through.step", &hole(-80.0, true), Some(-20.0));
+    let v = verdict("d_bore_through.step", &hole(6.0, -80.0, true), Some(-20.0));
     assert!(gouges(&v, "BORE") > 0, "the bore cuts the flat: {v}");
     assert!(gouges(&v, "DRILL") > 0, "the drill cuts the flat: {v}");
+    assert_eq!(v["ok"], json!(false), "{v}");
+}
+
+#[test]
+fn a_model_hole_narrower_than_the_declared_one_keeps_the_opening_under_it() {
+    // The same block as the first test, the hole declared at 13 mm over
+    // the model's 12. The model's own wall stands inside the declared
+    // circle, so the loop of the lens under the floor is kept
+    // (`hole_openings::stands_in`) and the 12 mm drill is held, as it was
+    // before #5189. The bore to 12.8 mm cuts that wall, so only the
+    // drill tells whether the guard kept the loop: without it the loop
+    // is dropped and the drill posts.
+    let v = verdict("blind_over_lower_hole.step", &hole(6.5, -6.0, false), None);
+    assert!(gouges(&v, "DRILL") > 0, "the lens under a hole the model does not fill holds the drill: {v}");
     assert_eq!(v["ok"], json!(false), "{v}");
 }
