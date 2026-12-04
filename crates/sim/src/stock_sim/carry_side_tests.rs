@@ -316,7 +316,8 @@ fn a_kept_column_that_holds_no_material_stands_no_higher_than_the_read() {
             }
         }
     }
-    // The read stands at 7 along y 1.25.
+    // The read stands at 7 along y 1.25, over the kept body's empty row:
+    // what the read holds there was gone before the turn.
     for jy in 0..read.dex.ny {
         for jx in 0..read.dex.nx {
             if (read.dex.center(jx, jy).y - 1.25).abs() < 1e-9 {
@@ -331,11 +332,36 @@ fn a_kept_column_that_holds_no_material_stands_no_higher_than_the_read() {
         for jx in 0..d.nx {
             let (c, k) = (d.center(jx, jy), jx + jy * d.nx);
             let t = d.top_at(k);
-            if c.y > 12.0 {
-                assert!(!(t > -1e9), "past the read the column at ({}, {}) stands {t}, not air", c.x, c.y);
+            if c.y > 12.0 || (c.y - 1.25).abs() < 1e-9 {
+                assert!(!(t > -1e9), "the column at ({}, {}) held no material before the turn yet stands {t}", c.x, c.y);
             } else {
-                let want = if (c.y - 1.25).abs() < 1e-9 { 7.0 } else { 10.0 };
-                assert!((t - want).abs() < 1e-9, "the column at ({}, {}) stands {t}, not {want}", c.x, c.y);
+                assert!((t - 10.0).abs() < 1e-9, "the column at ({}, {}) stands {t}, not 10", c.x, c.y);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_column_the_memory_clears_stays_air_when_the_part_is_turned_over() {
+    use super::super::carry_exact::Frame;
+    let kept = Body::on_floor(Dexel::block(0.0, 0.0, 20.0, 13.0, 10.0, 0.5).expect("kept block"), 0.0);
+    let mut read = Body::on_floor(Dexel::block(0.0, 0.0, 20.0, 12.0, 10.0, 0.5).expect("read block"), 0.0);
+    read.dex.history = None;
+    let out = read.remember(kept.memory_through(Frame::IDENTITY, true));
+    // End for end about X: y to 13 - y, z to 10 - z. The kept rows past
+    // the read (y 12 to 13) land at y 0 to 1.
+    let turn = LatticeTurn::from_matrix([[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, -1.0]], [0.0, 13.0, 10.0])
+        .expect("end for end");
+    let over = out.carry(&turn).expect("turned over");
+    let d = &over.dex;
+    for jy in 0..d.ny {
+        for jx in 0..d.nx {
+            let (c, k) = (d.center(jx, jy), jx + jy * d.nx);
+            let t = d.top_at(k);
+            if c.y < 1.0 {
+                assert!(!(t > -1e9), "the cleared column at ({}, {}) stands {t} turned over, not air", c.x, c.y);
+            } else {
+                assert!((t - 10.0).abs() < 1e-9, "the column at ({}, {}) stands {t}, not 10", c.x, c.y);
             }
         }
     }
