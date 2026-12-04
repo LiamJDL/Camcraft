@@ -25,7 +25,10 @@
 //!   against the raw block, the whole rough larger; the column hull is at
 //!   most one cell larger. It holds what the columns hold: a feather edge
 //!   thinner than a cell, between two cut column centres, is below the
-//!   grid, as it is before the turn.
+//!   grid, as it is before the turn. The hull keeps the retained cuts,
+//!   unread, and the next setup's cuts join them: the next turn reads
+//!   them all again, so a hole the hull filled is open when the program
+//!   turns back to it.
 //!
 //! - **Only the sixteen side-on quarter turns.** A rotation that is a
 //!   signed permutation of the axes and puts the old X or Y on the new
@@ -236,14 +239,19 @@ impl Body {
     /// law): never smaller than the body the columns hold, at most one
     /// cell larger on a turned face without retained cuts. Retained cuts
     /// use their continuous geometry; past the exact read's budgets they
-    /// take the column hull. The floor is not judged after it.
+    /// take the column hull, which keeps them for the next turn to read.
+    /// The floor is not judged after it.
     ///
     /// # Errors
     /// A body too tall for the turned lattice, or an exact read that
     /// cannot prove finite bounds, by name.
     pub fn carry_side(&self, turn: &SideTurn) -> Result<Body, String> {
         match self.exact_side(turn) {
-            Some(Err(e)) if e == READ_BUDGET || e == RAY_SPENT => self.column_side(turn),
+            Some(Err(e)) if e == READ_BUDGET || e == RAY_SPENT => {
+                let mut hull = self.column_side(turn)?;
+                hull.dex.history = self.history_through(turn);
+                Ok(hull)
+            }
             Some(body) => body,
             None => self.column_side(turn),
         }

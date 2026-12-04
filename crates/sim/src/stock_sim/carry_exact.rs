@@ -236,6 +236,17 @@ impl Body {
         })
     }
 
+    /// The retained cuts seen through a side-on turn, unread: the column
+    /// hull keeps them ([`Body::carry_side`]), so the next turn reads them
+    /// again and a cavity the hull filled comes back.
+    pub(super) fn history_through(&self, turn: &SideTurn) -> Option<Arc<History>> {
+        self.dex.history.as_ref().map(|h| {
+            let mut h = h.turned(Frame::side(turn));
+            h.active = false;
+            h.entry = None;
+            Arc::new(h)
+        })
+    }
 
     pub(super) fn exact_lattice(&self, turn: &LatticeTurn) -> Option<Result<Body, String>> {
         self.dex

@@ -442,6 +442,75 @@ fn the_broad_phase_reads_what_every_cut_reads() {
 }
 
 #[test]
+fn past_the_read_budget_the_hull_keeps_the_cuts_for_the_turn_back() {
+    // A 20 x 12 x 10 block on a 0.1 lattice: 800 passes along X beside
+    // one edge, 2 to 3.9 high, then a 2 mm drill at (10, 6) to z 3.
+    // Turned side-on, each pass reaches up the new lattice through 70 to
+    // 90 of its 100 rows, across all 200 columns: past ten million
+    // pairs, so the turn takes the column hull, which fills the hole (it
+    // runs across the new tool axis). The hull keeps the cuts, unread, and
+    // a cut made in its own setup joins them. Turned back, each pass
+    // reaches only the rows beside its edge: the read is exact, the hole
+    // is open to its floor and the side hole is a cavity again.
+    let mut stock = CarriedStock::Column(Body::on_floor(
+        Dexel::block(0.0, 0.0, 20.0, 12.0, 10.0, 0.1).expect("block"),
+        0.0,
+    ));
+    let passes: Vec<Move> = (0..800)
+        .map(|i| {
+            let z = 2.0 + f64::from(i % 20) * 0.1;
+            feed((-5.0, 1.0, z), (25.0, 1.0, z))
+        })
+        .collect();
+    cut_with(&mut stock, &passes, 1.0, false, None);
+    let drill = Move::new(
+        MoveKind::Plunge,
+        Point3::new(10.0, 6.0, 12.0),
+        Point3::new(10.0, 6.0, 3.0),
+        Some(100.0),
+    );
+    cut_with(&mut stock, &[drill], 1.0, false, None);
+    let body = stock.into_body().expect("column body");
+    assert_eq!(
+        body.exact_side(&side())
+            .expect("retained cuts")
+            .err()
+            .as_deref(),
+        Some(READ_BUDGET)
+    );
+    let hull = body.carry_side(&side()).expect("the column hull");
+    let kept = hull.dex.history.as_ref().expect("the hull keeps the cuts");
+    assert!(!kept.active, "the hull's cuts wait for the next turn");
+    assert_eq!(kept.cuts.len(), body.dex.history.as_ref().expect("retained cuts").cuts.len());
+    // A 2 mm drill into the face the turn put up, at the old (15, z 5),
+    // 4 deep: the columns take it and so do the kept cuts.
+    let mut stock = CarriedStock::Column(hull);
+    let side_drill = Move::new(
+        MoveKind::Plunge,
+        Point3::new(15.0, -5.0, 14.0),
+        Point3::new(15.0, -5.0, 8.0),
+        Some(100.0),
+    );
+    cut_with(&mut stock, &[side_drill], 1.0, false, None);
+    let back = stock
+        .into_body()
+        .expect("column body")
+        .carry_side(&back())
+        .expect("turned back");
+    assert!(back.dex.history.as_ref().is_some_and(|h| h.active), "read exactly");
+    let d = &back.dex;
+    let k = ((10.05 - d.x0) / d.cell) as usize + ((6.05 - d.y0) / d.cell) as usize * d.nx;
+    assert!((d.top_at(k) - 3.0).abs() < 1e-6, "top in the hole {}", d.top_at(k));
+    // The side hole crosses the column at (15, 10) from z 4 to z 6.
+    let k = ((15.05 - d.x0) / d.cell) as usize + ((10.05 - d.y0) / d.cell) as usize * d.nx;
+    let spans = back.material_spans_at(k).expect("exact spans");
+    assert!(
+        spans.len() == 2 && (spans[0].1 - 4.0).abs() < 0.01 && (spans[1].0 - 6.0).abs() < 0.01,
+        "the side hole at (15, 10): {spans:?}"
+    );
+}
+
+#[test]
 fn a_hole_across_the_turn_comes_back_past_the_old_budget() {
     // A 20 x 12 x 10 block on a 0.1 lattice: 600 face passes over its top,
     // then a 2 mm drill at (10, 6) to z 3. Turned side-on, the read has
