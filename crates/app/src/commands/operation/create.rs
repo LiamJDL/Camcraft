@@ -208,12 +208,22 @@ impl CreateOperation {
                 coolant,
                 after: Default::default(),
                 suppressed: false,
+                rpm: None,
             },
         };
         if inspection {
             crate::operation::prepare_inspection(world, &cmd.operation).map_err(CommandError::Invalid)?;
         }
         Ok(cmd)
+    }
+}
+
+impl CreateOperation {
+    /// #5172: the new operation's own spindle speed, checked as an edit
+    /// checks it (`EditOperationParams::with_rpm`); `None` runs its tool's.
+    pub fn with_own_rpm(mut self, world: &World, rpm: Option<f64>) -> Result<Self, CommandError> {
+        self.operation.rpm = super::edit::own_rpm(world, &self.operation, rpm)?;
+        Ok(self)
     }
 }
 

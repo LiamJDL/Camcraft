@@ -274,6 +274,7 @@ fn bore(w: &World, tool: &str, radius: f64) -> Result<Toolpath, String> {
         coolant: Default::default(),
         after: Default::default(),
         suppressed: false,
+        rpm: None,
     };
     operation::generate(w, &op, "B").map(|(p, _)| p).map_err(|e| e.to_string())
 }

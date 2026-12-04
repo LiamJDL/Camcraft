@@ -101,6 +101,7 @@ fn refuse(world: &World, tool_name: &str, params: OpParams) -> String {
         coolant: Default::default(),
         after: Default::default(),
         suppressed: false,
+        rpm: None,
     };
     match operation::generate(world, &op, "") {
         Ok((path, _)) => panic!("a door was meant to refuse, got {} moves", path.moves.len()),

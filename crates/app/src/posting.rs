@@ -199,6 +199,43 @@ pub fn posted_rpm(tool: &crate::tools::Tool) -> f64 {
     if matches!(tool.kind, crate::tools::ToolKind::Probe | crate::tools::ToolKind::Torch | crate::tools::ToolKind::Wire) { 0.0 } else { tool.rpm }
 }
 
+/// A tool that turns no spindle (#5172): a probe is never spun, and a
+/// torch, electrode, waterjet, laser or wire states rpm 0 by law
+/// (`tool_sanity`), so none of them takes an operation's own speed.
+#[must_use]
+pub fn turns_no_spindle(tool: &crate::tools::Tool) -> bool {
+    use crate::tools::ToolKind as K;
+    matches!(tool.kind, K::Probe | K::Torch | K::Electrode | K::Waterjet | K::Laser | K::Wire)
+}
+
+/// `op`'s own spindle speed where one applies (#5172): never on a tool
+/// that turns no spindle, nor under constant surface speed, where the
+/// diameter sets the speed. The commands refuse both; a file may still
+/// carry one, and then the program runs as if it were blank.
+#[must_use]
+pub fn own_speed(op: &crate::schema::Operation, tool: &crate::tools::Tool) -> Option<f64> {
+    op.rpm.filter(|_| !turns_no_spindle(tool) && crate::cutting_turn::css_of(&op.params, tool).is_none())
+}
+
+/// `tool` as `op` runs it (#5172): the operation's own spindle speed in
+/// place of the tool's, so the machine's spindle range and the power
+/// estimate judge the speed the program commands. Blank, the tool comes
+/// back as it is.
+#[must_use]
+pub fn at_op_speed(op: &crate::schema::Operation, tool: crate::tools::Tool) -> crate::tools::Tool {
+    match own_speed(op, &tool) {
+        Some(rpm) => crate::tools::Tool { rpm, ..tool },
+        None => tool,
+    }
+}
+
+/// The spindle speed the program commands for `op` (#5172): its own
+/// speed ([`own_speed`]), else [`posted_rpm`] of its tool.
+#[must_use]
+pub fn posted_rpm_of(op: &crate::schema::Operation, tool: &crate::tools::Tool) -> f64 {
+    own_speed(op, tool).unwrap_or_else(|| posted_rpm(tool))
+}
+
 /// Write the singleton. For the `SelectPost` command and the project
 /// reader only.
 pub fn post_set(world: &World, next: &PostRef) {
@@ -1288,7 +1325,7 @@ pub(crate) fn op_streams_by(world: &World, by_post: bool) -> Result<Vec<(String,
             }),
             _ => None,
         };
-        let rpm = posted_rpm(&tool);
+        let rpm = posted_rpm_of(&op, &tool);
         // Commentary for the program (#257): kinds by their panel
         // labels, the setup by the resolution law (implicit members
         // name the first setup, as the setup sheet does).

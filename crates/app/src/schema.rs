@@ -638,6 +638,11 @@ pub struct Operation {
     /// the post (and the program sim that judges it) skip it; it still
     /// generates, and un-suppressing restores it as it was.
     pub suppressed: bool,
+    /// The operation's own spindle speed, rpm (#5172). `None` runs its
+    /// tool's speed, so every earlier document posts byte-identically;
+    /// set, the program commands it for this operation alone, judged by
+    /// the limits that judge the tool's speed (`posting::posted_rpm_of`).
+    pub rpm: Option<f64>,
 }
 
 /// User-facing operation label, explicit position within its setup, and

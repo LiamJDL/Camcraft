@@ -114,7 +114,13 @@ impl ApplyCuttingData {
             .and_then(|t| model::tool_of(world, &t))
             .ok_or_else(|| CommandError::NotFound(op.tool.clone()))?;
         let mut params = op.params.clone();
-        let mut next = crate::tools::Tool { rpm: s.rpm, ..tool.clone() };
+        // #5172: an operation that runs its own speed takes the suggested
+        // one itself; the tool, shared by every op naming it, keeps its own.
+        // A turning suggestion runs constant surface speed, which no own
+        // speed rides: it is cleared.
+        let own = op.rpm.is_some() && s.turning.is_none();
+        let want = if own { Some(s.rpm) } else if s.turning.is_some() { None } else { op.rpm };
+        let mut next = crate::tools::Tool { rpm: if own { tool.rpm } else { s.rpm }, ..tool.clone() };
         let edit = if let Some(plan) = s.turning {
             // #891: a turning op takes the feed AND the plunge at the
             // suggested rpm, and the tool keeps the Vc and feed per rev
@@ -136,6 +142,11 @@ impl ApplyCuttingData {
             moved.then_some(params)
         };
         let edit = edit.map(|p| EditOperationParams::new(world, name, p)).transpose()?;
+        let edit = match edit {
+            Some(e) if want != op.rpm => Some(e.and_rpm(world, want)?),
+            None if want != op.rpm => Some(EditOperationParams::with_rpm(world, name, want)?),
+            e => e,
+        };
         let change = if next == tool { None } else { Some(ChangeTool::new(world, &op.tool, next)?) };
         if edit.is_none() && change.is_none() {
             let u = crate::units::of(world);

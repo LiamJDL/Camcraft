@@ -488,6 +488,11 @@ pub struct OperationDto {
     /// Left out of the posted program (#110); absent reads false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub suppressed: bool,
+    /// The op's own spindle speed, rpm (#5172). Absent reads none - the
+    /// tool's speed, every earlier file's post - and none writes no key,
+    /// so older files round-trip byte for byte (the coolant's law).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rpm: Option<f64>,
 }
 
 impl MoveDto {

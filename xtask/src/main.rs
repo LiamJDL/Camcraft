@@ -13,6 +13,9 @@ mod assets;
 mod braces;
 mod budget;
 mod build_stop;
+mod cache_probe;
+#[cfg(test)]
+mod cache_probe_tests;
 #[cfg(test)]
 mod build_stop_tests;
 #[cfg(test)]

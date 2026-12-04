@@ -62,6 +62,7 @@ fn trace_op(start: Pick, exit: Pick) -> camcraft_app::schema::Operation {
         coolant: Default::default(),
         after: Default::default(),
         suppressed: false,
+        rpm: None,
     }
 }
 

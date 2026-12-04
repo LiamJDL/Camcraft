@@ -118,6 +118,7 @@ fn op(src: SrcRef, params: OpParams) -> Operation {
         coolant: Default::default(),
         after: Default::default(),
         suppressed: false,
+        rpm: None,
     }
 }
 
