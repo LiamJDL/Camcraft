@@ -185,7 +185,7 @@ pub(crate) fn stock_facets(world: &flecs_ecs::prelude::World, setup: Option<&str
         .collect())
 }
 
-fn bounds(f: &[Triangle]) -> Option<(Point3, Point3)> {
+pub(crate) fn bounds(f: &[Triangle]) -> Option<(Point3, Point3)> {
     let mut lo = Point3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
     let mut hi = Point3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
     for t in f {

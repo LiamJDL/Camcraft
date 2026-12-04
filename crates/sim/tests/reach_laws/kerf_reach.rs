@@ -87,7 +87,15 @@ fn path(moves: Vec<Move>) -> Toolpath {
 /// `moves` with `tool` in `mode`: round the part (`part`) or over the
 /// whole block.
 /// `prior`: the program ahead's grid, its top and its bounds (x0, y0, x1, y1).
-fn judge_with(moves: &[Move], tool: &ToolGeom, mode: Mode, part: bool, prior: Option<(f64, [f64; 4])>) -> Vec<Warning> {
+/// `exact`: the program ahead read again where the grid convicts.
+fn judge_with(
+    moves: &[Move],
+    tool: &ToolGeom,
+    mode: Mode,
+    part: bool,
+    prior: Option<(f64, [f64; 4])>,
+    exact: Option<&dyn Fn(Point2, f64, f64) -> f64>,
+) -> Vec<Warning> {
     let block = || sq(-40.0, -30.0, 40.0, 30.0);
     let region = if part { reg(vec![block(), sq(-20.0, -15.0, 20.0, 15.0)]) } else { reg(vec![block()]) };
     let stock = reg(vec![block()]);
@@ -109,13 +117,13 @@ fn judge_with(moves: &[Move], tool: &ToolGeom, mode: Mode, part: bool, prior: Op
             Ok(d) => d,
             Err(e) => panic!("prior: {e:?}"),
         };
-        acquit_reach_by_prior(&p, &cx, &[], &Columns::of_grid(&dex), 0.05, &mut w);
+        acquit_reach_by_prior(&p, &cx, &[], &Columns::of_grid(&dex), exact, 0.05, &mut w);
     }
     w
 }
 
 fn judge(moves: &[Move], tool: &ToolGeom) -> Vec<Warning> {
-    judge_with(moves, tool, Mode::Boundary, true, None)
+    judge_with(moves, tool, Mode::Boundary, true, None, None)
 }
 
 /// The moves the shank law named on stock, in order.
@@ -164,9 +172,9 @@ fn a_ramp_deeper_than_the_flutes_reach_puts_the_shank_in_stock() {
     let ramp = |z1: f64| [mv(MoveKind::Rapid, (-30.0, 0.0, 50.0), (-30.0, 0.0, TOP)), mv(MoveKind::Feed, (-30.0, 0.0, TOP), (10.0, 0.0, z1))];
     let tool = mill(15.0, 5.0);
     // Down 30 in one pass: from Z 25 the block ahead stands over the flutes.
-    assert_eq!(shank_hits(&judge_with(&ramp(10.0), &tool, Mode::Area, false, None)), vec![1]);
+    assert_eq!(shank_hits(&judge_with(&ramp(10.0), &tool, Mode::Area, false, None, None)), vec![1]);
     // Down 12: within the flutes the whole way.
-    assert_eq!(shank_hits(&judge_with(&ramp(28.0), &tool, Mode::Area, false, None)), Vec::<usize>::new());
+    assert_eq!(shank_hits(&judge_with(&ramp(28.0), &tool, Mode::Area, false, None, None)), Vec::<usize>::new());
 }
 
 #[test]
@@ -180,10 +188,10 @@ fn an_arbor_narrower_than_its_head_is_read_the_same_way() {
 fn the_program_ahead_that_faced_below_the_flutes_reach_acquits_the_hit() {
     let (moves, tool) = (contour(&[15.0]), mill(15.0, 5.0));
     // Faced to Z 28: under the flutes' reach (Z 30) everywhere.
-    let w = judge_with(&moves, &tool, Mode::Boundary, true, Some((28.0, BLOCK)));
+    let w = judge_with(&moves, &tool, Mode::Boundary, true, Some((28.0, BLOCK)), None);
     assert_eq!(shank_hits(&w), Vec::<usize>::new(), "{w:?}");
     // Faced only to Z 35: 5 mm still stands over the flutes.
-    let w = judge_with(&moves, &tool, Mode::Boundary, true, Some((35.0, BLOCK)));
+    let w = judge_with(&moves, &tool, Mode::Boundary, true, Some((35.0, BLOCK)), None);
     assert_eq!(shank_hits(&w), vec![2, 3, 4, 5], "{w:?}");
 }
 
@@ -194,9 +202,33 @@ fn past_a_program_ahead_smaller_than_the_block_is_air() {
     // round the ring reaches X +-30, Y +-25, over the block the setup
     // declares but past every column the program ahead holds.
     let carried = [-27.0, -22.0, 27.0, 22.0];
-    let w = judge_with(&moves, &tool, Mode::Boundary, true, Some((28.0, carried)));
+    let w = judge_with(&moves, &tool, Mode::Boundary, true, Some((28.0, carried)), None);
     assert_eq!(shank_hits(&w), Vec::<usize>::new(), "{w:?}");
     // Its columns 5 mm over the flutes' reach still meet the shank.
-    let w = judge_with(&moves, &tool, Mode::Boundary, true, Some((35.0, carried)));
+    let w = judge_with(&moves, &tool, Mode::Boundary, true, Some((35.0, carried)), None);
+    assert_eq!(shank_hits(&w), vec![2, 3, 4, 5], "{w:?}");
+}
+
+#[test]
+fn a_grid_that_still_convicts_is_read_again_exactly() {
+    let (moves, tool) = (contour(&[15.0]), mill(15.0, 5.0));
+    // The grid says the program ahead left the block at Z 35, 5 mm over
+    // the flutes' reach (Z 30); read again, it took everything to Z 28.
+    let asked = std::cell::Cell::new(f64::INFINITY);
+    let cut: &dyn Fn(Point2, f64, f64) -> f64 = &|_, lo, _| {
+        asked.set(asked.get().min(lo));
+        lo
+    };
+    let w = judge_with(&moves, &tool, Mode::Boundary, true, Some((35.0, BLOCK)), Some(cut));
+    assert_eq!(shank_hits(&w), Vec::<usize>::new(), "{w:?}");
+    // Asked only over the flutes' reach, where the grid convicts.
+    assert!(asked.get() >= 30.0 && asked.get() < 35.0, "asked from Z {}", asked.get());
+    // Read again, Z 33 still stands: the shank meets it.
+    let stands: &dyn Fn(Point2, f64, f64) -> f64 = &|_, lo, hi| hi.min(33.0).max(lo);
+    let w = judge_with(&moves, &tool, Mode::Boundary, true, Some((35.0, BLOCK)), Some(stands));
+    assert_eq!(shank_hits(&w), vec![2, 3, 4, 5], "{w:?}");
+    // A column it cannot read keeps the grid's word.
+    let unread: &dyn Fn(Point2, f64, f64) -> f64 = &|_, _, hi| hi;
+    let w = judge_with(&moves, &tool, Mode::Boundary, true, Some((35.0, BLOCK)), Some(unread));
     assert_eq!(shank_hits(&w), vec![2, 3, 4, 5], "{w:?}");
 }

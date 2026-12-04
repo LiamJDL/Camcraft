@@ -64,7 +64,7 @@ pub(super) fn kerf_reach(path: &Toolpath, cx: &VerifyContext, rest: &Rest, chord
         if named.contains(&i) {
             continue; // law (c) or (c3) named it: one word per move
         }
-        if buried(m, cx, &bands, (chord_tol, step), &|q| rest.surface_before(q, i), &|q| rest.in_stock(q)) {
+        if buried(m, cx, &bands, (chord_tol, step), &|q| rest.surface_before(q, i), &|q| rest.in_stock(q), &|_, _, t| t) {
             warns.push(Warning::ShankHit { at: i, part: false });
         }
     }
@@ -82,7 +82,10 @@ fn stands_down(cx: &VerifyContext) -> bool {
 /// Whether one move's kerf `bands` meet a column top above the flutes:
 /// `top(q)` is q's top before the move, `in_stock(q)` whether q holds
 /// material at all. Shared with the re-read against the program ahead,
-/// which passes the lower of this path's rest and that program's.
+/// which passes the lower of this path's rest and that program's, and
+/// reads a top that still convicts again exactly: `exact(q, over, top)`
+/// is the top standing between `over` and `top` (`over` when nothing
+/// does), and the verdict's own reading passes `top` back.
 pub(super) fn buried(
     m: &Move,
     cx: &VerifyContext,
@@ -90,6 +93,7 @@ pub(super) fn buried(
     (chord_tol, step): (f64, f64),
     top: &dyn Fn(Point2) -> f64,
     in_stock: &dyn Fn(Point2) -> bool,
+    exact: &dyn Fn(Point2, f64, f64) -> f64,
 ) -> bool {
     let (r, flute) = (cx.tool.radius, cx.tool.flute_len);
     if bands.is_empty() || m.kind == MoveKind::Rapid || stands_down(cx) || !(flute.is_finite() && flute > 0.0) {
@@ -116,7 +120,13 @@ pub(super) fn buried(
             let h0 = z + above * az - band_r * sine;
             // Law (c)'s Z-window skip: no column stands above the stock top.
             h0 < cx.stock_top_z
-                && disc(p, band_r.min(r - tol)).any(|q| in_stock(q) && top(q) > (entry_z(m, q, r, z) + flute).max(h0) + tol)
+                && disc(p, band_r.min(r - tol)).any(|q| {
+                    let over = (entry_z(m, q, r, z) + flute).max(h0) + tol;
+                    in_stock(q) && {
+                        let t = top(q);
+                        t > over && exact(q, over, t) > over
+                    }
+                })
         })
     })
 }

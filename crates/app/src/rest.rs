@@ -56,10 +56,12 @@
 
 mod across;
 mod ahead;
+mod exact;
 mod carried_cache;
 mod pilots;
 mod staged;
 
+pub use exact::ExactAhead;
 pub use pilots::{drills_ahead, turned_ahead, DrillAhead, TurnedAhead};
 pub use staged::{prior_simulations, stage as stage_prior, StagedPrior};
 
@@ -178,6 +180,9 @@ pub struct PriorPlan {
     /// cut - each turn and the cut operations of that setup. Empty for a
     /// same-setup plan.
     carried: Vec<(crate::stock_sim::CarryTurn, Vec<Ahead>)>,
+    /// #5448: the origin's stock mesh and each segment's frame, for the
+    /// exact re-read of one column ([`ExactAhead`]).
+    exact: Option<exact::Frames>,
 }
 
 impl PriorPlan {
@@ -185,6 +190,12 @@ impl PriorPlan {
     /// posed predecessor the column grid cannot cut) is the caller's
     /// "prior unknown" - the raw stock, never an acquittal.
     pub fn simulate(self) -> Result<Dexel, String> {
+        self.simulate_exact().map(|(d, _)| d)
+    }
+
+    /// [`PriorPlan::simulate`], and the plan kept for the exact re-read
+    /// of one column (#5448).
+    pub fn simulate_exact(self) -> Result<(Dexel, Option<ExactAhead>), String> {
         let mut held = self.held;
         sweep(&mut held, &self.ahead)?;
         for (turn, ops) in &self.carried {
@@ -195,7 +206,9 @@ impl PriorPlan {
             };
             sweep(&mut held, ops)?;
         }
-        held.into_tops()
+        let tops = held.into_tops()?;
+        let ops = std::iter::once(self.ahead).chain(self.carried.into_iter().map(|(_, o)| o)).collect();
+        Ok((tops, self.exact.and_then(|f| f.with_ops(ops))))
     }
 }
 
@@ -260,6 +273,7 @@ pub fn prior_plan(world: &World, name: &str, setup: Option<&str>, tool_r: f64) -
     let chain = chain_of(world, name, setup, true)?;
     let crosses = chain.crosses();
     let origin = crate::setup::effective(world, chain.origin());
+    let exact = exact::frames_of(world, &chain, &origin);
     let mut segs = chain.segments.into_iter();
     let first: Vec<Ahead> = segs.next().map(|s| s.ops).unwrap_or_default().into_iter().filter(|a| a.cut).collect();
     let carried: Vec<(crate::stock_sim::CarryTurn, Vec<Ahead>)> = segs
@@ -292,10 +306,10 @@ pub fn prior_plan(world: &World, name: &str, setup: Option<&str>, tool_r: f64) -
     let min_r = ahead.iter().map(|a| a.nose.unwrap_or(a.radius)).filter(|r| *r > 0.0).fold(tool_r, f64::min);
     if !crosses {
         let held = stock_sim::carry::first_held(world, setup, min_r)?;
-        return Ok(Some(PriorPlan { held, ahead: first, carried }));
+        return Ok(Some(PriorPlan { held, ahead: first, carried, exact }));
     }
     let held = Held::Carried(stock_sim::carry::first_carried(world, origin.as_deref(), min_r)?);
-    Ok(Some(PriorPlan { held, ahead: first, carried }))
+    Ok(Some(PriorPlan { held, ahead: first, carried, exact }))
 }
 
 /// The staleness story re-machining adds to `stale_reason`'s list of

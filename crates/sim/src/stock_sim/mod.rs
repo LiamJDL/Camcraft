@@ -190,7 +190,7 @@ pub use rotary_slice::{rotary_pose_tol, simulate_rotary_slice};
 pub use field_rotary::{rotary_chords, rotary_chords_law, ChordLaw, RotaryChordStats, MAX_SUBCHORDS, ROTARY_COLUMN_REFUSAL};
 pub use gouge::dist_seg_tri;
 pub use kernel::{cells_across, measure, part_surface, StockError, StockReport};
-pub use left::{left_edge, program_left, LeftInput, LeftReport, Piece, Rigid, SetupCut, Within, LEFT_MAX_VOXELS, LEFT_REPORT_MIN};
+pub use left::{left_edge, program_left, top_at, LeftInput, LeftReport, Piece, Rigid, SetupCut, Within, LEFT_MAX_VOXELS, LEFT_REPORT_MIN};
 pub use preview::{preview, Preview, PreviewCamera};
 pub use scan::{envelope_scan, envelope_scan_centers, envelope_scan_turned, envelope_scan_within, EnvelopeReport};
 pub use scan_hidden::{HiddenRest, ScanBudget};
