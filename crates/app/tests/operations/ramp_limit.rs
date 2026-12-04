@@ -3,9 +3,11 @@
 //! generated path, advisory: the operation stays Ok and nothing holds
 //! the post. A tool that states no angle, or 90 degrees, names none. A
 //! second pocket over the region the first one cleared goes down
-//! through air, and the program ahead acquits it.
+//! through air, and the program ahead acquits it. The verdict is cached
+//! with the path, so stating, changing or clearing the angle marks the
+//! operation Stale until it is generated again.
 //!
-//! Gate map (#5447): covers app::operation (generate), app::commands
+//! Gate map (#5447): covers app::operation (generate, stamp), app::commands
 //! (ChangeTool, PasteOperation), sim::verify (ramp_limit).
 //! Provenance: our own test over the catalog case 2d/first-part (#2392),
 //! a made-up plate.
@@ -121,4 +123,23 @@ fn a_second_pocket_over_the_cleared_shelf_is_acquitted_by_the_program_ahead() {
     );
     let (found, _) = ramps(&w, "2D Pocket2");
     assert!(found.is_empty(), "the first pocket cleared the shelf: {found:?}");
+}
+
+#[test]
+fn stating_changing_or_clearing_a_limit_marks_the_operation_stale() {
+    let w = world::new_world();
+    let proj = repo("examples/catalog/2d/first-part/first-part.camproj");
+    project::load(&w, &proj).unwrap_or_else(|e| panic!("load {}: {e}", proj.display()));
+    let pocket = model::find_by_name(&w, POCKET).expect("the case's pocket");
+    assert_eq!(operation::status_of(&w, &pocket), OpStatus::Ok, "no angle stated: the saved cache is current");
+    let tool_name = model::operation_of(&w, &pocket).expect("the pocket").tool;
+    let mut h = History::default();
+    for limit in [Some(0.5), Some(5.0), None] {
+        let mut tool = model::find_by_name(&w, &tool_name).and_then(|e| model::tool_of(&w, &e)).expect("its tool");
+        tool.catalog.max_ramp_deg = limit;
+        h.execute(&w, ChangeTool::new(&w, &tool_name, tool).unwrap_or_else(|e| panic!("{limit:?}: {e}")));
+        assert_eq!(operation::status_of(&w, &pocket), OpStatus::Stale, "{limit:?}: the verdict is judged again");
+        h.execute(&w, GenerateOperation::new(&w, POCKET).unwrap_or_else(|e| panic!("generate {limit:?}: {e}")));
+        assert_eq!(operation::status_of(&w, &pocket), OpStatus::Ok, "{limit:?} after generate");
+    }
 }

@@ -31,6 +31,10 @@ unchanged until a tool states one.
   design (engrave, carve, cone, 3D finish and the multi-axis and turned
   families) and a move whose tool axis leans off the upright stand it down.
   A tilted 3+2 frame passes no angle.
+- The stamp: the verdict is cached with the path, so the angle rides the
+  operation's stamp (`stamp_tool`). Stating, changing or clearing it marks
+  the tool's operations Stale until they are generated again. A tool that
+  states no angle writes no bytes, so no saved cache moves.
 
 **Considered and dropped.** Holding the post: a steep entry wears or
 breaks a tool, it does not cut the part wrong, and a held post would make a

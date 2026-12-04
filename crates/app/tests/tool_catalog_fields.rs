@@ -2,7 +2,8 @@
 //! the maximum ramp angle of #5447, notes) round-trip through the project file and the tool library, edit
 //! through the undoable tool commands (one undo step), are refused by
 //! name when unusable, are absent from files of tools without them, and
-//! change no toolpath input.
+//! change no toolpath input (the ramp angle marks its operations Stale,
+//! because verify's verdict on it is cached with the path).
 //! Provenance: our own tests over our own command model.
 //!
 //! Gate map (M4.4): covers app::commands (tool), app::project (ToolDto), app::tool_library.
