@@ -4421,7 +4421,7 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
                 let prior = crate::stock_sim::Columns::of_grid(dex);
                 verify::acquit_by_prior(&path, &prior, geom.radius, Z_TOL, &mut warns);
                 verify::acquit_plunge_by_prior(&path, &prior, geom.radius, Z_TOL, &mut warns);
-                verify::acquit_reach_by_prior(&path, &ctx, &prior, Z_TOL, &mut warns);
+                verify::acquit_reach_by_prior(&path, &ctx, &material.bodies, &prior, Z_TOL, &mut warns);
                 verify::acquit_ramp_by_prior(&path, &ctx, &prior, &mut warns);
             }
             // #1444: an undercut answers to the part's solid with the

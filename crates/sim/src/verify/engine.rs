@@ -83,6 +83,9 @@ pub fn verify_bodies(
 
     // (c) Shank/holder reach and (c3) the mid-turn sweep - [`reach`].
     reach::band_reach(path, cx, &rest, chord_tol, &mut warns);
+    // (c4) The bands (c) excuses in the kerf, above the flutes (#5448) -
+    // [`super::kerf_reach`].
+    super::kerf_reach::kerf_reach(path, cx, &rest, chord_tol, &mut warns);
 
     // (g) The undercut law (#1444) - [`super::undercut`]: it owns the
     // bands and the Z moves of an undercut path.

@@ -144,6 +144,8 @@ fn containment_outside_without_stock_clears_with_extension_never_the_recess() {
     let name = imp.name.clone();
     h.execute(&world, imp);
     let tool = catalog().into_iter().find(|(n, _)| *n == TOOL).map(|(_, t)| t).expect("catalog");
+    // #5448: the one level is 25 mm deep; a 22 mm flute leaves the shank in the band's wall above it.
+    let tool = camcraft_app::tools::Tool { flute_len: 30.0, ..tool };
     h.execute(&world, AddTool::new(&world, TOOL, tool).expect("tool"));
     let (c, recess_r) = recess(&world, &name);
     let src = sel(&name, top_face(&world, &name, -5.0));
