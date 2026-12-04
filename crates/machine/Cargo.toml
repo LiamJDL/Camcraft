@@ -1,0 +1,26 @@
+[package]
+name = "camcraft-machine"
+description = "Machine playback: a posted program played on a machine file's URDF model, with every hit and near miss between the moving machine, the tool and the work named by its NC line and clearance."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "camcraft-machine"
+path = "src/main.rs"
+
+[dependencies]
+camcraft-geometry = { workspace = true }
+camcraft-post = { workspace = true }
+camcraft-sim = { workspace = true }
+camcraft-simview = { path = "../simview" }
+serde_json = { workspace = true }
+rayon = { workspace = true }
+eframe = { workspace = true }
+egui = { workspace = true }
+egui-wgpu = { workspace = true }
+# Named only for its default features (x11, wayland), as camcraft-ui-kit does: eframe turns them off.
+winit = { workspace = true }
+wgpu = { workspace = true }
+pollster = { workspace = true }
+png = { workspace = true }
