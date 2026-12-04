@@ -104,7 +104,10 @@ pub fn acquit_plunge_by_prior(path: &Toolpath, prior: &Columns<'_>, tool_r: f64,
 /// stock wherever the path did not cut, so they are read again with each
 /// column's top the lower of that rest and the prior's column there
 /// (`bodies` as the verdict read them): a conviction stands while they
-/// still meet a top above the flutes.
+/// still meet a top above the flutes. A point off the prior's grid is
+/// read as law (c)'s re-read reads a disc there: wholly past the stock
+/// it is air, at the grid's rim the boundary column answers - a body
+/// carried in smaller than the declared block leaves air round it.
 pub fn acquit_reach_by_prior(
     path: &Toolpath,
     cx: &VerifyContext,
@@ -147,7 +150,12 @@ pub fn acquit_reach_by_prior(
             || rest.as_ref().is_some_and(|rest| {
                 let top = |q: Point2| {
                     let own = rest.surface_before(q, at);
-                    prior_surface(prior, q, 0.0).map_or(own, |t| own.min(t))
+                    let ahead = match prior_surface(prior, q, 0.0) {
+                        None if past_the_stock(prior, q, 0.0) => Some(f64::NEG_INFINITY),
+                        None => prior_surface(prior, q, prior.cell()),
+                        t => t,
+                    };
+                    ahead.map_or(own, |t| own.min(t))
                 };
                 super::kerf_reach::buried(m, cx, &kerf, (chord_tol, kerf_step), &top, &|q| rest.in_stock(q))
             })

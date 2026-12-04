@@ -8,7 +8,10 @@
 //! (a hole cut all the way down) it is clear. A ramp that goes deeper
 //! into the block than the flutes reach, and an arbor narrower than its
 //! head, are read the same way. The program ahead that faced the block below the flutes' reach
-//! acquits the hit; one that left the block above it does not.
+//! acquits the hit; one that left the block above it does not. A program ahead whose grid covers
+//! less than the block (a body carried in from an earlier setup, cut smaller) leaves air past its
+//! edge, as law (c)'s re-read reads it: the hit is acquitted there, and a tall column on the grid
+//! still convicts.
 //!
 //! Provenance: our own fixtures, specced from the #5448 report and the
 //! shop rule that the axial depth of cut stays within the flute length;
@@ -25,6 +28,9 @@ use camcraft_sim::verify::{Mode, ToolGeom, VerifyContext, Warning, acquit_reach_
 
 /// The block's top.
 const TOP: f64 = 40.0;
+
+/// The block's bounds (x0, y0, x1, y1).
+const BLOCK: [f64; 4] = [-40.0, -30.0, 40.0, 30.0];
 
 fn sq(x0: f64, y0: f64, x1: f64, y1: f64) -> Loop {
     let pts = vec![Point2::new(x0, y0), Point2::new(x1, y0), Point2::new(x1, y1), Point2::new(x0, y1)];
@@ -80,7 +86,8 @@ fn path(moves: Vec<Move>) -> Toolpath {
 
 /// `moves` with `tool` in `mode`: round the part (`part`) or over the
 /// whole block.
-fn judge_with(moves: &[Move], tool: &ToolGeom, mode: Mode, part: bool, prior_top: Option<f64>) -> Vec<Warning> {
+/// `prior`: the program ahead's grid, its top and its bounds (x0, y0, x1, y1).
+fn judge_with(moves: &[Move], tool: &ToolGeom, mode: Mode, part: bool, prior: Option<(f64, [f64; 4])>) -> Vec<Warning> {
     let block = || sq(-40.0, -30.0, 40.0, 30.0);
     let region = if part { reg(vec![block(), sq(-20.0, -15.0, 20.0, 15.0)]) } else { reg(vec![block()]) };
     let stock = reg(vec![block()]);
@@ -97,8 +104,8 @@ fn judge_with(moves: &[Move], tool: &ToolGeom, mode: Mode, part: bool, prior_top
     };
     let p = path(moves.to_vec());
     let mut w = verify(&p, &cx);
-    if let Some(top) = prior_top {
-        let dex = match Dexel::block(-40.0, -30.0, 40.0, 30.0, top, 0.5) {
+    if let Some((top, [x0, y0, x1, y1])) = prior {
+        let dex = match Dexel::block(x0, y0, x1, y1, top, 0.5) {
             Ok(d) => d,
             Err(e) => panic!("prior: {e:?}"),
         };
@@ -173,9 +180,23 @@ fn an_arbor_narrower_than_its_head_is_read_the_same_way() {
 fn the_program_ahead_that_faced_below_the_flutes_reach_acquits_the_hit() {
     let (moves, tool) = (contour(&[15.0]), mill(15.0, 5.0));
     // Faced to Z 28: under the flutes' reach (Z 30) everywhere.
-    let w = judge_with(&moves, &tool, Mode::Boundary, true, Some(28.0));
+    let w = judge_with(&moves, &tool, Mode::Boundary, true, Some((28.0, BLOCK)));
     assert_eq!(shank_hits(&w), Vec::<usize>::new(), "{w:?}");
     // Faced only to Z 35: 5 mm still stands over the flutes.
-    let w = judge_with(&moves, &tool, Mode::Boundary, true, Some(35.0));
+    let w = judge_with(&moves, &tool, Mode::Boundary, true, Some((35.0, BLOCK)));
+    assert_eq!(shank_hits(&w), vec![2, 3, 4, 5], "{w:?}");
+}
+
+#[test]
+fn past_a_program_ahead_smaller_than_the_block_is_air() {
+    let (moves, tool) = (contour(&[15.0]), mill(15.0, 5.0));
+    // The body carried in stands only to X +-27, Y +-22: the shank's disc
+    // round the ring reaches X +-30, Y +-25, over the block the setup
+    // declares but past every column the program ahead holds.
+    let carried = [-27.0, -22.0, 27.0, 22.0];
+    let w = judge_with(&moves, &tool, Mode::Boundary, true, Some((28.0, carried)));
+    assert_eq!(shank_hits(&w), Vec::<usize>::new(), "{w:?}");
+    // Its columns 5 mm over the flutes' reach still meet the shank.
+    let w = judge_with(&moves, &tool, Mode::Boundary, true, Some((35.0, carried)));
     assert_eq!(shank_hits(&w), vec![2, 3, 4, 5], "{w:?}");
 }
