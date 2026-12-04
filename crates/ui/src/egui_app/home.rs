@@ -121,7 +121,7 @@ pub(super) fn page(ui: &mut Ui, state: &mut State, pal: &Tokens) {
         ui.label(RichText::new(TITLE).size(pal.font_label * 1.4).strong().color(pal.text));
         ui.add_space(pal.item_spacing_y * 2.0);
         if entries.is_empty() {
-            ui.label(RichText::new(NO_RECENT).color(pal.text_faint));
+            ui.label(RichText::new(NO_RECENT).color(pal.text_dim));
         }
         for e in &entries {
             ui.horizontal(|ui| {
@@ -130,7 +130,7 @@ pub(super) fn page(ui: &mut Ui, state: &mut State, pal: &Tokens) {
                 let path = shown_path(&e.path);
                 let clicked = resp.clicked();
                 resp.on_hover_text(&path).on_disabled_hover_text(e.refusal(RecentKind::Project));
-                ui.label(RichText::new(path).size(pal.font_row).color(pal.text_faint));
+                ui.label(RichText::new(path).size(pal.font_row).color(pal.text_dim));
                 if clicked {
                     pick = Some(Pick::Recent(e.path.clone()));
                 }

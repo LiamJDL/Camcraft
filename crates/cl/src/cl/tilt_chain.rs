@@ -1,14 +1,31 @@
-//! The joint solution of one pose on a two-rotary tilt chain (#4417),
-//! chosen for continuity from the angles the rotaries hold.
+//! The joint angles of a two-rotary tilt chain (#4417): which angles an
+//! A rotary about X and a B rotary about Y must hold so that the tool
+//! stands on the axis the stream's letters state, for the nest order
+//! that the machine file gives, chosen from the angles the rotaries
+//! already hold.
 //!
-//! Provenance: inverse kinematics of the serial chain Rx(A)·Ry(B)·Z
-//! (J. J. Craig, "Introduction to Robotics", ch. 3-4: the two solutions
-//! of a wrist, and the singular pose where the outer joint is free).
-//! The rule is ours: the decision on #4417 (continuity, one judged pose,
-//! a named refusal in place of a flip inside a cut).
+//! One rule, one implementation: this module sits next to the pose law
+//! it solves for ([`super::pose`]). Every consumer - the post's `G43.4`
+//! prelude (`chainAngles`, through the host call in `post::tilt_chain`
+//! over the `post::machine` facade), the machine travel check
+//! (`post::machine::tilt_chain`'s `JointTrack`) and the simulation's
+//! replay timeline (#4500) - calls the same [`Chain::solve`] with the
+//! same held state, so the replay turns the angles the post writes and
+//! the check judges.
+//!
+//! Provenance: the product of rotations along a serial chain (J. J.
+//! Craig, "Introduction to Robotics", ch. 2-3) and our own pose law
+//! (`cl::pose`: axis = Ry(B)·Rx(A)·Z, B the outer factor). A head chain
+//! puts its outer (parent) rotary on the left of the product; a table
+//! chain turns the work, so the tool seen from the work takes the
+//! inverse and the rotary nearest the work is on the left. The inverse
+//! kinematics of one pose is Craig ch. 3-4: the two solutions of a
+//! wrist, and the singular pose where the outer joint is free.
 
-use super::tilt_chain::{tilt_nest, Chain, Rotary, TiltNest, DUST};
-use crate::post::cnc::lattice_angle;
+use serde_json::Value;
+
+/// Below this, an angle (degrees) or a component is zero.
+const DUST: f64 = 1e-9;
 
 /// The largest turn (deg) of either tilt rotary between two poses of one
 /// cut, beyond the angle between their tool axes. The two joint
@@ -18,6 +35,105 @@ use crate::post::cnc::lattice_angle;
 /// A larger turn means that the continuous branch left the travel and
 /// only the other branch is left: a flip.
 pub const CUT_TURN_MAX: f64 = 90.0;
+
+/// Which letter is the outer factor of the chain's tool-axis product.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TiltNest {
+    /// B is the outer factor, as in the pose law: the letters are the
+    /// joint angles.
+    Letters,
+    /// A is the outer factor: the joint angles are solved again.
+    AOuter,
+    /// The file does not say which rotary carries the other.
+    Unstated,
+}
+
+/// One rotary of the tilt pair, as the post script reads it
+/// (`machine.rotaries`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Rotary {
+    pub name: String,
+    pub direction: [f64; 3],
+    pub travel: Option<(f64, f64)>,
+    pub parent: Option<String>,
+    pub turns_part: Option<bool>,
+    /// The control reads the word negated (`table_rh`).
+    pub table_rh: bool,
+}
+
+/// The tilt pair of a machine: an A rotary about X and a B rotary about
+/// Y. None when the machine does not state both.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Chain {
+    pair: Option<(Rotary, Rotary)>,
+}
+
+/// A finite number out of a JSON value, or nothing.
+fn num(v: Option<&Value>) -> Option<f64> {
+    v.and_then(Value::as_f64).filter(|x| x.is_finite())
+}
+
+/// The first rotary named `letter` in the `rotaries` array, when its
+/// direction lies along component `k` (0 X, 1 Y) within 0.998 of its
+/// length squared - the posts' own test. The array carries the rotaries
+/// under `name` (the script's `machine.rotaries`) or under `letter`
+/// (the machine mirror's `kinematics.static.rotaries`): the same
+/// rotaries, in the two shapes the post grammar states them.
+fn tilting(rotaries: &[Value], letter: &str, k: usize) -> Option<Rotary> {
+    let r = rotaries.iter().find(|r| {
+        r.get("name")
+            .or_else(|| r.get("letter"))
+            .and_then(Value::as_str)
+            .is_some_and(|n| n.eq_ignore_ascii_case(letter))
+    })?;
+    let d = r.get("direction").and_then(Value::as_array).filter(|d| d.len() == 3)?;
+    let direction = [num(d.first())?, num(d.get(1))?, num(d.get(2))?];
+    let n2 = direction.iter().map(|v| v * v).sum::<f64>();
+    if !(n2 > 0.0 && direction[k] * direction[k] >= 0.998 * n2) {
+        return None;
+    }
+    let travel = r
+        .get("travel")
+        .and_then(Value::as_array)
+        .filter(|t| t.len() == 2)
+        .and_then(|t| Some((num(t.first())?, num(t.get(1))?)));
+    Some(Rotary {
+        name: letter.to_owned(),
+        direction,
+        travel,
+        parent: r.get("parent").and_then(Value::as_str).map(str::to_ascii_uppercase),
+        turns_part: r.get("turnsPart").and_then(Value::as_bool),
+        table_rh: r.get("signConvention").and_then(Value::as_str) == Some("table_rh"),
+    })
+}
+
+/// A finite pose angle as it is read back from the serialized stream:
+/// the word's 0.001 deg lattice, the same rounding the post's stream
+/// dump applies to every angle it writes.
+#[must_use]
+pub fn lattice_angle(v: f64) -> f64 {
+    (v * 1000.0).round() as i64 as f64 / 1000.0
+}
+
+/// The nest of the pair: see [`TiltNest`].
+#[must_use]
+pub fn tilt_nest(a: &Rotary, b: &Rotary) -> TiltNest {
+    let b_on_a = b.parent.as_deref() == Some("A");
+    let a_on_b = a.parent.as_deref() == Some("B");
+    let outer_a = match (a.turns_part, b.turns_part) {
+        // A head chain: the parent is the outer factor.
+        (Some(false), Some(false)) if b_on_a => true,
+        (Some(false), Some(false)) if a_on_b => false,
+        // A table chain: the rotary nearest the work is the outer factor.
+        (Some(true), Some(true)) if b_on_a => false,
+        (Some(true), Some(true)) if a_on_b => true,
+        // A table under a head: the table is the outer factor.
+        (Some(true), Some(false)) => true,
+        (Some(false), Some(true)) => false,
+        _ => return TiltNest::Unstated,
+    };
+    if outer_a { TiltNest::AOuter } else { TiltNest::Letters }
+}
 
 /// The solution of one pose.
 #[derive(Clone, Debug, PartialEq)]
@@ -89,6 +205,21 @@ fn axis_change(from: [f64; 2], to: [f64; 2]) -> f64 {
 }
 
 impl Chain {
+    /// The tilt pair of the script's `machine.rotaries` array (or the
+    /// machine mirror's `kinematics.static.rotaries` - see [`tilting`]).
+    #[must_use]
+    pub fn from_rotaries(rotaries: &Value) -> Self {
+        let rs = rotaries.as_array().map(Vec::as_slice).unwrap_or(&[]);
+        let pair = tilting(rs, "A", 0).zip(tilting(rs, "B", 1));
+        Self { pair }
+    }
+
+    /// True when the machine states the A-about-X and B-about-Y pair.
+    #[must_use]
+    pub fn has_pair(&self) -> bool {
+        self.pair.is_some()
+    }
+
     /// The refusal of joints that leave a tilt rotary's travel, in the
     /// post's words. None on a machine without the pair.
     #[must_use]

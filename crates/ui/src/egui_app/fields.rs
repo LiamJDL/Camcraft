@@ -302,6 +302,8 @@ pub(super) fn combo_with_missing(ui: &mut Ui, id: &str, idx: &mut usize, names: 
     super::layout::name_by_row(ui, r)
 }
 
+pub(crate) use super::fields_search::{search_combo, search_combo_owned};
+
 /// Same, for owned name lists (tool/source lists built per frame).
 pub(crate) fn combo_owned(ui: &mut Ui, id: &str, idx: &mut usize, names: &[String]) -> egui::Response {
     let refs: Vec<&str> = names.iter().map(String::as_str).collect();

@@ -661,7 +661,8 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
                 )));
             }
             // #4303: the finish sequence rides picked closed rings cut in
-            // computer, without tabs; every other form is refused by name.
+            // computer, without tabs (#4308: or picked open runs, below);
+            // every other form is refused by name.
             if finish.is_some() {
                 let why = if sketch_contour.is_some() {
                     Some("a DXF sketch source".to_string())
@@ -793,9 +794,11 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
                                         && m.ends_with("no safe cutting room remains")
                             )
                     };
-                    if finish.is_some() && !runs.is_empty() {
+                    // #4308: open runs take the finish sequence alone;
+                    // rings and runs in one pick list are not banded yet.
+                    if finish.is_some() && !runs.is_empty() && !region.is_empty() {
                         return Err(GenError::Invalid(
-                            "the finish sequence cuts picked closed rings only, not open runs; turn the finish sequence off".into(),
+                            "the finish sequence cuts picked closed rings or picked open runs, not the two in one operation; pick one kind, or turn the finish sequence off".into(),
                         ));
                     }
                     let rings = |cp: &ContourParams| {
@@ -864,8 +867,33 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
                     // no tilt frame: world facets are the job's frame).
                     let stock_at = |z: f64| stock_facets.as_deref().map_or(Ok(None), |f| cut(f, &[], z));
                     let part_at = |z: f64| if keep_parts.is_empty() { Ok(None) } else { cut(&keep_parts, &[], z) };
+                    let banded = finish.is_some() && !runs.is_empty();
+                    if let Some(f) = finish.as_ref().filter(|_| banded) {
+                        // #4308: every run at one radial band, then the
+                        // next band. The gate above leaves no rings, no
+                        // tabs, no 'Do not touch' and no control comp here.
+                        path = machining2d::contour_finish_each(&cp, f, *finish_feed, |bp| {
+                            let mut band = Toolpath::new(Vec::new());
+                            for run in &runs {
+                                let next = if part_solid {
+                                    machining2d::contour_open_run(run, bp, &section_at)
+                                } else {
+                                    machining2d::contour_open_run_sided(run, bp, *side, &stock_at, &part_at)
+                                };
+                                let next = next.map_err(|e| e.after_moves(&band.moves))?;
+                                let said = next.notes.clone();
+                                band = stitch(band, next);
+                                for n in said {
+                                    if !band.notes.contains(&n) {
+                                        band.notes.push(n);
+                                    }
+                                }
+                            }
+                            Ok(band)
+                        })?;
+                    }
                     let multi_items = !region.is_empty() || runs.len() > 1;
-                    for run in &runs {
+                    for run in runs.iter().filter(|_| !banded) {
                         // #1015: a run refused shows the rings and runs before it.
                         let res = if part_solid {
                             match avoid_active {
@@ -2891,8 +2919,8 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
         // not a boundary line). A V-bit cuts wider than the kerf's claim;
         // that tooling question is M10.1's.
         // #1869: a sketch pick rides its own analytic strokes.
-        OpParams::Trace { stepdown, feed, plunge_feed, climb, .. }
-        | OpParams::Engrave { stepdown, feed, plunge_feed, climb, .. } => {
+        OpParams::Trace { stepdown, feed, plunge_feed, climb, picks, .. }
+        | OpParams::Engrave { stepdown, feed, plunge_feed, climb, picks, .. } => {
             let trace = TraceParams {
                 clearance_z: hl.clearance,
                 retract_z: hl.retract,
@@ -2905,6 +2933,13 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
                 stock_top: lk.approach.stock_top,
             };
             if let Some(strokes) = &sketch_mark {
+                // #3325: a pick re-seats a closed loop; a sketch stroke is
+                // not one, so the pick is refused by name, never dropped.
+                if matches!(&params, OpParams::Trace { .. }) && !picks.is_empty() {
+                    return Err(GenError::Invalid(
+                        "Trace: a start or exit point is not taken on a sketch pick yet - its strokes are cut in their drawn order; clear the point on this operation".into(),
+                    ));
+                }
                 // #1869 with #3349: the strokes are not loops, so no
                 // keep-out is planned into them. A "Do not touch" spec
                 // judges them after fixture routing (`protect_path`).
@@ -2915,6 +2950,11 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
                 // Trace keeps its line; `protect_path` judges it below.
                 let path = match (&avoid_spec, &params) {
                     (Some(spec), OpParams::Engrave { .. }) => machining2d::trace_avoid(&region, &trace, spec)?,
+                    // #3325: the loop cut first and the loop cut last, each
+                    // seated at its pick; a pick may sit 1.5 tool diameters
+                    // from the line (the contour's reach law). No pick is
+                    // `trace` itself.
+                    (_, OpParams::Trace { .. }) => machining2d::trace_picked(&region, &trace, picks, d * 1.5)?,
                     _ => machining2d::trace(&region, &trace)?,
                 };
                 (region, path)
@@ -3288,6 +3328,9 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
                     drilling::axial_doors(&material.facets, holes, d, hl.bottom, drilling::THROUGH_CLEAR)?;
                 }
                 let run = break_through.unwrap_or(drilling::THROUGH_CLEAR);
+                // The tap cycle: stated, or Auto with a tap (`auto_kind`).
+                let taps = matches!(cycle, drilling::CycleChoice::Tap | drilling::CycleChoice::FloatingTap)
+                    || (*cycle == drilling::CycleChoice::Auto && tool.kind == crate::tools::ToolKind::Tap);
                 let tip_run = if hl.bottom.is_none() && holes.iter().any(|h| h.through) {
                     drilling::through_tip_run(&tool, *cycle, run, tip_from)?
                 } else {
@@ -3347,6 +3390,13 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
                             Some(dex) => reach(Some(super::drill_prior::PriorRead { dex, revolved: lathe_axial }))?,
                             None => return Err(raw),
                         }
+                    }
+                    // #5180: a tap cuts only the thread form - each hole
+                    // must be drilled ahead in the stock the program
+                    // ahead leaves, or the tap is refused by name.
+                    if taps {
+                        let stock = stock_facets.as_deref().or(matches!(src, SrcRef::Stock).then_some(&material.facets[..]));
+                        super::tap_entry::judge(holes, &t, &tool, stock, &mut verify_prior, lathe_axial)?;
                     }
                     Ok(t)
                 })?
