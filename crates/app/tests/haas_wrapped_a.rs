@@ -18,6 +18,7 @@
 //!   M10 after its G94 (the same manual: "program an M11 and/or M13 just
 //!   before the G93");
 //! - what the post cannot hold is refused by name.
+//!
 //! Provenance: our own tests over our own machine file and post. The A
 //! rate the machine file states (4500 deg/min): Haas HRT Operator Manual
 //! 96-5047 Rev L (June 2005), "75 deg./sec. for HRT210".

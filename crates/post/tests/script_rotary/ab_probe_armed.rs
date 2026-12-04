@@ -200,7 +200,7 @@ fn linked_an_upright_operation_after_a_turn_to_b360_stays_at_b360() {
     let last = b.iter().rev().find(|w| w.iter().any(|t| t == "G1") && num(w, 'B').is_some()).and_then(|w| num(w, 'B')).expect("a solved B");
     assert!((last.abs() - 360.0).abs() < 1e-9, "the turn ends at B{last}:\n{on}");
     // Off, the upright touch indexes to B0: a whole turn back. Linked, it runs on at B360.
-    assert!(section(&off, "Probe2").iter().any(|l| *l == "G0 A0. B0."), "{off}");
+    assert!(section(&off, "Probe2").contains(&"G0 A0. B0."), "{off}");
     let s = section(&on, "Probe2");
     let home = s.iter().position(|l| l.starts_with("G91 G28")).unwrap_or(s.len());
     assert!(!s[..home].iter().any(|l| l.starts_with("G0 ") || l.starts_with("G53")), "{on}");
