@@ -133,7 +133,7 @@ fn area_left(center: &Region, w: &[Point2]) -> Option<bool> {
     let (a, b) = (*w.first()?, *w.get(1)?);
     let (dx, dy) = (b.x - a.x, b.y - a.y);
     let l = dx.hypot(dy);
-    if !(l > 1e-9) {
+    if l.is_nan() || l <= 1e-9 {
         return None;
     }
     let (h, m) = (0.05, Point2::new((a.x + b.x) * 0.5, (a.y + b.y) * 0.5));
@@ -163,7 +163,7 @@ pub(super) fn lead_in(stock: &Region, open: &Region, s: Point2, r: f64) -> Optio
     }
     let q = nearest(pts, s)?;
     let d = (s.x - q.x).hypot(s.y - q.y);
-    if !(d > 1e-9) {
+    if d.is_nan() || d <= 1e-9 {
         return None;
     }
     let need = r + AIR_GAP;
@@ -179,7 +179,7 @@ pub(super) fn ring_lead(stock: &Region, open: &Region, pass: &[Point2], k: usize
     let s = *pass.get(k)?;
     let a = lead_in(stock, open, s, r).filter(|&a| !chord_hits_plan(a, s, plan))?;
     let l = (a.x - s.x).hypot(a.y - s.y);
-    if !(l > 1e-9) {
+    if l.is_nan() || l <= 1e-9 {
         return Some(a);
     }
     let n = pass.len();
@@ -195,9 +195,9 @@ pub(super) fn ring_lead(stock: &Region, open: &Region, pass: &[Point2], k: usize
 
 /// The lead's spare past the tool radius, so the plunge stands off the
 /// stock as every check of it reads the disc: the carried-stock law reads
-/// it as a 32-chord polygon drawn round it (`top_stock::disc`), r/cos(pi/32)
-/// - r past it, 0.12 on a D50 and under this up to a D200. The area law's
-/// open reach (`OPEN_AIR`, app) is twice this.
+/// it as a 32-chord polygon drawn round it (`top_stock::disc`),
+/// r/cos(pi/32) - r past it, 0.12 on a D50 and under this up to a D200.
+/// The area law's open reach (`OPEN_AIR`, app) is twice this.
 const AIR_GAP: f64 = 0.5;
 
 /// #5445: turn each closed ring that will be entered from above - the
