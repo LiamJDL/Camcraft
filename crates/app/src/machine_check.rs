@@ -105,8 +105,8 @@ fn tools(world: &World, inputs: &mut Inputs) -> Result<Vec<ToolSpec>, String> {
 /// the post's origin law (`posting::wcs_context`, the WCS flip and the machine's axis directions, as `nc_sim` maps
 /// it). A turned WCS is refused, as `nc_sim` refuses it, and so is a setup that turns the part: its frame is the
 /// machine's only with the rotary axes at the turn, and the bodies are placed with them at the work offset's own A B.
-fn work(world: &World, name: &str) -> Result<Vec<WorkBody>, String> {
-    let declared = Some(name);
+fn work(world: &World, declared: Option<&str>) -> Result<Vec<WorkBody>, String> {
+    let name = declared.unwrap_or("document");
     if setup_align::alignment(world, declared).is_some_and(|a| !setup_align::is_identity_rot(a.rot)) {
         return Err(format!("setup '{name}' turns the part: name a setup that holds it as it sits on the machine (setup)"));
     }
@@ -140,6 +140,30 @@ fn work(world: &World, name: &str) -> Result<Vec<WorkBody>, String> {
     Ok(out)
 }
 
+/// The machine file's model with the tools the library posts and the fixtures, stock and part of `setup` (else the
+/// setup of the program's first operation) on it, the control's half from `job`; and the setup's name.
+///
+/// # Errors
+/// The refusal of the job file, the machine file or the document, by name.
+pub fn scene_of(world: &World, machine: &Path, job: &Path, setup: Option<&str>) -> Result<(Scene, String), String> {
+    let mut inputs = Inputs::control_of(&scene::read_job(job)?)?;
+    // `None` is a document without setups: its stock, WCS and parts are the legacy ones, which a setup name misses.
+    let declared = match setup {
+        Some(s) if setup::exists(world, s) => Some(s.to_owned()),
+        Some(s) => return Err(format!("no setup '{s}'")),
+        // The first operation's own setup (one that names none is the first setup's); with no program, the active one.
+        None => match posting::program_ops(world).ok().and_then(|ops| ops.into_iter().next()).and_then(|(_, e)| model::operation_of(world, &e)) {
+            Some(op) => setup::effective(world, op.setup.as_deref()),
+            None => setup::active(world),
+        },
+    };
+    inputs.tools = tools(world, &mut inputs)?;
+    inputs.work = work(world, declared.as_deref())?;
+    let name = declared.unwrap_or_default();
+    inputs.notes.push(format!("the fixtures, stock and part are {}, placed once for the whole program", if name.is_empty() { "the document's".to_owned() } else { format!("setup '{name}''s") }));
+    Ok((Scene::build(machine, inputs)?, name))
+}
+
 /// Play `program` (else the document's own post, unwritten) on `machine` with the tools the program uses and the
 /// fixtures, stock and part of `setup` (else the setup of the program's first operation), the control's half from
 /// `job`. `near`: the near-miss distance, mm.
@@ -147,19 +171,7 @@ fn work(world: &World, name: &str) -> Result<Vec<WorkBody>, String> {
 /// # Errors
 /// The refusal of the post, the job file, the machine file or the document, by name.
 pub fn check(world: &World, machine: &Path, job: &Path, setup: Option<&str>, program: Option<String>, near: f64) -> Result<Checked, String> {
-    let mut inputs = Inputs::control_of(&scene::read_job(job)?)?;
-    let name = match setup {
-        Some(s) => setup::effective(world, Some(s)).ok_or_else(|| format!("no setup '{s}'"))?,
-        None => {
-            let first = posting::program_ops(world).ok().and_then(|ops| ops.into_iter().next()).and_then(|(_, e)| model::operation_of(world, &e));
-            let declared = first.and_then(|op| op.setup).or_else(|| setup::active(world));
-            setup::effective(world, declared.as_deref()).unwrap_or_default()
-        }
-    };
-    inputs.tools = tools(world, &mut inputs)?;
-    inputs.work = work(world, &name)?;
-    inputs.notes.push(format!("the fixtures, stock and part are setup '{name}''s, placed once for the whole program"));
-    let scene = Scene::build(machine, inputs)?;
+    let (scene, name) = scene_of(world, machine, job, setup)?;
     let text = match program {
         Some(t) => t,
         None => posting::post_setup_unwritten(world)?.program,

@@ -16,8 +16,12 @@ use crate::state::State;
 /// (#2834: the shade caches key on the first two).
 pub(super) fn model_src(state: &State, entity: &flecs_ecs::prelude::Entity, by: [f64; 3]) -> Option<ModelSrc> {
     let tris = model::facets_of(&state.world, entity)?;
-    // #326: the part where the active setup holds it.
-    let mut loc = camcraft_app::setup_align::view_pose(&state.world, entity).unwrap_or_default();
+    // #326: the part where the active setup holds it; the machine in Simulate holds it as its own setup does.
+    let mut loc = match crate::machine_sim::setup(state) {
+        Some(setup) => camcraft_app::setup_align::pose_in(&state.world, entity, setup),
+        None => camcraft_app::setup_align::view_pose(&state.world, entity),
+    }
+    .unwrap_or_default();
     loc.pos = Point3::new(loc.pos.x + by[0], loc.pos.y + by[1], loc.pos.z + by[2]);
     // #2047: a ring drag's preview turns the shown pose about the centre.
     if state.body_turn.is_some()
