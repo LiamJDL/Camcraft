@@ -970,6 +970,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "camcraft-machine"
+version = "0.29.0"
+dependencies = [
+ "camcraft-geometry",
+ "camcraft-post",
+ "camcraft-sim",
+ "camcraft-simview",
+ "eframe",
+ "egui",
+ "egui-wgpu",
+ "png 0.18.1",
+ "pollster 0.4.0",
+ "rayon",
+ "serde_json",
+ "wgpu",
+ "winit",
+]
+
+[[package]]
 name = "camcraft-motion"
 version = "0.29.0"
 dependencies = [
