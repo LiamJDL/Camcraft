@@ -248,7 +248,8 @@ pub fn sweep(s: &Scene, segs: &[Seg], near: f64) -> Result<Sweep, String> {
                     if rec.as_ref().is_none_or(|r| d < r.gap) {
                         rec = Some(Closest { a, b, op: op[i], gap: d, line: g.line, seg: i, at: p });
                     }
-                    if d < 0.0 && worst.is_none_or(|w| d < w.0) {
+                    // A pair read on triangles reads 0 when touching or into it: a hit with no depth.
+                    if (d < 0.0 || (d <= 0.0 && !signed)) && worst.is_none_or(|w| d < w.0) {
                         worst = Some((d, p));
                     }
                     if d < near {
@@ -295,13 +296,13 @@ pub fn sweep(s: &Scene, segs: &[Seg], near: f64) -> Result<Sweep, String> {
     Ok(all)
 }
 
-/// "HIT 7.00 mm in" / "TOUCH" / "NEAR 3.2 mm".
+/// "HIT 7.00 mm in" / "CONTACT" (touching or into it: a pair read on triangles has no depth) / "NEAR 3.2 mm".
 #[must_use]
 pub fn clearance(d: f64) -> String {
     if d < 0.0 {
         format!("HIT {:.2} mm in", -d)
     } else if d == 0.0 {
-        "TOUCH".into()
+        "CONTACT (touching or into it)".into()
     } else {
         format!("NEAR {d:.1} mm")
     }

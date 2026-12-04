@@ -42,6 +42,8 @@ fn tip(s: &Scene, read: &Read, seg: usize, at: &Ax) -> String {
 fn how(d: f64) -> String {
     if d < 0.0 {
         format!("HIT {:.2} mm INTO it", -d)
+    } else if d == 0.0 {
+        "IN CONTACT (touching or into it)".into()
     } else {
         format!("closest {d:.2} mm")
     }
@@ -55,7 +57,8 @@ fn op_name(o: Op) -> String {
     }
 }
 
-/// Every hit, one per NC line and pair, tab separated: line, what was hit, what hit it, mm into it, assumed.
+/// Every hit, one per NC line and pair, tab separated: line, what was hit, what hit it, mm into it (0: touching or into
+/// it, a pair read on triangles), assumed.
 #[must_use]
 pub fn hits_tsv(s: &Scene, sw: &Sweep) -> String {
     let mut out = String::from("line\tobstacle\telement\tdepth_mm\tassumed\n");
@@ -120,7 +123,8 @@ pub fn summary(s: &Scene, read: &Read, sw: &Sweep, shown: usize) -> String {
     let _ = writeln!(out, "hits: {} (line and pair), on {} lines", real.len(), lines.len());
     for h in real.iter().take(shown) {
         let (o, e) = sides(s, h.a, h.b);
-        let _ = writeln!(out, "  line {}: {} is {:.2} mm INTO {} - {}", h.line, s.bodies[e].name, -h.gap, s.bodies[o].name, tip(s, read, h.seg, &h.at));
+        let into = if h.gap < 0.0 { format!("{:.2} mm INTO", -h.gap) } else { "touching or into".into() };
+        let _ = writeln!(out, "  line {}: {} is {into} {} - {}", h.line, s.bodies[e].name, s.bodies[o].name, tip(s, read, h.seg, &h.at));
     }
     out
 }
