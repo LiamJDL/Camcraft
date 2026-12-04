@@ -148,6 +148,6 @@ fn without_the_options_the_program_is_as_it_was() {
 #[test]
 fn a_tool_change_place_that_is_not_two_numbers_is_refused() {
     let opts = json!({ "Units": "mm", "trunnionSetups": "index", "toolChangeXY": "-500" });
-    let e = engine::run_with(HAAS, &trunnion("B", "tool_rh"), &three(), &opts).err().expect("refused");
+    let e = engine::run_with(HAAS, &trunnion("B", "tool_rh"), &three(), &opts).expect_err("refused");
     assert!(e.to_string().contains("toolChangeXY"), "{e}");
 }
