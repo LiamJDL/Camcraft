@@ -48,8 +48,9 @@ pub struct Body {
     pub bvh: Bvh,
     /// A tool body: shown and judged only while this tool is in the spindle.
     pub tool: Option<u32>,
-    /// Convex solids in the body's own frame: a pair whose bodies both have them is judged on them, signed (how far
-    /// one is in the other, for a hit); any other pair on the triangles.
+    /// Convex solids in the body's own frame, all of it when given: a pair whose bodies both have them is judged on
+    /// them, signed (how far one is in the other, for a hit); a pair with one, on its solids against the other's
+    /// triangles; a pair with none, on the triangles.
     pub solids: Vec<Solid>,
     /// What the report groups it under: its machine part, or "tool".
     pub group: String,
