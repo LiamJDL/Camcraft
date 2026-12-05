@@ -134,6 +134,23 @@ fn every_operation_starts_cold_at_its_own_n_so_the_program_can_be_started_there(
     }
 }
 
+/// [`three`] with its third operation running on with the tool already in the spindle: it has no TOOL record.
+fn runs_on() -> String {
+    let third = op("SIDE2", "2 EM12", 8000, Some(TURN)).replace("TOOL 2 EM12\n", "");
+    format!("; HSMW-CNC v1\n{}{}{}", op("FACE", "1 FACE50", 5000, None), op("SIDE", "2 EM12", 8000, Some(TURN)), third)
+}
+
+#[test]
+fn an_operation_that_runs_on_with_its_tool_calls_it_again_when_cold() {
+    let run = |opts: serde_json::Value| engine::run_with(HAAS, &trunnion("B", "tool_rh"), &runs_on(), &opts).expect("posts").program;
+    let warm = run(json!({ "Units": "mm", "trunnionSetups": "index", "rotaryBrake": true }));
+    assert_eq!(warm.matches("M6").count(), 2, "without coldStart the third operation runs on with T2:\n{warm}");
+    let cold = run(json!({ "Units": "mm", "trunnionSetups": "index", "rotaryBrake": true, "coldStart": true, "toolChangeXY": "-500 -20" }));
+    assert_eq!(cold.matches("M6").count(), 3, "cold, the third operation calls T2 again:\n{cold}");
+    let last = cold.rfind("M6").expect("a tool call");
+    assert!(cold[last..].contains("G43") && cold[..last].rfind('\n').is_some_and(|i| cold[i..last].contains("T2")), "{cold}");
+}
+
 #[test]
 fn without_the_options_the_program_is_as_it_was() {
     let base = json!({ "Units": "mm", "trunnionSetups": "index", "rotaryBrake": true });
