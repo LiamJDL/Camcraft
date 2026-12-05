@@ -141,6 +141,10 @@ fn axis_angle(r: &[V; 3]) -> (V, f64) {
 /// between two toolpath moves (a tool change, the table turning, a drilling cycle's pecks).
 const AHEAD: usize = 20_000;
 
+/// Before a piece of theirs may jump over lines of ours, this many of the pieces after it are asked whether they still
+/// meet a line inside the jump.
+const LOOK: usize = 8;
+
 /// Another clock's moments on the program's own. A CAM view's playback runs the toolpaths; the program runs them and
 /// what the post adds between them. Each piece of theirs that ends where one of the program's pieces ends is an
 /// anchor; between anchors each clock's time is shared out in proportion, so what the post added plays inside the
@@ -156,7 +160,7 @@ pub struct Clocks {
 impl Clocks {
     /// `theirs`, `ours`: each piece's end point (in one frame for both) and end time, in order. A piece of theirs
     /// anchors on the first of ours after the last anchor (within `AHEAD`) whose end is within `tol` of its end; a run
-    /// of theirs at one point is one piece.
+    /// of theirs at one point is one piece, and a piece does not jump over lines the next `LOOK` pieces still meet.
     #[must_use]
     pub fn of(theirs: &[(V, f64)], ours: &[(V, f64)], tol: f64) -> Clocks {
         let cell = |p: V| -> [i64; 3] { p.map(|v| (v / tol.max(1e-9)).floor() as i64) };
@@ -174,21 +178,31 @@ impl Clocks {
                 _ => runs.push((p, t)),
             }
         }
-        let mut anchors = vec![(0.0, 0.0)];
-        let (mut next, mut anchored) = (0, 0);
-        for &(p, t) in &runs {
+        // The first of ours at or after `from` (within `AHEAD`) that ends within the tolerance of `p`.
+        let first = |p: V, from: usize| -> Option<usize> {
             let c = cell(p);
             let mut best: Option<usize> = None;
             for d in 0..27 {
                 let key = [c[0] + d % 3 - 1, c[1] + d / 3 % 3 - 1, c[2] + d / 9 - 1];
                 let Some(list) = grid.get(&key) else { continue };
-                // Each list rises: the first index at or after `next` that ends within the tolerance.
-                let from = list.partition_point(|&k| k < next);
-                if let Some(&k) = list[from..].iter().take_while(|&&k| k < next + AHEAD).find(|&&k| norm(sub(ours[k].0, p)) <= tol) {
+                // Each list rises.
+                let at = list.partition_point(|&k| k < from);
+                if let Some(&k) = list[at..].iter().take_while(|&&k| k < from + AHEAD).find(|&&k| norm(sub(ours[k].0, p)) <= tol) {
                     best = Some(best.map_or(k, |b| b.min(k)));
                 }
             }
-            let Some(k) = best else { continue };
+            best
+        };
+        let mut anchors = vec![(0.0, 0.0)];
+        let (mut next, mut anchored) = (0, 0);
+        for (i, &(p, t)) in runs.iter().enumerate() {
+            let Some(k) = first(p, next) else { continue };
+            // A piece the program does not have (the way to where a path starts, which a post writes itself): its
+            // point's next visit is another piece's line. Taking it would jump over lines the pieces after this one
+            // still meet, and they would lose them.
+            if k > next && runs[i + 1..].iter().take(LOOK).any(|&(q, _)| first(q, next).is_some_and(|j| j < k)) {
+                continue;
+            }
             let (t0, u0) = anchors[anchors.len() - 1];
             if t >= t0 && ours[k].1 >= u0 {
                 anchors.push((t, ours[k].1));

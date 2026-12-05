@@ -113,6 +113,40 @@ fn a_run_of_theirs_at_one_point_is_one_piece() {
     assert!(near(c.theirs(5.0), 2.5) && near(c.theirs(13.0), 6.5));
 }
 
+/// A piece the program does not have must not take its point's later visit. A post writes the way to where a path starts
+/// itself, so that point is no line of the program's; when the path comes back to it (a second pass that starts where the
+/// first did), the playback's first piece took that later line, and the whole first pass lost its own lines.
+#[test]
+fn a_piece_the_program_lacks_does_not_take_a_later_visit() {
+    let s = [0.0, 0.0, 50.0];
+    let theirs = [
+        (s, 1.0),                 // to where the path starts: the program has no line for it
+        ([0.0, 0.0, -1.0], 2.0),  // down
+        ([10.0, 0.0, -1.0], 3.0), // the first pass
+        ([10.0, 0.0, 50.0], 4.0), // up
+        (s, 5.0),                 // back to the start
+        ([0.0, 5.0, 50.0], 6.0),  // over to the second pass
+    ];
+    let ours = [
+        ([0.0, 0.0, -1.0], 4.0),
+        ([10.0, 0.0, -1.0], 6.0),
+        ([10.0, 0.0, 50.0], 8.0),
+        (s, 10.0),
+        ([0.0, 5.0, 50.0], 12.0),
+    ];
+    let c = Clocks::of(&theirs, &ours, 0.01);
+    assert_eq!(c.anchored, 5, "every line of the program is met");
+    assert!(near(c.ours(2.5), 5.0), "half way along the first pass, on both clocks: {}", c.ours(2.5));
+    assert!(near(c.ours(5.0), 10.0) && near(c.ours(6.0), 12.0));
+
+    // A jump over lines of ours that nothing of theirs meets stands: a tool change the post wrote between two moves.
+    let theirs = [([0.0, 0.0, 0.0], 1.0), ([5.0, 0.0, 0.0], 2.0), ([9.0, 0.0, 0.0], 3.0)];
+    let ours = [([0.0, 0.0, 0.0], 1.0), ([0.0, 0.0, 99.0], 4.0), ([0.0, 7.0, 99.0], 6.0), ([5.0, 0.0, 0.0], 8.0), ([9.0, 0.0, 0.0], 9.0)];
+    let c = Clocks::of(&theirs, &ours, 0.01);
+    assert_eq!(c.anchored, 3);
+    assert!(near(c.ours(2.0), 8.0) && near(c.ours(1.5), 4.5), "{} {}", c.ours(2.0), c.ours(1.5));
+}
+
 /// A link the other clock runs in no time (a CAM view's playback goes from one setup to the next in an instant): its
 /// pieces all end at one of their moments. On the program's clock that moment is where the link STARTS, the end of the
 /// cut before it; an instant later the link is over. Read as the link's end, the machine stood at the next setup's
