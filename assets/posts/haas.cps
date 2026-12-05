@@ -21,7 +21,8 @@ fineBoring = true; // #1445: writes G76 with the I and J shift words (Haas Mill 
 axisInversion = true; // verified on the engine's mirrored stream for an inverted X/Y (#374): goldens + equivalence test
 probeAxisInversion = true; // probing blocks verified on the mirrored stream (#392): macro interpreter on a simulated inverted machine
 workOffsetIndex = true; // reads PARAM WorkOffset as the 1-based offset number (#931)
-workOffsetMax = 6;      // G54..G59; G154 P extended offsets not verified against Haas' manual here (#931)
+workOffsetMax = 105;    // G54..G59, then G154 P1-P99 (Haas 96-8000 rev V, G154: "99 additional work offsets";
+                        // G110-G129 are P1-P20, and the Second Home button rapids to P20) (#931, #1979)
 wcsRotation = true;        // #760: writes G68 X0. Y0. R / G69 in Control mode from PARAM WcsYaw & WcsRotationMode
 rotariesBeforeTraverse = true; // #1984: each section turns A at the safe Z (G53 G0 Z, then G0 A) before its first X/Y traverse (indexFor, xyFirst)
 uprightReturn = true; // #1984: the same G53 G0 Z, then G0 A turn writes A0 at a section after a tilted section
@@ -74,6 +75,16 @@ declaredOptions = {
     default: "machine",
   },
   useRadiusArcs: { type: "boolean", title: "Use radius (R) arcs", group: "Cycles & arcs", description: "Write R word instead of I/J/K arc centers", default: false },
+  // A touch probe's control: the skip Z it reports, the codes that arm it and
+  // the macro variables free for its trips. Each is the machine's own; the
+  // defaults are the behaviour this post always had.
+  probeSkipZ: { type: "enum", title: "Probe skip Z (#5063)", group: "Probing", description: "work - the stylus tip in work coordinates, as the operator's manual states; length - the control reports it with the active tool length added (the spindle gauge line), so the post takes off that tool's length and wear (#2000+H, #2200+H)", choices: [{ id: "work", title: "The tip, in work coordinates" }, { id: "length", title: "Tool length added" }], default: "work" },
+  probeOn: { type: "string", title: "Probe on block", group: "Probing", description: "Written before a section's first probe move: the probe's own on code or macro call (empty: the operator arms the probe)", default: "" },
+  probeOff: { type: "string", title: "Probe off block", group: "Probing", description: "Written at the end of a section that switched the probe on; required with a probe on block", default: "" },
+  probeTouchVar: { type: "integer", title: "First probe touch variable", group: "Probing", description: "Touch k keeps its trip X Y Z in #(n+3k) to #(n+3k+2)", min: 100, max: 997, default: 100 },
+  probeSkipAlarm: { type: "enum", title: "Probe trip checks", group: "Probing", description: "position - after each G31 the program compares #5061-#5063 with the move's end (a protected move that stopped short hit something, a touch that reached its end touched nothing); mcode - the control alarms by itself: M78 on a protected move (a trip), M79 on a touch (no trip). The classic control's manual (96-8000 rev V) states #5061-#5069 hold the last skip signal's position, not a move's end", choices: [{ id: "position", title: "Compare the skip position" }, { id: "mcode", title: "M78 / M79" }], default: "position" },
+  toolInSpindle: { type: "integer", title: "Tool loaded by hand", group: "Probing", description: "The tool number the operator has put in the spindle by hand (a probe kept out of the magazine): no T.. M6, the program alarms unless the spindle holds it (#3026); 0 changes tools as usual", min: 0, max: 200, default: 0 },
+  probeResultVar: { type: "integer", title: "First probe result variable", group: "Probing", description: "A result's deviations, found less expected, go to #n, #n+1, #n+2", min: 100, max: 997, default: 190 },
   rotaryBrake: { type: "boolean", title: "Use rotary brake codes", group: "Rotary & 4th axis", description: "Write M11 (release the 4th-axis brake) before and M10 (engage it) after each A index", default: false },
 };
 
@@ -1016,7 +1027,8 @@ function compRefuse(what) {
 // #931: PARAM WorkOffset arrives as the 1-based offset number (the engine
 // refuses one above workOffsetMax by setup name); the word is ours to write.
 function workOffsetName(n) {  // offset n -> this control's word; "" when it has none
-  return n >= 1 && n <= 6 && n === Math.floor(n) ? "G" + (53 + n) : "";
+  if (n !== Math.floor(n) || n < 1 || n > workOffsetMax) return "";
+  return n <= 6 ? "G" + (53 + n) : "G154 P" + (n - 6);
 }
 function offsetWord(value) {
   var n = Number(value), w = workOffsetName(n);
@@ -1103,13 +1115,21 @@ function startPreamble() {
   // #1977: G94 (feed per minute) joins the safe-start block: a G93 or
   // G95 that an earlier program left modal never reads this program's F
   // words (Haas Mill NGC Operator's Manual 2025, G94 p. 386).
-  block(["G17", "G90", "G94", wcsWord, "G40", "G49", "G80"]);
+  // #1979: a G154 offset is written on a line of its own, after the safe-start block.
+  block(["G17", "G90", "G94"].concat(wcsIndex > 6 ? [] : [wcsWord], ["G40", "G49", "G80"]));
+  if (wcsIndex > 6) block([wcsWord]);
   planeG = 17;              // the preamble states the plane
   if (toolWait) {
     if (secStarted > 0 && optBool("optionalStop", false)) block(["M1"]);
     toolNote();
     if (optStr("showSequenceNumbers", "off") === "tool-change") seqNextForce = true;
-    block(["T" + ni(tNo), "M6"]);
+    var loaded = optInt("toolInSpindle", 0);
+    if (loaded > 0) {
+      // The toolInSpindle option: the tool was put in by hand, so the
+      // program checks it is there instead of calling it.
+      if (tNo !== loaded) throw new Error("toolInSpindle: T" + loaded + " is in the spindle by hand, the stream calls T" + tNo + " - a program run that way uses that one tool");
+      block(["IF[#3026NE" + ni(tNo) + "]THEN#3000=101(T" + ni(tNo) + " NOT IN THE SPINDLE)"]);
+    } else block(["T" + ni(tNo), "M6"]);
     block(["G43", "H" + ni(tNo)]);
     xyUnknown = true;          // #1633: the first traverse states its height again
     toolWait = false;
@@ -1192,7 +1212,7 @@ function endPreamble() {
 }
 
 function onSection() { seatKnown = false; startPreamble(); }
-function onSectionEnd() { endPreamble(); hopZ = null; clearZ = null; }  // #1028, #1633: the next section states its own planes
+function onSectionEnd() { probeDisarm(); endPreamble(); hopZ = null; clearZ = null; }  // #1028, #1633: the next section states its own planes
 
 // ------------------------------------------------------------- motions
 // While a canned-cycle group is open its expanded hole chain is the
@@ -1596,17 +1616,48 @@ function onCycle() {
 // slot + axis (the G54..G59 work offsets) and G10 L2 P1..P6 (set a work
 // offset). A G31 that never trips ends at its target, so that is checked
 // at once and alarms - a probe that never touched must not back off and
-// measure air. A measured trip k is kept in #(100+3k)..#(102+3k); the
+// measure air. A measured trip k is kept in #(100+3k)..#(102+3k) (the
+// probeTouchVar option moves the 100); the
 // back-off after a trip is incremental (G91), so a part nearer than the
 // model is never driven into. Arming the probe (its M-code output) is
-// the machine's own, stated by no stream record: the operator arms it.
+// the machine's own, stated by no stream record: the operator arms it,
+// or the probeOn / probeOff options write it.
 // On an inverted X / Y (#392) the engine hands these hooks the stream
 // already mirrored (target, trip, back-off delta and expected values
 // negated on that axis): every word below then reads in the controller's
 // own frame, where the offset register holds the datum negated too, so
 // the written correction is the physical one. Nothing here is
 // inversion-aware; inverted_probe runs it on a simulated inverted machine.
-var probeBase = 100;
+// #(n+3k).. keep touch k's trip; n is the probeTouchVar option.
+function probeBase() { return optInt("probeTouchVar", 100); }
+// The skip position on axis ai (0 X, 1 Y, 2 Z) as the stylus tip in work
+// coordinates. With probeSkipZ "length" the control's Z carries the active
+// tool's length and wear, which are taken off (G43 states H = the tool).
+function skipVar(ai) {
+  var v = "#" + (5061 + ai);
+  if (ai !== 2 || optStr("probeSkipZ", "work") !== "length") return v;
+  if (!(tNo >= 1 && tNo <= 200)) throw new Error("probe: probeSkipZ length reads H" + tNo + "'s length from #2001-#2200 and its wear from #2201-#2400, tools 1 to 200 only");
+  return "[" + v + "-#" + (2000 + tNo) + "-#" + (2200 + tNo) + "]";
+}
+// The probeOn / probeOff options: the probe is switched on before a
+// section's first probe move and off at that section's end.
+var probeArmed = false;
+function probeWords(k) {
+  var t = optStr(k, "").trim();
+  if (!/^[A-Za-z0-9 .\-]+$/.test(t)) throw new Error("probe: the " + k + " block \"" + t + "\" must be plain words (letters, numbers, points, spaces)");
+  return t.split(/\s+/);
+}
+function probeArm() {
+  if (probeArmed || optStr("probeOn", "").trim() === "") return;
+  if (optStr("probeOff", "").trim() === "") throw new Error("probe: a probe on block (probeOn) needs its probe off block (probeOff), or the probe stays on after the section");
+  block(probeWords("probeOn"));
+  probeArmed = true;
+}
+function probeDisarm() {
+  if (!probeArmed) return;
+  block(probeWords("probeOff"));
+  probeArmed = false;
+}
 function axisIx(a) { return a === "X" ? 0 : (a === "Y" ? 1 : 2); }
 function travelAxis(p) {  // where the target and the nominal trip differ most
   var d = [Math.abs(p.X - p.ExpectX), Math.abs(p.Y - p.ExpectY), Math.abs(p.Z - p.ExpectZ)];
@@ -1627,15 +1678,20 @@ function onProbeMove() {
   if (f === null) return;
   probeSeat();               // #1028
   if (!xyFirst(properties.StartX, properties.StartY, properties.StartZ, true)) return;  // #1633: refused - the move is not written
-  block(["G31", wo("X", p.X, orgX), wo("Y", p.Y, orgY), wo("Z", p.Z, orgZ), f]);
-  var ai = travelAxis(p);
-  var tgt = [p.X - orgX, p.Y - orgY, p.Z - orgZ][ai];
-  block(["IF[ABS[" + minusU("#" + (5061 + ai), tgt) + "]LT" + eps() + "]THEN#3000=2(PROBE NO CONTACT)"]);
+  probeArm();
+  var mcode = optStr("probeSkipAlarm", "position") === "mcode";
+  block(["G31", wo("X", p.X, orgX), wo("Y", p.Y, orgY), wo("Z", p.Z, orgZ), f, mcode ? "M79" : ""]);
+  if (!mcode) {
+    var ai = travelAxis(p);
+    var tgt = [p.X - orgX, p.Y - orgY, p.Z - orgZ][ai];
+    block(["IF[ABS[" + minusU(skipVar(ai), tgt) + "]LT" + eps() + "]THEN#3000=2(PROBE NO CONTACT)"]);
+  }
   if (has(p.Measure) && p.Measure >= 0) {
-    var b = probeBase + 3 * p.Measure;
-    block(["#" + b + "=#5061"]);
-    block(["#" + (b + 1) + "=#5062"]);
-    block(["#" + (b + 2) + "=#5063"]);
+    var b = probeBase() + 3 * p.Measure, r = optInt("probeResultVar", 190);
+    if (b + 2 > 999 || (b <= r + 2 && b + 2 >= r)) throw new Error("probe: touch " + p.Measure + " would keep its trip in #" + b + "-#" + (b + 2) + ", past #999 or over the result variables from #" + r);
+    block(["#" + b + "=" + skipVar(0)]);
+    block(["#" + (b + 1) + "=" + skipVar(1)]);
+    block(["#" + (b + 2) + "=" + skipVar(2)]);
   }
 }
 function onProbeRetreat() {
@@ -1665,11 +1721,15 @@ function onProbeGuard() {
   if (f === null) return;
   probeSeat();               // #1028
   if (!xyFirst(properties.StartX, properties.StartY, properties.StartZ, true)) return;  // #1633: refused - the move is not written
-  block(["G31", wo("X", p.X, orgX), wo("Y", p.Y, orgY), wo("Z", p.Z, orgZ), f]);
+  probeArm();
+  // The probeSkipAlarm option mcode: M78, the control alarms on a trip.
+  var mcode = optStr("probeSkipAlarm", "position") === "mcode";
+  block(["G31", wo("X", p.X, orgX), wo("Y", p.Y, orgY), wo("Z", p.Z, orgZ), f, mcode ? "M78" : ""]);
+  if (mcode) return;
   var to = [p.X, p.Y, p.Z], from = [p.StartX, p.StartY, p.StartZ], org = [orgX, orgY, orgZ];
   for (var ai = 0; ai < 3; ai++) {
     if (has(from[ai]) && Math.abs(to[ai] - from[ai]) < 1e-6) continue;  // an axis that holds still
-    block(["IF[ABS[" + minusU("#" + (5061 + ai), to[ai] - org[ai]) + "]GT" + eps() + "]THEN#3000=3(PROBE HIT ON POSITIONING)"]);
+    block(["IF[ABS[" + minusU(skipVar(ai), to[ai] - org[ai]) + "]GT" + eps() + "]THEN#3000=3(PROBE HIT ON POSITIONING)"]);
   }
 }
 function onProbeResult() {
@@ -1677,12 +1737,12 @@ function onProbeResult() {
   var p = properties;
   var org = [orgX, orgY, orgZ];
   var axes = p.Axes || [];
-  var dev = 190;  // #190.. hold each axis's deviation, found - expected
+  var dev = optInt("probeResultVar", 190);  // #190.. (the option) hold each axis's deviation, found - expected
   for (var i = 0; i < axes.length; i++) {
     var a = axes[i];
     var ai = axisIx(a.Axis);
     var sum = [];
-    for (var k = 0; k < a.Measures.length; k++) sum.push("#" + (probeBase + 3 * a.Measures[k] + ai));
+    for (var k = 0; k < a.Measures.length; k++) sum.push("#" + (probeBase() + 3 * a.Measures[k] + ai));
     var mean = a.Measures.length > 1 ? "[[" + sum.join("+") + "]/" + a.Measures.length + "]" : sum[0];
     // The sign is folded into the operator so a negative expected value
     // (edge, outside corner) never writes a doubled sign like `--`.
@@ -1692,6 +1752,8 @@ function onProbeResult() {
     block(["IF[ABS[#" + (dev + i) + "]GT" + fn(p.Tolerance) + "]THEN#3000=1(PROBE " + a.Axis + " OUT OF TOLERANCE)"]);
   }
   if (has(p.SetWorkOffset) && p.SetWorkOffset >= 0) {
+    // #5221 + 20 x (n - 1) are G54..G59's own; a G154 offset's are #14001 + 20 x (n - 7), not built here.
+    if (wcsIndex > 6) throw new Error("probe: a result measured in a G154 work offset is not built - probe in G54-G59");
     var act = 5221 + 20 * (wcsIndex - 1);
     var words = ["G10", "L2", "P" + (Number(p.SetWorkOffset) + 1)];
     for (var j = 0; j < axes.length; j++) {
@@ -1714,6 +1776,7 @@ function noteEndUnits() {
   }
 }
 function onClose() {
+  probeDisarm();             // #5592: a stream that ends with no ENDSECTION still gets its probe off block
   endPreamble();
   // #504: a trip home with nothing written after it (a trailing Go
   // home) already is the program-end home - written once, not twice.

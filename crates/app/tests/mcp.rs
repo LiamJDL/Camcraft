@@ -106,6 +106,9 @@ mod contour_finish;
 // #3568: the Multi-Axis Deburr's Axis4 reads the machine's tilting rotary.
 #[path = "mcp/multiaxis_deburr_rotary.rs"]
 mod multiaxis_deburr_rotary;
+// #5639: the Deburr tilt cap and lean refused by name; their ranges listed.
+#[path = "mcp/multiaxis_deburr_range.rs"]
+mod multiaxis_deburr_range;
 // #3592: a setup's trunnion pivot and work datum.
 #[path = "mcp/setup_trunnion.rs"]
 mod setup_trunnion;

@@ -4,6 +4,7 @@
 
 mod joint_letters;
 mod plasma_laws;
+mod plasma_loop_rings;
 mod plasma_program;
 mod play_keys;
 mod play_precalc;

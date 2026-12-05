@@ -54,6 +54,7 @@ mod holders;
 mod holder_dxf_tools;
 mod job;
 mod kind_fields;
+mod kind_ranges;
 mod listen;
 pub mod link;
 mod link_client;
