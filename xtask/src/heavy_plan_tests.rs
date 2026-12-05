@@ -46,7 +46,7 @@ fn reach_follows_the_crate_dependencies() {
     assert_eq!(reach["motion"], set(&["app", "motion", "ui"]));
     assert_eq!(
         reach["geometry"],
-        set(&["app", "cl", "gcode", "geometry", "motion", "pathkernel", "post", "sim", "simview", "tools", "ui"])
+        set(&["app", "cl", "gcode", "geometry", "machine", "motion", "pathkernel", "post", "sim", "simview", "tools", "ui"])
     );
     // #4055: the path kernel sits between geometry and motion; it reaches motion, app and ui only.
     assert_eq!(reach["pathkernel"], set(&["app", "motion", "pathkernel", "ui"]));
