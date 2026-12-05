@@ -16,6 +16,8 @@
 //! Provenance: our own.
 
 use std::path::Path;
+
+use flecs_ecs::core::WorldGet;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use camcraft_machine::clash::{self, Finding};
@@ -28,6 +30,7 @@ use camcraft_sim::stock_sim::preview::{pack_target, DistanceLattice};
 use flecs_ecs::prelude::World;
 
 use crate::geometry::{Point3, Triangle};
+use crate::schema::{MachineView, MachineViewDef};
 use crate::{machine_check, machined_classes, posting, sim, stock_view};
 
 /// A run closer than this is a near miss, mm (the machine check's own default).
@@ -233,4 +236,15 @@ impl MachinePlay {
         let struck = self.scene.bodies.iter().zip(&hit).filter(|(b, h)| **h && b.side == Side::Work && b.role != Role::Machine).map(|(b, _)| b.name.clone()).collect();
         Some(Moment { bodies, tool, tool_hit, struck, line: g.line, turn })
     }
+}
+
+/// The document's machine view: the machine and job files Simulate plays on, `None` when it names none.
+#[must_use]
+pub fn view_of(world: &World) -> Option<MachineView> {
+    world.try_get::<&MachineViewDef>(|v| v.0.clone()).unwrap_or_default()
+}
+
+/// Write the singleton. For `SetMachineView` and the project reader.
+pub fn view_set(world: &World, v: Option<MachineView>) {
+    world.set(MachineViewDef(v));
 }

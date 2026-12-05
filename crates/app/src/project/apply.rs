@@ -812,6 +812,8 @@ pub(super) fn check_and_apply(world: &World, mut file: ProjectFile) -> Result<Ve
     crate::tool_assembly::table_set(world, components);
     // Opening lands the material too - including None (the units law).
     crate::cutting::material_set(world, material);
+    // And the machine view - including None (the units law).
+    crate::machine_play::view_set(world, file.machine_view.map(|v| crate::schema::MachineView { machine: v.machine, job: v.job }));
     // #1094: a raw-stock-only mark lands only when its source model is in
     // the file - one naming a missing model is read as unmarked (judged),
     // so a model imported later under that name never inherits it.

@@ -231,7 +231,12 @@ pub(super) fn click(state: &mut State, leaf: Leaf) {
         }
         Leaf::Page(s, page) => {
             focus(state, &s);
+            let machine = matches!(page, SetupPage::Machine);
             actions::target(state, UiTarget::SetupNode(s, page));
+            // The Machine node opens the project's machine right there, in Simulate.
+            if machine {
+                crate::machine_sim::open(state);
+            }
         }
         Leaf::SetupOps(s) => focus(state, &s),
         Leaf::Model(n) => {

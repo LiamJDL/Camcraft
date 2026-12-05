@@ -430,6 +430,10 @@ pub struct ProjectFile {
     /// a check could read; an unknown word refuses the file by name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub material: Option<String>,
+    /// The machine Simulate plays on (`SetMachineView`): its machine and job
+    /// files. None writes no key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine_view: Option<MachineViewDto>,
     /// "Skip pauses and homes" at post (#110), additive (no version
     /// step): an absent key is off - what every older document posted.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -1041,4 +1045,11 @@ pub enum FeatureSelDto {
     SketchChain { id: ChainIdDto },
     /// #1864: named layer on a DXF sketch entity.
     SketchLayer { layer: String },
+}
+
+/// The machine view's two files, as the project writes them.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct MachineViewDto {
+    pub machine: String,
+    pub job: String,
 }

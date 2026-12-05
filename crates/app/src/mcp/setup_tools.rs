@@ -30,6 +30,7 @@ pub(super) const TOOLS: &[Tool] = &[
     Tool { name: "set_program", description: "State the document's program number (1 to 9999: the O-word O0001-O9999) and program comment (the program's name on Heidenhain and SINUMERIK). An omitted key keeps its value; null clears it (O0001 and the machine's name). One undo step.", schema: s_set_program, run: set_program },
     Tool { name: "set_raw_stock_only", description: "For a stock made from a model (set_stock from_model): say whether that source model is raw stock only - a casting or blank you cut into, not the finished part - so the post's gouge verdict does not judge it (on), or is judged like every model (off, the default). An operation that machines the model judges it again. With report_inherited_deficits also on, the post reports the stock's deficits that the program leaves at their incoming heights as a located note instead of gouges; it resets when the project is opened. One undo step.", schema: s_raw_stock_only, run: set_raw_stock_only },
     Tool { name: "load_machine", description: "Mount a machine: a built-in by name or a .mch file, or clear it. With setup, the machine is that setup's own (clear: the setup follows the document's machine again); without, it is the document's.", schema: s_load_machine, run: load_machine },
+    Tool { name: "set_machine_view", description: "Name the machine Simulate plays the program on, saved with the project: machine is a .mch file with the machine's model (a urdf block), job the job file (where each work offset sits on the machine, and the tool lengths). Selecting the Machine node in the browser then shows the machine with the setup's fixtures, stock and part, ready to play. clear: true names none. One undo step. Refused by name: a file that cannot be read, or the same files again.", schema: s_set_machine_view, run: set_machine_view },
     Tool { name: "set_setup_post", description: "Give a declared setup its own post: a built-in post name or a .cps path; null clears it (the setup follows the document's post again). One undo step. This sets the field only - posting judges whether the post serves the setup's machine.", schema: s_setup_post, run: set_setup_post },
 ];
 
@@ -433,6 +434,31 @@ fn s_load_machine() -> Value {
         }),
         &[],
     )
+}
+
+fn s_set_machine_view() -> Value {
+    obj(
+        json!({
+            "machine": { "type": "string", "description": "The .mch machine file with the machine's model (a urdf block)." },
+            "job": { "type": "string", "description": "The job file: where each work offset sits on the machine, and the tool lengths." },
+            "clear": { "type": "boolean", "description": "true: no machine view." }
+        }),
+        &[],
+    )
+}
+
+fn set_machine_view(env: &mut Env, a: &Map<String, Value>) -> Result<Value, String> {
+    let (machine, job) = (opt_str(a, "machine")?, opt_str(a, "job")?);
+    let clear = matches!(a.get("clear"), Some(Value::Bool(true)));
+    let files = match (machine, job, clear) {
+        (Some(m), Some(j), false) => Some((std::path::Path::new(m), std::path::Path::new(j))),
+        (None, None, true) => None,
+        _ => return Err("give \"machine\" and \"job\", or \"clear\": true".into()),
+    };
+    let cmd = crate::commands::SetMachineView::new(&env.world, files).map_err(cmd_err)?;
+    env.history.execute(&env.world, cmd);
+    let v = crate::machine_play::view_of(&env.world);
+    Ok(json!({ "machine": v.as_ref().map(|v| v.machine.clone()), "job": v.map(|v| v.job) }))
 }
 
 fn s_set_program() -> Value {

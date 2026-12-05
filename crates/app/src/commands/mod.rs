@@ -146,7 +146,7 @@ pub use sketch_edit::{MoveChainsToLayer, SplitSketch};
 pub use sketch_recipe::{AddQuickOp, CreateSketchRecipe, EditSketchRecipe, RecipePlacement};
 pub use insert_fixture::InsertFixture;
 pub use profile_fixture::{DeriveFixtureProfile, InsertProfileFixture, SetFixtureProfile};
-pub use load_machine::LoadMachine;
+pub use load_machine::{LoadMachine, SetMachineView};
 pub use locate::{Locate, LocateFixture, LocatePart};
 pub use align_model::AlignModelToZPlane;
 pub use move_model::MoveModel;

@@ -1083,6 +1083,21 @@ impl ColorVision {
 #[derive(Component, Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct WorkMaterialDef(pub Option<crate::tools::WorkMaterial>);
 
+/// The machine Simulate plays the program on, a flecs singleton set by
+/// `SetMachineView` and saved with the project: the browser's Machine node
+/// opens it. `None` (and an absent singleton) names none.
+#[derive(Component, Debug, Clone, Default, PartialEq, Eq)]
+pub struct MachineViewDef(pub Option<MachineView>);
+
+/// The files of [`MachineViewDef`]: the machine file with its model (a
+/// `.mch` with a urdf block) and the job file (where each work offset sits
+/// on the machine, and the tool lengths), as absolute paths.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MachineView {
+    pub machine: String,
+    pub job: String,
+}
+
 /// Ribbon pins (M6.2): the kind indices the user pinned, in pin order -
 /// the ribbon's own Pinned section reads this singleton. A document
 /// SETTING like the theme reference (saved with the project), so like
