@@ -12,6 +12,7 @@ use super::predrilled;
 use super::reentry;
 use super::level_seam::{self, LevelSeam};
 use super::level_side::{lead_in, ring_arcs, ring_lead, seat_in_air};
+use super::open_side::OpenStock;
 use super::rest::{level_target, mask_center};
 use super::shell::Field;
 use super::short_moves;
@@ -23,7 +24,7 @@ use crate::entry::chord_hits_plan;
 use crate::geo2d::{Point2, Region};
 use crate::geometry::{Point3, Triangle};
 use crate::links::{Link, LinkTally, NOT_PROVED, TOO_LONG};
-use crate::machining2d::{chord_clears, AdaptiveMethod, GenError, PocketStrategy, PreHole};
+use crate::machining2d::{chord_clears, in_air, AdaptiveMethod, GenError, PocketStrategy, PreHole};
 use crate::stock_sim::Columns;
 
 /// Said once per path where a ring is entered from the side (#5445).
@@ -84,7 +85,7 @@ pub(super) fn ladder(
     start: Point3,
     shell: bool,
     seam: Option<&hsm::Seam>,
-    stock: Option<&Region>,
+    stock: Option<OpenStock<'_>>,
     avoid: Option<&AvoidSpec>,
     method: AdaptiveMethod,
     axial_leave: f64,
@@ -133,9 +134,10 @@ pub(super) fn ladder(
     // #3329: the plane of the last level that cut (the exit's law).
     let mut last_z = None;
     // #5445: the ring planner reads the stock only where the footprint holds
-    // the air band round it (#1950), as it did; the side leads below read it
-    // wherever it is known.
-    let plan_stock = stock.filter(|s| s.offset(r).and_then(|g| g.difference(footprint)).is_ok_and(|d| d.is_empty()));
+    // the air band round it (#1950), as it did; the side leads below read
+    // the outline that is proved clear at every height (`OpenStock::clear`).
+    let (band, clear) = (stock.map(|s| s.band), stock.and_then(|s| s.clear));
+    let plan_stock = band.filter(|s| s.offset(r).and_then(|g| g.difference(footprint)).is_ok_and(|d| d.is_empty()));
     level_seam::say_z(&mut b, picks);
     for &z in zs {
         crate::cancel::check()?; // #3035: a cancelled job stops at the next level
@@ -231,7 +233,7 @@ pub(super) fn ladder(
         let moved = picks.map_or(Ok(Vec::new()), |sm| level_seam::seat_plan(sm, &mut lp, p, z))?;
         // #5445: a plain ring level's rings start where they are entered
         // from the side, beside the stock (no picks, rest, shell or wrap).
-        let lead_st = stock.filter(|_| !lp.hsm && rest.is_none() && !shell && seam.is_none() && picks.is_none());
+        let lead_st = clear.filter(|_| !lp.hsm && rest.is_none() && !shell && seam.is_none() && picks.is_none());
         let plan = if lead_st.is_some() { lp.passes.clone() } else { Vec::new() };
         let lead = |w: &[Point2], k: usize| lead_st.and_then(|st| ring_lead(st, &open, w, k, r, &plan));
         let lead_len = |w: &[Point2], k: usize| lead(w, k).map(|a| (a.x - w[k].x).hypot(a.y - w[k].y));
@@ -279,7 +281,9 @@ pub(super) fn ladder(
             prev_z,
             prev_cut: prev_state.as_ref().map(|(q, _)| *q),
             // #1950: every tool takes the air entry, proved at the seated start.
-            air: hsm::air_at(&mut b, lp.air_entry, stock, entry, r) || side.is_some(),
+            // #5445: on a ring level against the outline that is clear at
+            // every height too; else the tool's own entry law.
+            air: ((lp.hsm || clear.is_some_and(|h| in_air(h, entry, r))) && hsm::air_at(&mut b, lp.air_entry, band, entry, r)) || side.is_some(),
             restart: false,
         };
         let mut lvl = LevelCtx {

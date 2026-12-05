@@ -1519,19 +1519,24 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
                 let named: Vec<_> = fixture_names.iter().map(String::as_str).zip(fixtures.iter()).collect();
                 super::open_side::air_band_refusal(&region, st, &named, pp.bottom_z, *stock_to_leave, rings_air)?;
             }
-            // #5445: rings started Outside without the air band (a user's
-            // area, or a centre-cutting tool's) keep their area, and are
-            // told the stock outline (in the op's own frame, as the pass
-            // start reads it) so that a ring start the air reaches is
-            // entered from the side: down in the air beside the stock (its
-            // convex hull: never smaller than the stock at any height). The
-            // lead stands inside the level's own cutter-centre area
-            // (`lead_in`), so every wall and keep-out stands off it as off
-            // any pass the plan could make there.
-            let side_stock = (air_stock.is_none() && rings_out && matches!(src, SrcRef::Entity(_)))
+            // #5445: rings started Outside are told the stock's convex hull
+            // (in the op's own frame, as the pass start reads it): it is
+            // never smaller than the stock at any height, so a ring start
+            // the air reaches is entered from the side, down in the air
+            // beside it. With the air band too (a tool that is not
+            // centre-cutting): the band's outline is the sliced footprint,
+            // which misses what stands between two slices, so each plunge
+            // that skips the plunge law is proved against the hull and the
+            // band only plans. The lead stands inside the level's own
+            // cutter-centre area (`lead_in`), so every wall and keep-out
+            // stands off it as off any pass the plan could make there.
+            let side_stock = (rings_out && matches!(src, SrcRef::Entity(_)))
                 .then(|| super::pass_start_stock::hull(frame.as_ref(), stock_facets.as_deref(), &src, &params, &material))
                 .flatten();
-            let air_stock = air_stock.or(side_stock.as_ref());
+            let air_stock = match (air_stock, side_stock.as_ref()) {
+                (Some(band), clear) => Some(machining3d::OpenStock { band, clear }),
+                (None, clear) => clear.map(machining3d::OpenStock::prism),
+            };
             // Re-machining (M3.1 D): what the program ahead of this
             // pocket left standing bounds the coarse run, so it cuts
             // the shelves its predecessors already cleared only if the
