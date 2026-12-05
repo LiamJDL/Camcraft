@@ -1054,6 +1054,11 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
                     blend_radius: *blend_radius,
             };
             pp.validate()?;
+            // #1449: a typed entry point joins the proved holes on the
+            // user's choice "the hole exists", or refuses by name.
+            let (holes, hole_notes) =
+                super::predrilled_typed::with_typed(holes, hole_notes, &pp.links.approach, d, &region, frame.is_some())
+                    .map_err(GenError::Invalid)?;
             let (relieved_region, zones) = super::corner_relief::check_op_relief(
                 &region,
                 &super::corner_relief::JobReliefCtx {
@@ -1120,6 +1125,8 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
                 path = pocket(&pp)?;
             }
             super::predrilled_entry::say(&mut path, hole_notes);
+            // #1449: a typed hole that ends above the deepest cut.
+            super::predrilled_typed::deep_enough(&pp.links.approach, &path).map_err(GenError::Invalid)?;
             // #3354: rest machining walks its own rest areas, not the
             // pocket's rings; it says so by name, never drops the choice
             // silently (the Zigzag rows say it in the planner).
@@ -1252,13 +1259,22 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
             // the one it always was. The rest planner takes no keep-out,
             // so rest + "Do not touch" is a feature gap, never a silent
             // gouge: `verify_avoid` below still blocks a hit on the post.
+            // #1449: the plain Spiral plan is seated on a drilled hole the
+            // Pocket's proof holds open; every other plan says it is not read.
+            let (holes, hole_notes) = if lk.approach.predrilled {
+                let trochoidal = *method == machining2d::AdaptiveMethod::Trochoidal;
+                let unread = super::predrilled_entry::adaptive_unread(rest.is_some(), trochoidal, avoid_spec.is_some());
+                super::predrilled_entry::proved_for_adaptive(unread, &drills_ahead, d * 0.5, verify_prior.get(), frame.is_some())
+            } else {
+                (Vec::new(), Vec::new())
+            };
             let adaptive = |pp: &PocketParams| match (rest, method, avoid_spec.as_ref()) {
                 (Some(r), _, _) => machining2d::rest_adaptive_previous(&region, pp, r, ahead_cols.as_ref()),
                 (None, machining2d::AdaptiveMethod::Spiral, Some(spec)) => {
                     machining2d::adaptive_spiral_avoid_on(&region, pp, spec, corner_relief, &side)
                 }
                 (None, machining2d::AdaptiveMethod::Spiral, None) => {
-                    machining2d::pocket_started_on(&region, pp, &[], corner_relief, &side)
+                    machining2d::pocket_started_on(&region, pp, &holes, corner_relief, &side)
                 }
                 // #1733: the loops are arcs already; the option is
                 // refused by name, never ignored (`sane` says it first).
@@ -1283,6 +1299,7 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
             if rest.is_some() && *pass_start != machining2d::PassStart::Auto {
                 super::predrilled_entry::say(&mut path, vec![machining2d::PASS_START_REST_NOTE.to_owned()]);
             }
+            super::predrilled_entry::say(&mut path, hole_notes);
             relief_zones = zones;
             (relieved_region, path)
         }
@@ -2845,7 +2862,22 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
             if let Some(why) = super::slot_floor::refusal(&tool_name, &tool, Some(*width), *floor_radius) {
                 return Err(GenError::Invalid(why));
             }
-            let path = if *floor_radius > 0.0 { machining2d::slot_round(ea, eb, &sp, *floor_radius)? } else { machining2d::slot(ea, eb, &sp)? };
+            // #1449: the holes the program ahead proves open, when asked;
+            // the round floor's centre-line rows keep their own entry.
+            let (holes, mut hole_notes) = if lk.approach.predrilled {
+                super::predrilled_entry::proved_holes(&drills_ahead, d * 0.5, verify_prior.get(), frame.is_some())
+            } else {
+                (Vec::new(), Vec::new())
+            };
+            let mut path = if *floor_radius > 0.0 {
+                if lk.approach.predrilled {
+                    hole_notes.push(super::predrilled_entry::ROUND_FLOOR_NOTE.to_string());
+                }
+                machining2d::slot_round(ea, eb, &sp, *floor_radius)?
+            } else {
+                machining2d::slot_drilled(ea, eb, &sp, &holes)?
+            };
+            super::predrilled_entry::say(&mut path, hole_notes);
             let region = region_for_job(
                     &mut picked_region,
                     &mut section_z,
@@ -2935,10 +2967,11 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
             if let Some(strokes) = &sketch_mark {
                 // #3325: a pick re-seats a closed loop; a sketch stroke is
                 // not one, so the pick is refused by name, never dropped.
-                if matches!(&params, OpParams::Trace { .. }) && !picks.is_empty() {
-                    return Err(GenError::Invalid(
-                        "Trace: a start or exit point is not taken on a sketch pick yet - its strokes are cut in their drawn order; clear the point on this operation".into(),
-                    ));
+                if !picks.is_empty() {
+                    let kind = params.kind().info().label;
+                    return Err(GenError::Invalid(format!(
+                        "{kind}: a start or exit point is not taken on a sketch pick yet - its strokes are cut in their drawn order; clear the point on this operation"
+                    )));
                 }
                 // #1869 with #3349: the strokes are not loops, so no
                 // keep-out is planned into them. A "Do not touch" spec
@@ -2947,15 +2980,19 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
             } else {
                 let region = region_for_job(&mut picked_region, &mut section_z, &src, &params, m_gen, frame.as_ref())?;
                 // #3349: Engrave plans each level clear of "Do not touch".
-                // Trace keeps its line; `protect_path` judges it below.
+                // #3325: Trace/Engrave loops without keep-out route through
+                // `trace_picked` (1.5x tool diameter reach); keep-out Engrave
+                // refuses a pick by name until `trace_avoid` supports picks.
                 let path = match (&avoid_spec, &params) {
-                    (Some(spec), OpParams::Engrave { .. }) => machining2d::trace_avoid(&region, &trace, spec)?,
-                    // #3325: the loop cut first and the loop cut last, each
-                    // seated at its pick; a pick may sit 1.5 tool diameters
-                    // from the line (the contour's reach law). No pick is
-                    // `trace` itself.
-                    (_, OpParams::Trace { .. }) => machining2d::trace_picked(&region, &trace, picks, d * 1.5)?,
-                    _ => machining2d::trace(&region, &trace)?,
+                    (Some(spec), OpParams::Engrave { .. }) if !spec.is_empty() => {
+                        if !picks.is_empty() {
+                            return Err(GenError::Invalid(
+                                "Engrave: a start or exit point is not taken with 'Do not touch' yet - clear the point or the keep-out".into(),
+                            ));
+                        }
+                        machining2d::trace_avoid(&region, &trace, spec)?
+                    }
+                    _ => machining2d::trace_picked(&region, &trace, picks, d * 1.5)?,
                 };
                 (region, path)
             }
@@ -2986,6 +3023,7 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
             plunge_feed,
             climb,
             side,
+            picks,
             ..
         } => {
             if tool.kind != crate::tools::ToolKind::Taper {
@@ -3050,8 +3088,16 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
                 // chains read their actual wall side in the motion arm.
                 inside: *side == Side::Inside,
             };
+            let cut_closed = |region: &Region| {
+                machining2d::chamfer_picked(region, &cp, *tolerance, picks, d * 1.5)
+            };
             match &src {
                 _ if sketch_contour.is_some() => {
+                    if !picks.is_empty() {
+                        return Err(GenError::Invalid(
+                            "2D Chamfer: start and exit points require closed model boundaries; clear them to cut a sketch".into(),
+                        ));
+                    }
                     let plan = sketch_contour.take()
                         .ok_or_else(|| unreached("chamfer sketch geometry"))??;
                     super::chamfer_sketch::generate_plan(plan, &cp, *tolerance, area.take())?
@@ -3060,6 +3106,11 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
                     let (loops, runs, _) = contour_sel
                         .take()
                         .ok_or_else(|| unreached("chamfer selection geometry"))??;
+                    if !picks.is_empty() && !runs.is_empty() {
+                        return Err(GenError::Invalid(
+                            "2D Chamfer: start and exit points require closed model boundaries; the selection contains an open edge run".into(),
+                        ));
+                    }
                     if loops.is_empty() && runs.is_empty() {
                         return Err(GenError::Empty(
                             "nothing in the selection bounds an area or an edge run".into(),
@@ -3075,10 +3126,10 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
                     } else {
                         base
                     };
-                    let mut path = if region.is_empty() {
+                    let mut path = if region.is_empty() && picks.is_empty() {
                         Toolpath::new(Vec::new())
                     } else {
-                        machining2d::chamfer_with_tolerance(&region, &cp, *tolerance)?
+                        cut_closed(&region)?
                     };
                     if !runs.is_empty() {
                         let cut = |facets: &[Triangle],
@@ -3115,7 +3166,7 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
                         m_gen,
                         frame.as_ref(),
                     )?;
-                    let path = machining2d::chamfer_with_tolerance(&region, &cp, *tolerance)?;
+                    let path = cut_closed(&region)?;
                     (region, path)
                 }
             }
@@ -3689,21 +3740,27 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
                 m_gen,
                 frame.as_ref(),
             )?;
-            let path = crate::turning::groove_rough_in(
-                &material.facets,
-                &crate::turning::GrooveRoughParams {
-                    clearance_z: hl.clearance,
-                    top_z: req_z(hl.top, "Top of Part Z")?,
-                    bottom_z: req_z(hl.bottom, "Bottom of Part Z")?,
-                    stepdown: *stepdown,
-                    stock_to_leave: *stock_to_leave,
-                    feed: *feed,
-                    plunge_feed: *plunge_feed,
-                    blade_width: tool.width,
-                    tolerance: *tolerance,
-                },
-                turn_stock,
-            )?;
+            let gp = crate::turning::GrooveRoughParams {
+                clearance_z: hl.clearance,
+                top_z: req_z(hl.top, "Top of Part Z")?,
+                bottom_z: req_z(hl.bottom, "Bottom of Part Z")?,
+                stepdown: *stepdown,
+                stock_to_leave: *stock_to_leave,
+                feed: *feed,
+                plunge_feed: *plunge_feed,
+                blade_width: tool.width,
+                tolerance: *tolerance,
+            };
+            let path = crate::turning::groove_rough_in(&material.facets, &gp, turn_stock)?;
+            // #3331 slice 3: the user's start and exit picks, under the blade law.
+            let law = crate::turning::BladePickLaw {
+                kind: "Groove Rough",
+                width: tool.width,
+                leave: *stock_to_leave,
+                tolerance: *tolerance,
+                window: (gp.top_z, gp.bottom_z),
+            };
+            let path = crate::turning::with_blade_picks(path, &material.facets, stock_facets.as_deref(), &params.path_picks(), &law)?;
             (region, path)
         }
         OpParams::GrooveFinish {
@@ -3726,19 +3783,25 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
                 m_gen,
                 frame.as_ref(),
             )?;
-            let path = crate::turning::groove_finish_in(
-                &material.facets,
-                &crate::turning::GrooveFinishParams {
-                    clearance_z: hl.clearance,
-                    top_z: req_z(hl.top, "Top of Part Z")?,
-                    bottom_z: req_z(hl.bottom, "Bottom of Part Z")?,
-                    feed: *feed,
-                    plunge_feed: *plunge_feed,
-                    blade_width: tool.width,
-                    tolerance: *tolerance,
-                },
-                turn_stock,
-            )?;
+            let gp = crate::turning::GrooveFinishParams {
+                clearance_z: hl.clearance,
+                top_z: req_z(hl.top, "Top of Part Z")?,
+                bottom_z: req_z(hl.bottom, "Bottom of Part Z")?,
+                feed: *feed,
+                plunge_feed: *plunge_feed,
+                blade_width: tool.width,
+                tolerance: *tolerance,
+            };
+            let path = crate::turning::groove_finish_in(&material.facets, &gp, turn_stock)?;
+            // #3331 slice 3: the user's start and exit picks, under the blade law.
+            let law = crate::turning::BladePickLaw {
+                kind: "Groove Finish",
+                width: tool.width,
+                leave: 0.0,
+                tolerance: *tolerance,
+                window: (gp.top_z, gp.bottom_z),
+            };
+            let path = crate::turning::with_blade_picks(path, &material.facets, stock_facets.as_deref(), &params.path_picks(), &law)?;
             (region, path)
         }
         OpParams::Part {

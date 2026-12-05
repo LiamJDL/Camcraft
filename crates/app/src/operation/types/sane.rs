@@ -7,7 +7,7 @@ use crate::operation::types::sel::{lead_sane, FeatureSel};
 
 /// The refusal of pre-drilled entry on a kind that does not read it (#1449).
 pub const PREDRILLED_POCKET_ONLY: &str =
-    "pre-drilled entry is read by the 2D Pocket only so far - turn it off for this operation kind";
+    "pre-drilled entry is read by the 2D Pocket, the 2D Adaptive and the Slot only so far - turn it off for this operation kind";
 
 /// The refusal of the Adaptive strategy on 2D Pocket (#1517): Adaptive
 /// clearing lives in the 2D Adaptive operation only.
@@ -44,9 +44,11 @@ impl OpParams {
         (on && trochoidal).then_some(ARC_TURNS_TROCHOIDAL)
     }
 
-    /// Pre-drilled entry asked on a kind other than the 2-D Pocket.
+    /// Pre-drilled entry asked on a kind other than the 2-D Pocket, the
+    /// 2-D Adaptive (#1449, fourth slice) and the Slot (third slice).
     fn predrilled_elsewhere(&self) -> bool {
-        !matches!(self, OpParams::Pocket { .. }) && self.links().is_some_and(|l| l.approach.predrilled)
+        !matches!(self, OpParams::Pocket { .. } | OpParams::Adaptive2D { .. } | OpParams::Slot { .. })
+            && self.links().is_some_and(|l| l.approach.predrilled)
     }
 
     /// A Bore's entry word: plunge, ramp or helix, by name otherwise.
@@ -81,6 +83,10 @@ impl OpParams {
         }
         // #1489: the rest group, in the rest generator's own words.
         if let Some(why) = crate::operation::rest_op::rest_refusal(self) {
+            return Some(why);
+        }
+        // #1449: a typed pre-drilled entry point, in its own words.
+        if let Some(why) = self.typed_hole_refusal() {
             return Some(why);
         }
         // #1448 / #3324: a start or exit pick on a kind whose capability
@@ -174,6 +180,8 @@ impl OpParams {
         let links_ok = links_ok && self.arc_turn_refusal().is_none();
         // #1489: a rest group the generator would refuse.
         let links_ok = links_ok && crate::operation::rest_op::rest_refusal(self).is_none();
+        // #1449: a typed pre-drilled entry point the door refuses.
+        let links_ok = links_ok && self.typed_hole_refusal().is_none();
         // #1448 / #3339: every pick coordinate finite, in bounds, and within the cap.
         let links_ok = links_ok && self.path_picks().refusal().is_none();
         tilt_ok
