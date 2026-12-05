@@ -4,10 +4,11 @@
 
 use camcraft_sim::verify::{AVOID_PAD, AvoidSpec};
 
-use super::descent::{self, Ask, descend};
+use super::descent::{self, Ask};
 use super::hsm;
 use super::level_ctx::{LevelCtx, feed_leg, walk_pass};
 use super::params::{Entry3D, Pocket3DParams};
+use super::predrilled;
 use super::reentry;
 use super::level_seam::{self, LevelSeam};
 use super::level_side::{lead_in, ring_arcs, ring_lead, seat_in_air};
@@ -22,7 +23,7 @@ use crate::entry::chord_hits_plan;
 use crate::geo2d::{Point2, Region};
 use crate::geometry::{Point3, Triangle};
 use crate::links::{Link, LinkTally, NOT_PROVED, TOO_LONG};
-use crate::machining2d::{chord_clears, AdaptiveMethod, GenError, PocketStrategy};
+use crate::machining2d::{chord_clears, AdaptiveMethod, GenError, PocketStrategy, PreHole};
 use crate::stock_sim::Columns;
 
 /// Said once per path where a ring is entered from the side (#5445).
@@ -71,7 +72,7 @@ pub const SIDE_ENTRY: &str =
 /// they cut nothing. See `machining3d::entry::pocket3d_offset`.
 // One slot per law the run threads: the model, the plan, the planes, the
 // rest mask, the program mask, the tip source (M2.5 F's `shell`), the
-// start - flat reads for one walk, like the march kernel's ten.
+// start, the proved holes (#1449) - flat reads for one walk.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn ladder(
     facets: &[Triangle],
@@ -88,6 +89,7 @@ pub(super) fn ladder(
     method: AdaptiveMethod,
     axial_leave: f64,
     picks: Option<&LevelSeam>,
+    holes: &[PreHole],
 ) -> Result<Toolpath, GenError> {
     let r = p.tool_diameter * 0.5;
     let hop_z = p.retract_z.unwrap_or(p.clearance_z).min(p.clearance_z);
@@ -182,7 +184,8 @@ pub(super) fn ladder(
             }
         };
         // #5445: the area before earlier operations' cuts trim it, where a
-        // ring may still be entered from the side (`lead_in`).
+        // ring may still be entered from the side (`lead_in`). #1449 reads a
+        // proved hole in it too: the mask drops the hole's own air.
         let open = center.clone();
         let center = match mask {
             None => center,
@@ -211,9 +214,14 @@ pub(super) fn ladder(
         if lead_st.is_some() {
             seat_in_air(&center, &mut lp.passes, lead_len);
         }
+        // #1449: the plan seated on a proved hole. A level entered from the
+        // air beside the stock (#5445) keeps that entry: it bores into nothing.
+        let from_air = lp.passes.first().is_some_and(|w| lead(w, 0).is_some());
+        let hole = if from_air { None } else { predrilled::seat(&mut b, &mut lp, holes, &open, p, z) };
         // #5440: a ring level off the wrap rides arcs, fitted to its passes
-        // as seated (a picked level walks its points).
-        if !lp.hsm && seam.is_none() && picks.is_none() && matches!(p.strategy, PocketStrategy::OffsetRings | PocketStrategy::Waterline) {
+        // as seated (a picked level walks its points; a level entered down a
+        // hole keeps the chords that entry was proved on).
+        if hole.is_none() && !lp.hsm && seam.is_none() && picks.is_none() && matches!(p.strategy, PocketStrategy::OffsetRings | PocketStrategy::Waterline) {
             let (runs, note) = ring_arcs(&center, &lp.passes, (z, hop_z, p.feed), |w| lead(w, 0));
             if let Some(n) = note {
                 b.note(format!("Z {z:.3}: {n}"));
@@ -222,12 +230,8 @@ pub(super) fn ladder(
         }
         let passes = &lp.passes;
         let level_p = lp.params(p);
-        let Some(first_pass) = passes.first() else {
-            continue;
-        };
-        let Some(&entry) = first_pass.first() else {
-            continue;
-        };
+        let Some(first_pass) = passes.first() else { continue };
+        let Some(&entry) = first_pass.first() else { continue };
         // The plane an entry descends from: the previous cutting level's
         // own, or - nothing has cut below the surface yet - the safe
         // plane. The superset law makes both honest: room at the
@@ -240,7 +244,8 @@ pub(super) fn ladder(
         // transition after it (M11.2 C). A rest pass starts inside
         // planes already cut, so every arm stands down to the wall dive.
         let crossing = prev_state.is_some();
-        let side = lead(first_pass, 0);
+        // (#1449: a level entered down a proved hole has no side entry.)
+        let side = lead(first_pass, 0).filter(|_| hole.is_none());
         let ask = Ask {
             arm: if crossing { p.links.arm(p.entry) } else { p.entry },
             transition: crossing && p.links.transition.is_some(),
@@ -299,7 +304,7 @@ pub(super) fn ladder(
                 // stands within the disc there), crossing none of the
                 // previous level's paths (cut at that plane), within the
                 // stay-down limit; else lift to the retract plane, named.
-                let s = descent::start(&lvl, &ask, leg);
+                let s = hole.unwrap_or_else(|| descent::start(&lvl, &ask, leg));
                 let proof = if !p.links.within_stay_down((s.x - leg.x).hypot(s.y - leg.y)) {
                     Err(TOO_LONG)
                 } else if (s.x == leg.x && s.y == leg.y)
@@ -337,7 +342,7 @@ pub(super) fn ladder(
         if p.links.approach.engagement_scale() < 1.0 {
             lvl.settle.set(p.tool_diameter);
         }
-        let dove = descend(&mut b, &lvl, &ask);
+        let dove = predrilled::descend(&mut b, &lvl, &ask, hole);
         if let Some(sm) = picks {
             sm.descent(dove, z, p.tool_diameter)?;
             level_seam::columns(&[moved.as_slice(), dove.as_slice()].concat(), |q| lvl.tip(q, 0.0), r, p.clearance_z, facets)?;

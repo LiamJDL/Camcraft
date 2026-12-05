@@ -66,8 +66,9 @@ pub(super) use app_bar_row::MORE;
 pub(super) use menu_bar::{MENU_GAP, MENU_TYPE, menu_cmds, ribbon_cmds};
 #[cfg(test)]
 pub(super) use view_menus::dots;
+pub(super) use table::TABLE;
 #[cfg(test)]
-pub(super) use table::{Menu, TABLE, id_of, menu_rows};
+pub(super) use table::{Menu, id_of, menu_rows};
 #[cfg(test)]
 pub(super) use gates::{GateRoute, browser_refusal, disabled_reason, enabled, follow_gate, gate_route, icon_of, toggled};
 #[cfg(test)]

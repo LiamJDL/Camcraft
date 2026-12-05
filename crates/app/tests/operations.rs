@@ -38,6 +38,12 @@ mod slot_round_floor;
 // #5172: an operation's own spindle speed.
 #[path = "operations/op_spindle_speed.rs"]
 mod op_spindle_speed;
+#[path = "operations/contour_dive_stock.rs"]
+mod contour_dive_stock;
+#[path = "operations/contour_dive_carried.rs"]
+mod contour_dive_carried;
+#[path = "operations/contour_dive_carry_precision.rs"]
+mod contour_dive_carry_precision;
 #[path = "operations/contour_arc_lead_ramp.rs"]
 mod contour_arc_lead_ramp;
 // #1449 (third slice): the Slot's pre-drilled entry.

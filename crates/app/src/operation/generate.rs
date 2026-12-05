@@ -91,6 +91,8 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
         radial,
         mut stock_facets,
         mut stock_aabb,
+        stock_cover_allowance,
+        mut stock_cover_carried,
         analytic_stock,
         stock_fidelity_known,
         mut section_z,
@@ -332,6 +334,10 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
         None => None,
     };
     let was_yaw = yaw_ctx.is_some();
+    // #5438: the carried dive cover rides into `W_gen` with the stock.
+    if let (Some((yw, _)), Some(cover)) = (&yaw_ctx, &mut stock_cover_carried) {
+        *cover = yw.enter_facets(cover);
+    }
 
     // Source stock, when it is not the source itself: the swarf column
     // around a smaller model. The world reads that chose it rode into
@@ -685,6 +691,21 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
                     )));
                 }
             }
+            // #5438: in a setup entered with carried stock the cover also
+            // holds the uncut incoming block (`contour_stock::carried_cover`).
+            let cover_stock = stock_cover_carried.as_deref().or(stock_facets.as_deref());
+            let stock_footprint = if tool.center_cutting
+                || (cover_stock.is_none() && !matches!(&src, SrcRef::Stock))
+            {
+                None
+            } else {
+                camcraft_geometry::geometry::stock_cover::footprint(
+                    cover_stock,
+                    &m_gen.facets,
+                    stock_cover_allowance,
+                    |s| frame.as_ref().map_or_else(|| s.to_vec(), |f| f.local_facets(s)),
+                )
+            };
             let cp = ContourParams {
                 tool_diameter: d,
                 stock_to_leave: *stock_to_leave,
@@ -707,6 +728,7 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
                 blend_turns: *blend_turns, blend_radius: *blend_radius,
                 links: lk,
                 picks: picks.clone(),
+                stock_footprint,
             };
             let (region, path) = if let Some(plan_res) = sketch_contour.take() {
                 let mut carry = |reach: &Region, candidate: &Toolpath| -> Option<f64> {
@@ -1436,6 +1458,14 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
                 Some(fp) => (super::finish_picks::keep_region(region, fp)?, false),
                 None => (region, source_built),
             };
+            // #5181: the picked floor's open edges are air, as on a 2D
+            // pick (#5185): the centre passes them by half a radius.
+            let region = match picked_faces.open_floor {
+                Some(floor) if frame.is_none() => {
+                    super::open_edge::past_open_picks(region, &m_gen.facets, &neighbour_parts, floor, d * 0.5, *stock_to_leave)?
+                }
+                _ => region,
+            };
             // #1749: the silhouette's outside is air, so on a whole model
             // the centre rides up to the silhouette edge - an open-sided
             // notch is cleared past its open edge, never left as a ridge
@@ -1527,6 +1557,17 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
             // #3329: the start / exit picks seat each level's passes; no
             // pick is the match below, move for move.
             let seam = machining3d::LevelSeam::of(&params.path_picks());
+            // #1449: the holes the program ahead proves open, for the plain
+            // ladder; each other ladder keeps its entry and says so by name.
+            let unread = [
+                (!seam.is_empty(), "start or exit points"),
+                (troch, "the Trochoidal method"),
+                (avoid_spec.is_some(), "\"Do not touch\" items"),
+                (*shell, "the offset shells"),
+                (*rest_rough, "rest roughing"),
+            ];
+            let (holes, hole_notes) =
+                super::predrilled_entry::rough3d(lk.approach.predrilled, &unread, &drills_ahead, d * 0.5, || verify_prior.get(), frame.is_some());
             let ladder = |pp: &Pocket3DParams| match &avoid_spec {
                 spec if !seam.is_empty() => {
                     machining3d::pocket3d_picked(&material.facets, &region, air_stock, pp, *shell, mask, spec.as_ref(), &seam)
@@ -1554,6 +1595,9 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
                 None => match (*shell, *rest_rough) {
                     // The level ladder, and its rest-closing sibling:
                     // planes all the way down (M2.1b).
+                    (false, false) if !holes.is_empty() => {
+                        machining3d::pocket3d_predrilled(&material.facets, &region, air_stock, pp, mask, &holes)
+                    }
                     (false, false) => {
                         machining3d::pocket3d_open_prev(&material.facets, &region, air_stock, pp, mask)
                     }
@@ -1614,6 +1658,7 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
             };
             let mut path = path;
             path.notes.extend(picked_faces.note);
+            super::predrilled_entry::say(&mut path, hole_notes);
             (region, path)
         }
         OpParams::Finish3D {
