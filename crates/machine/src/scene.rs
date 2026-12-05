@@ -231,6 +231,62 @@ pub fn read_job(job: &Path) -> Result<Value, String> {
     serde_json::from_str(&jtext).map_err(|e| format!("{}: {e}", job.display()))
 }
 
+/// A job file's fixture hardware as work bodies, each in its own work offset's frame: its `boxes[]` as cuboids and a
+/// head of `head_d_mm` at each of `at[]`, from `seat_work_z_mm` up `head_k_mm`. What cannot be drawn is named in
+/// `notes` and left out.
+pub fn hardware_of(j: &Value, offsets: &Offsets, trunnion: &str, notes: &mut Vec<String>) -> Vec<WorkBody> {
+    let mut work = Vec::new();
+    for f in j.get("fixture_hardware").and_then(Value::as_array).into_iter().flatten() {
+        let name = f.get("name").and_then(Value::as_str).unwrap_or("fixture").to_owned();
+        let w = f.get("wcs").and_then(Value::as_str).map_or_else(|| trunnion.to_owned(), wcs_key);
+        if !offsets.contains_key(&w) {
+            notes.push(format!("job: fixture {name}: {w} is not in the job file: left out"));
+            continue;
+        }
+        if f.get("present").and_then(Value::as_bool) == Some(false) {
+            notes.push(format!("job: fixture {name} is marked not fitted: not checked"));
+            continue;
+        }
+        if let Some(u) = f.get("use").and_then(Value::as_str) {
+            notes.push(format!("job: fixture {name} names library hardware {u}: give its head_d_mm and head_k_mm in the job file; left out"));
+            continue;
+        }
+        let (Some(z0), Some(k)) = (f.get("seat_work_z_mm").and_then(num), f.get("head_k_mm").and_then(num)) else {
+            notes.push(format!("job: fixture {name}: no seat or height: left out"));
+            continue;
+        };
+        let on_platter = f.get("on_platter").and_then(Value::as_bool).unwrap_or(true);
+        let (mut tris, mut solids) = (Vec::new(), Vec::new());
+        for b in f.get("boxes").and_then(Value::as_array).into_iter().flatten() {
+            let r = |a: &str| b.get(a).and_then(Value::as_array).and_then(|v| Some((num(v.first()?)?, num(v.get(1)?)?)));
+            if let (Some(x), Some(y)) = (r("x"), r("y")) {
+                tris.extend(cuboid([x.0, y.0, z0], [x.1, y.1, z0 + k]));
+                solids.push(Solid::cuboid([x.0, y.0, z0], [x.1, y.1, z0 + k]));
+            }
+        }
+        // Bolt heads and clamp knobs: a cylinder of head_d_mm standing at each of at[].
+        let heads: Vec<(f64, f64)> = f.get("at").and_then(Value::as_array).into_iter().flatten().filter_map(|a| Some((num(a.get(0)?)?, num(a.get(1)?)?))).collect();
+        match f.get("head_d_mm").and_then(num) {
+            Some(d) => {
+                for (x, y) in heads {
+                    let mut c = cylinder(d / 2.0, z0, z0 + k, 32);
+                    c.iter_mut().flatten().for_each(|v| (v[0], v[1]) = (v[0] + x, v[1] + y));
+                    tris.extend(c);
+                    solids.push(Solid::Cyl { c: [x, y, z0 + k / 2.0], u: [0.0, 0.0, 1.0], r: d / 2.0, hh: k / 2.0 });
+                }
+            }
+            None if !heads.is_empty() => notes.push(format!("job: fixture {name}: at[] with no head_d_mm: its heads left out")),
+            None => {}
+        }
+        if solids.is_empty() {
+            notes.push(format!("job: fixture {name}: neither boxes[] nor at[]: nothing to check"));
+            continue;
+        }
+        work.push(WorkBody { name, wcs: w, on_platter, place: Xf::ID, tris, solids, role: Role::Fixture });
+    }
+    work
+}
+
 impl Inputs {
     /// What a job file says the control holds: the work offsets (their A B too), the trunnion's offset and the tool
     /// lengths. No tools and no bodies.
@@ -306,55 +362,7 @@ impl Inputs {
             }
         }
 
-        let mut work = Vec::new();
-        for f in j.get("fixture_hardware").and_then(Value::as_array).into_iter().flatten() {
-            let name = f.get("name").and_then(Value::as_str).unwrap_or("fixture").to_owned();
-            let w = f.get("wcs").and_then(Value::as_str).map_or_else(|| trunnion.clone(), wcs_key);
-            if !offsets.contains_key(&w) {
-                notes.push(format!("job: fixture {name}: {w} is not in the job file: left out"));
-                continue;
-            }
-            if f.get("present").and_then(Value::as_bool) == Some(false) {
-                notes.push(format!("job: fixture {name} is marked not fitted: not checked"));
-                continue;
-            }
-            if let Some(u) = f.get("use").and_then(Value::as_str) {
-                notes.push(format!("job: fixture {name} names library hardware {u}: give its head_d_mm and head_k_mm in the job file; left out"));
-                continue;
-            }
-            let (Some(z0), Some(k)) = (f.get("seat_work_z_mm").and_then(num), f.get("head_k_mm").and_then(num)) else {
-                notes.push(format!("job: fixture {name}: no seat or height: left out"));
-                continue;
-            };
-            let on_platter = f.get("on_platter").and_then(Value::as_bool).unwrap_or(true);
-            let (mut tris, mut solids) = (Vec::new(), Vec::new());
-            for b in f.get("boxes").and_then(Value::as_array).into_iter().flatten() {
-                let r = |a: &str| b.get(a).and_then(Value::as_array).and_then(|v| Some((num(v.first()?)?, num(v.get(1)?)?)));
-                if let (Some(x), Some(y)) = (r("x"), r("y")) {
-                    tris.extend(cuboid([x.0, y.0, z0], [x.1, y.1, z0 + k]));
-                    solids.push(Solid::cuboid([x.0, y.0, z0], [x.1, y.1, z0 + k]));
-                }
-            }
-            // Bolt heads and clamp knobs: a cylinder of head_d_mm standing at each of at[].
-            let heads: Vec<(f64, f64)> = f.get("at").and_then(Value::as_array).into_iter().flatten().filter_map(|a| Some((num(a.get(0)?)?, num(a.get(1)?)?))).collect();
-            match f.get("head_d_mm").and_then(num) {
-                Some(d) => {
-                    for (x, y) in heads {
-                        let mut c = cylinder(d / 2.0, z0, z0 + k, 32);
-                        c.iter_mut().flatten().for_each(|v| (v[0], v[1]) = (v[0] + x, v[1] + y));
-                        tris.extend(c);
-                        solids.push(Solid::Cyl { c: [x, y, z0 + k / 2.0], u: [0.0, 0.0, 1.0], r: d / 2.0, hh: k / 2.0 });
-                    }
-                }
-                None if !heads.is_empty() => notes.push(format!("job: fixture {name}: at[] with no head_d_mm: its heads left out")),
-                None => {}
-            }
-            if solids.is_empty() {
-                notes.push(format!("job: fixture {name}: neither boxes[] nor at[]: nothing to check"));
-                continue;
-            }
-            work.push(WorkBody { name, wcs: w, on_platter, place: Xf::ID, tris, solids, role: Role::Fixture });
-        }
+        let mut work = hardware_of(&j, &offsets, &trunnion, &mut notes);
 
         for m in models {
             if !offsets.contains_key(&m.wcs) {

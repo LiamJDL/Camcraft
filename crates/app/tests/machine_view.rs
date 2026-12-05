@@ -95,3 +95,33 @@ fn set_machine_view_over_mcp_names_the_files_and_refuses_by_name() {
     let _ = std::fs::remove_dir_all(m.parent().expect("folder"));
 }
 
+
+/// The scene a program is played on carries the job file's fixture hardware beside the document's own bodies: a
+/// plate and a bolt the job states stand on the table.
+#[test]
+fn the_scene_stands_the_job_files_hardware_on_the_machine() {
+    let toy = camcraft_machine::toy::Toy::new("job-hardware").expect("the toy machine");
+    let job = toy.0.join("job.json");
+    let text = json!({
+        "G54": { "X": 100.0, "Y": 50.0, "Z": -300.0 },
+        "trunnion": { "wcs": "G54" },
+        "fixture_hardware": [
+            { "name": "the plate", "wcs": "G54", "seat_work_z_mm": -20.0, "head_k_mm": 20.0,
+              "boxes": [{ "x": [-50.0, 50.0], "y": [-30.0, 30.0] }] },
+            { "name": "a bolt", "wcs": "G54", "seat_work_z_mm": 0.0, "head_k_mm": 8.0, "at": [[40.0, 20.0]], "head_d_mm": 13.0 },
+            { "name": "a clamp left off", "wcs": "G54", "present": false, "seat_work_z_mm": 0.0, "head_k_mm": 30.0,
+              "boxes": [{ "x": [0.0, 10.0], "y": [0.0, 10.0] }] }
+        ]
+    });
+    std::fs::write(&job, text.to_string()).expect("job file");
+    let world = new_world();
+    let (scene, _) = camcraft_app::machine_check::scene_of(&world, &toy.mch(), &job, None).expect("the scene");
+    let fixtures: Vec<&str> = scene
+        .bodies
+        .iter()
+        .filter(|b| matches!(b.role, camcraft_machine::scene::Role::Fixture))
+        .map(|b| b.name.as_str())
+        .collect();
+    assert_eq!(fixtures, ["the plate", "a bolt"], "the job's fitted hardware stands in the scene");
+    assert!(scene.notes.iter().any(|n| n.contains("a clamp left off") && n.contains("not fitted")), "{:?}", scene.notes);
+}

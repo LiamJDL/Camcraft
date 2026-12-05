@@ -141,12 +141,14 @@ fn work(world: &World, declared: Option<&str>) -> Result<Vec<WorkBody>, String> 
 }
 
 /// The machine file's model with the tools the library posts and the fixtures, stock and part of `setup` (else the
-/// setup of the program's first operation) on it, the control's half from `job`; and the setup's name.
+/// setup of the program's first operation) on it, the control's half and the fixture hardware from `job`; and the
+/// setup's name.
 ///
 /// # Errors
 /// The refusal of the job file, the machine file or the document, by name.
 pub fn scene_of(world: &World, machine: &Path, job: &Path, setup: Option<&str>) -> Result<(Scene, String), String> {
-    let mut inputs = Inputs::control_of(&scene::read_job(job)?)?;
+    let j = scene::read_job(job)?;
+    let mut inputs = Inputs::control_of(&j)?;
     // `None` is a document without setups: its stock, WCS and parts are the legacy ones, which a setup name misses.
     let declared = match setup {
         Some(s) if setup::exists(world, s) => Some(s.to_owned()),
@@ -159,6 +161,9 @@ pub fn scene_of(world: &World, machine: &Path, job: &Path, setup: Option<&str>) 
     };
     inputs.tools = tools(world, &mut inputs)?;
     inputs.work = work(world, declared.as_deref())?;
+    // The job file's own hardware (a plate, its pins and bolts) stands on the machine beside the document's bodies.
+    let hardware = scene::hardware_of(&j, &inputs.offsets, &inputs.trunnion, &mut inputs.notes);
+    inputs.work.extend(hardware);
     let name = declared.unwrap_or_default();
     inputs.notes.push(format!("the fixtures, stock and part are {}, placed once for the whole program", if name.is_empty() { "the document's".to_owned() } else { format!("setup '{name}''s") }));
     Ok((Scene::build(machine, inputs)?, name))
