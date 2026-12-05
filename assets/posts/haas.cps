@@ -1430,14 +1430,32 @@ function smoothOff() {
 
 // The toolChangeXY option: before a T.. M6, Z to the machine's safe Z, then the table to the stated machine X Y (G53).
 // A and B stay where they are; the next section turns the table after the change, at the top.
-function toolChangePlace() {
+// toolChangeAt: the stated X Y, in program units as the option's description says, or null when the option is empty.
+function toolChangeAt() {
   var at = optStr("toolChangeXY", "").trim();
-  if (at === "") return;
+  if (at === "") return null;
   var xy = tNums(at, 2);
   if (!xy) throw new Error("toolChangeXY \"" + at + "\" must be the machine X and Y of a tool change: two numbers");
   if (typeof machine === "undefined" || !has(machine.safeRetractZ)) throw new Error("toolChangeXY - " + mName() + " states no safe Z retract; the tool goes to the top of Z before the table moves for a tool change; state the Z axis's safe_retract in the machine file");
+  return xy;
+}
+// A length word for a number stated in program units: written as stated, never through fu(), which reads millimetres.
+function fpu(v) { return pt(trimNum(Number(v).toFixed(inch ? 4 : 3))); }
+function toolChangePlace() {
+  var xy = toolChangeAt();
+  if (!xy) return;
   block(["G53", "G0", w("Z", machine.safeRetractZ)]);
-  block(["G53", "G0", "X" + fu(xy[0]), "Y" + fu(xy[1])]);
+  block(["G53", "G0", "X" + fpu(xy[0]), "Y" + fpu(xy[1])]);
+}
+// Z goes up before a later tool change's G49 (the posts' law, #4341): a Fanuc-family control can move Z on a G49
+// block with no axis word, so the preamble of a coldStart operation, or of a later tool change that parks the table
+// (toolChangeXY), lifts Z to the machine's safe Z before its safe start, while the length offset is still on.
+// Under coldStart the lift takes the operation's N, the first operation's too: a run started there makes it first.
+// G90 is on the block: G53 is a word of absolute mode, and a run started at this N has not read the safe start yet.
+function liftBeforeG49(cold) {
+  if (!cold && !(toolWait && secStarted > 0 && optInt("toolInSpindle", 0) <= 0 && toolChangeAt())) return;
+  if (typeof machine === "undefined" || !has(machine.safeRetractZ)) throw new Error("coldStart - " + mName() + " states no safe Z retract; every operation lifts Z to it before its safe start cancels the tool length offset; state the Z axis's safe_retract in the machine file");
+  block(["G90", "G53", "G0", w("Z", machine.safeRetractZ)]);
 }
 // coldStart on an A B trunnion: the index the section's first motion would write (G53 Z to the safe Z, the brakes, A B),
 // written before the spindle and the coolant start; that motion then finds it done. A solved simultaneous section turns at
@@ -1477,6 +1495,7 @@ function startPreamble() {
   opNotes();
   // #1649: the operator reads why every sign on a flipped axis is the other one.
   if (wcsFlip) note("WCS " + wcsFlip.split("").join(" AND ") + " FLIPPED - PROGRAM MIRRORED");
+  liftBeforeG49(cold);       // coldStart, toolChangeXY: Z is up before the safe start's G49
   // #1977: G94 (feed per minute) joins the safe-start block: a G93 or
   // G95 that an earlier program left modal never reads this program's F
   // words (Haas Mill NGC Operator's Manual 2025, G94 p. 386).

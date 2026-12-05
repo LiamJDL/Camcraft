@@ -111,9 +111,11 @@ fn every_operation_starts_cold_at_its_own_n_so_the_program_can_be_started_there(
         let first_cut = find(&bs, i, |b| has(b, "G1"));
         assert!(first_cut < end, "{p}");
         let head = &bs[i..first_cut];
-        // The safe start on the N block itself.
+        // The N block is the lift to the machine's safe Z, in absolute mode: Z is up before the length offset goes.
+        assert_eq!(bs[i][1..], ["G90", "G53", "G0", "Z0."], "N{}:\n{p}", ns[k]);
+        // The whole safe start is the block after it.
         for w in ["G17", "G90", "G94", "G40", "G49", "G80"] {
-            assert!(has(&bs[i], w), "N{} lacks {w}:\n{p}", ns[k]);
+            assert!(has(&bs[i + 1], w), "the block after N{} lacks {w}:\n{p}", ns[k]);
         }
         // Everything the operation needs, stated between its N and its first cut, the same tool's second operation too.
         for (what, ok) in [
@@ -167,4 +169,99 @@ fn a_tool_change_place_that_is_not_two_numbers_is_refused() {
     let opts = json!({ "Units": "mm", "trunnionSetups": "index", "toolChangeXY": "-500" });
     let e = engine::run_with(HAAS, &trunnion("B", "tool_rh"), &three(), &opts).expect_err("refused");
     assert!(e.to_string().contains("toolChangeXY"), "{e}");
+}
+
+/// The machine X Y block of each tool change, as posted with `xy` in a program of `units`.
+fn change_places(units: &str, xy: &str) -> Vec<String> {
+    let p = post(json!({ "Units": units, "trunnionSetups": "index", "rotaryBrake": true, "toolChangeXY": xy }));
+    let places: Vec<String> = p.lines().filter(|l| l.starts_with("G53 G0 X")).map(str::to_owned).collect();
+    assert_eq!(places.len(), 3, "one place per tool change:\n{p}");
+    places
+}
+
+#[test]
+fn the_tool_change_place_is_written_as_stated_in_the_programs_unit() {
+    // toolChangeXY is in program units: the numbers the operator reads on the control's machine position page.
+    // An mm program writes them as stated ...
+    for line in change_places("mm", "-500 -20.5") {
+        assert_eq!(line, "G53 G0 X-500. Y-20.5");
+    }
+    // ... and so does an inch program: never the stated inches read as millimetres (X-0.3937 Y-0.0787).
+    for line in change_places("inch", "-10 -2") {
+        assert_eq!(line, "G53 G0 X-10. Y-2.");
+    }
+    // An inch word keeps its four decimals.
+    for line in change_places("inch", "-10.1234 -2.5") {
+        assert_eq!(line, "G53 G0 X-10.1234 Y-2.5");
+    }
+}
+
+/// For each tool change after the first: the blocks after the cut before it, up to its T.. M6.
+fn later_changes(bs: &[Vec<String>]) -> Vec<&[Vec<String>]> {
+    let changes: Vec<usize> = (0..bs.len()).filter(|&i| has(&bs[i], "M6")).collect();
+    changes
+        .iter()
+        .skip(1)
+        .map(|&i| {
+            let last_cut = (0..i).rev().find(|&j| has(&bs[j], "G1")).expect("a cut before a later tool change");
+            &bs[last_cut + 1..=i]
+        })
+        .collect()
+}
+
+/// Z is at the machine's safe Z, by a G53 block, before the block that cancels the length offset: a Fanuc-family
+/// control can move Z on a G49 block. No axis moves between that lift and the G49.
+fn assert_lift_before_g49(span: &[Vec<String>], p: &str) {
+    let g49 = span.iter().position(|b| has(b, "G49")).unwrap_or_else(|| panic!("no G49 before the tool change:\n{p}"));
+    let lift = span.iter().position(|b| has(b, "G53") && has(b, "Z0.")).unwrap_or_else(|| panic!("no G53 Z lift before the tool change:\n{p}"));
+    assert!(lift < g49, "G49 (block {g49} after the cut) is written before the G53 Z lift (block {lift}):\n{p}");
+    for b in &span[lift + 1..g49] {
+        assert!(!"XYZAB".chars().any(|l| letter(b, l)), "an axis moves between the lift and G49:\n{p}");
+    }
+}
+
+#[test]
+fn a_later_tool_change_lifts_z_before_it_cancels_the_length_offset() {
+    // toolChangeXY alone: T1 to T2 (a changed tool), then T2 called again.
+    let p = post(json!({ "Units": "mm", "trunnionSetups": "index", "rotaryBrake": true, "toolChangeXY": "-500 -20" }));
+    let bs = blocks(&p);
+    let spans = later_changes(&bs);
+    assert_eq!(spans.len(), 2, "{p}");
+    for span in spans {
+        assert_lift_before_g49(span, &p);
+    }
+}
+
+#[test]
+fn a_cold_start_lifts_z_on_its_n_block_before_it_cancels_the_length_offset() {
+    // A changed tool (T1 to T2), then the same tool called again by coldStart alone: the third operation has no TOOL
+    // record. With and without a tool change place.
+    for xy in ["-500 -20", ""] {
+        let opts = json!({ "Units": "mm", "trunnionSetups": "index", "rotaryBrake": true, "coldStart": true, "toolChangeXY": xy });
+        let p = engine::run_with(HAAS, &trunnion("B", "tool_rh"), &runs_on(), &opts).expect("posts").program;
+        let bs = blocks(&p);
+        let spans = later_changes(&bs);
+        assert_eq!(spans.len(), 2, "a changed tool and the same tool called again:\n{p}");
+        for span in spans {
+            assert_lift_before_g49(span, &p);
+        }
+        // The lift is the N block itself, the first operation's too: a run started at that N makes it, in absolute
+        // mode, before the safe start's G49. No G49 stands between the cut before it and that N.
+        let starts: Vec<usize> = (0..bs.len()).filter(|&i| bs[i][0].starts_with('N')).collect();
+        assert_eq!(starts.len(), 3, "{p}");
+        for &i in &starts {
+            assert_eq!(bs[i][1..], ["G90", "G53", "G0", "Z0."], "{p}");
+            assert!(has(&bs[i + 1], "G49"), "{p}");
+            assert!(!bs[..i].iter().rev().take_while(|b| !has(b, "G1")).any(|b| has(b, "G49")), "a G49 before the N block:\n{p}");
+        }
+    }
+}
+
+#[test]
+fn a_cold_start_on_a_machine_with_no_safe_z_is_refused() {
+    let mut m = trunnion("B", "tool_rh");
+    assert!(m.as_object_mut().and_then(|o| o.remove("safeRetractZ")).is_some(), "the test machine states its safe Z");
+    let opts = json!({ "Units": "mm", "trunnionSetups": "clamp", "coldStart": true });
+    let e = engine::run_with(HAAS, &m, &three(), &opts).expect_err("refused");
+    assert!(e.to_string().contains("coldStart") && e.to_string().contains("safe Z"), "{e}");
 }
