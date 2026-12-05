@@ -1,5 +1,5 @@
 //! The machine in Simulate, captured (run by hand, `#[ignore]`): a project opened through the window's own open,
-//! Deviate armed, Simulate on its program, the machine shown from a machine file and a job file, and the view drawn
+//! Deviate armed where the project takes it, Simulate on its program, the machine shown from a machine file and a job file, and the view drawn
 //! at a few playheads through the real `view_pass::encode` path to PNGs. Every path comes from the environment, so
 //! no machine, job or part is in the code: `CAMCRAFT_MACHINE_SHOT_PROJECT` (.camproj), `_MACHINE` (.mch), `_JOB`
 //! (.json), `_DIR` (where the PNGs go), `_AT` (fractions of the timeline, comma separated; default
@@ -34,7 +34,13 @@ fn the_machine_plays_in_simulate_at_each_playhead() {
     let mut state =
         crate::headless_open::open(CommandKind::OpenProjectFile(project)).unwrap_or_else(|e| panic!("{e}")).state;
     crate::actions::toggle_deviate(&mut state);
-    assert!(state.program_sim.is_some(), "Deviate armed: {}", state.status);
+    // Deviate is the window's own first step, not the machine's: a project that refuses it (a later setup's stock from a
+    // model) still plays its program on the machine, and the capture says which it was.
+    if state.program_sim.is_some() {
+        eprintln!("machine_sim_shots: Deviate armed");
+    } else {
+        eprintln!("machine_sim_shots: Deviate not armed: {}", state.status);
+    }
     let sc = crate::egui_app::shell::cached_script(&mut state);
     assert!(sc.total > 0.0, "the project has a program to play");
     let play = camcraft_app::machine_play::MachinePlay::build(&state.world, &machine, &job, &sc)
