@@ -189,6 +189,21 @@ fn m2_gate_probe_measures_the_window() {
         }
         let f = sc.at(t);
         let doc = [f.pos.x, f.pos.y, f.pos.z];
+        // The seg's setup as the post reads it (for the clock check's frame): its declared setup, that
+        // setup's work origin and its part alignment, handed over for the judge to map Simulate's point with.
+        let declared = sc
+            .ops
+            .get(s.op)
+            .and_then(|n| camcraft_app::model::find_by_name(&state.world, n))
+            .and_then(|e| camcraft_app::program_entry::declared_setup(&state.world, &e));
+        let (wcs_index, wcs_origin) = camcraft_app::posting::wcs_context(&state.world, declared.as_deref());
+        let align = camcraft_app::setup_align::alignment(&state.world, declared.as_deref());
+        let frame_js = format!(
+            "{{\"setup\":{},\"wcs\":{wcs_index},\"origin\":{},\"align\":{}}}",
+            js_s(declared.as_deref().unwrap_or("")),
+            js_v(wcs_origin),
+            align.map_or("null".into(), |a| format!("[{},{},{},{},{},{},{}]", a.rot[0], a.rot[1], a.rot[2], a.rot[3], a.pos.x, a.pos.y, a.pos.z))
+        );
         let pose = crate::machine_sim::tool_pose(&state);
         let turn = crate::machine_sim::turn(&state);
         let tdoc = turned(doc, turn);
@@ -260,7 +275,7 @@ fn m2_gate_probe_measures_the_window() {
         }
         let turn_js = turn.map_or("null".into(), |(o, d, a)| format!("[{},{},{:.9}]", js_v(o), js_v(d), a));
         samples.push(format!(
-            "{{\"k\":{k},\"seg\":{i},\"t\":{t:.4},\"op\":{},\"nc_line\":{line},\"doc\":{},\"turn\":{turn_js},\"tip\":{},\"axis\":{},\"turned_doc\":{},\"tip_to_turned_doc\":{gap_doc:.5},\"tip_to_model\":{to_model:.5},\"tip_to_stock\":{to_stock:.5},\"steel_box\":{},\"model_box\":{},\"stock_box\":{},\"overlay_lines\":{},\"overlay_longest\":{:.3},\"overlay_longest_ends\":[[{},{},{}],[{},{},{}]],\"machine_boxes\":{{{}}},\"model_boxes\":{{{}}},\"contacts\":[{}],\"tip_to_overlay\":{:.5},\"path_lines\":{},\"path\":[{}],\"strays\":{},\"stray_worst\":{:.1}}}",
+            "{{\"k\":{k},\"seg\":{i},\"t\":{t:.4},\"op\":{},\"nc_line\":{line},\"doc\":{},\"frame\":{frame_js},\"turn\":{turn_js},\"tip\":{},\"axis\":{},\"turned_doc\":{},\"tip_to_turned_doc\":{gap_doc:.5},\"tip_to_model\":{to_model:.5},\"tip_to_stock\":{to_stock:.5},\"steel_box\":{},\"model_box\":{},\"stock_box\":{},\"overlay_lines\":{},\"overlay_longest\":{:.3},\"overlay_longest_ends\":[[{},{},{}],[{},{},{}]],\"machine_boxes\":{{{}}},\"model_boxes\":{{{}}},\"contacts\":[{}],\"tip_to_overlay\":{:.5},\"path_lines\":{},\"path\":[{}],\"strays\":{},\"stray_worst\":{:.1}}}",
             js_s(sc.ops.get(s.op).map_or("?", String::as_str)),
             js_v(doc),
             js_v(tip),
