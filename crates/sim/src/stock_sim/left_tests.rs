@@ -1,8 +1,8 @@
 //! The leftover reading on made-up parts: a ridge the cutter stepped
 //! round, a lip a corner radius leaves at an open edge, a fin only a
 //! side setup could reach, a skin on a slope, a sliver too thin for the
-//! grid, a ring too big for one finer read, a skin inside a ring's box but apart from it, a ball's
-//! corner round that is no finding, a stock face the
+//! grid, a ring too big for one finer read, a skin inside a ring's box but apart from it, a fin too
+//! narrow for the first grid on a skin, a ball's corner round that is no finding, a stock face the
 //! program leaves as it came, a core a through cut freed, and an open
 //! shell that judges nothing.
 
@@ -408,6 +408,28 @@ fn a_skin_inside_a_rings_box_but_apart_from_it_is_reported_too() {
     let proud = skin.proud.expect("touches the pin");
     assert!((0.5..=0.75).contains(&proud), "the skin is 0.6 thick: {proud}");
     assert!((40.0..40.8).contains(&skin.at.x) && (35.5..40.5).contains(&skin.at.y), "on the pin's +X face: {skin:?}");
+}
+
+#[test]
+fn a_fin_too_narrow_for_the_first_grid_is_reported_with_the_skin_it_stands_on() {
+    // A 0.5 skin over the base's top, and on it a fin 0.15 wide at y 0.15..0.30, up to the stock's top. The first grid's
+    // columns are at y 0.125 and 0.375 and the cutter reaches both, so only the finer read sees the fin. Skin and fin are
+    // one piece, and its farthest voxel is on the fin, five of the first grid's voxels over the skin's own.
+    let s = stock(15.0);
+    let row = |y: f64| feed(p(-34.0, y, 10.5), p(34.0, y, 10.5));
+    let mut moves: Vec<Move> = (0..23).map(|k| row(-24.0 + f64::from(k))).collect();
+    moves.push(row(0.15 - 2.0));
+    moves.extend((0..22).map(|k| row(24.0 - f64::from(k))));
+    moves.push(row(0.30 + 2.0));
+    let ops = [flat(&moves, 2.0)];
+    let r = read(&s, &[upright(&ops)], &base(), 15.0);
+    assert_eq!(r.thin_unread, 0, "every thin piece read again: {r:?}");
+    assert_eq!(r.left.len(), 1, "the skin and its fin: {:?}", r.left);
+    let piece = &r.left[0];
+    let proud = piece.proud.expect("touches the part");
+    // The finer read's box ends 0.875 over the skin's voxels: the fin is read up to there.
+    assert!(proud > 0.75, "past the 0.5 skin, up the fin: {proud}");
+    assert!((0.1..0.35).contains(&piece.at.y), "on the fin: {piece:?}");
 }
 
 #[test]

@@ -279,22 +279,33 @@ pub fn program_left(input: &LeftInput) -> Result<LeftReport, StockError> {
             continue;
         }
         reads += boxes.len();
+        // The boxes see every piece in them. This piece's own are those
+        // with a voxel in its voxels or a voxel round them; another piece
+        // in a box is read with its own (a box test against what is listed
+        // hid a separate skin inside a ring's box). Any voxel, not the
+        // farthest: that can stand on metal too narrow for the first grid
+        // (a fin on a skin), past this piece's voxels. Listed once: a box
+        // can hold millions of other pieces' voxels, each looked up.
+        let mut near: Vec<usize> = run.iter().flat_map(|&v| g.around(v, true).map(|(u, _)| u).chain([v])).collect();
+        near.sort_unstable();
+        near.dedup();
+        let own = |at: Point3| g.voxel_of(at).is_some_and(|v| near.binary_search(&v).is_ok());
         let mut found: Vec<Piece> = Vec::new();
         for (lo, hi) in boxes {
             let fine = left_edge(lo, hi, FINE_BUDGET, FINE_EDGE);
             // Envelope columns half the voxel: a turned setup's column then
             // sits at most a quarter voxel and a bit off the voxel it judges.
             let read = read_grid(input, lo, hi, fine, fine / 2.0, LEFT_REPORT_MIN.max(3.0 * fine))?;
-            found.extend(read.touching.into_iter().map(|(p, _)| p));
+            let f = read.grid;
+            let mine = |vs: &Vec<usize>| {
+                vs.iter().any(|&v| {
+                    let (i, j, k) = f.ijk(v);
+                    own(f.centre(i, j, k))
+                })
+            };
+            found.extend(read.touching.into_iter().filter(|(_, vs)| mine(vs)).map(|(p, _)| p));
         }
-        // The boxes see every piece in them; this piece's own reach from
-        // its voxels, a voxel round them. Another piece in a box is read
-        // with its own: a box test against what is listed hid a separate
-        // skin inside a ring's box.
-        let own = |at: Point3| {
-            g.voxel_of(at).is_some_and(|v| run.binary_search(&v).is_ok() || g.around(v, true).any(|(u, _)| run.binary_search(&u).is_ok()))
-        };
-        left.extend(joined(found.into_iter().filter(|p| own(p.at)).collect()));
+        left.extend(joined(found));
     }
     left.sort_by(|a, b| b.proud.unwrap_or(0.0).total_cmp(&a.proud.unwrap_or(0.0)));
     Ok(LeftReport { edge: h, voxels: coarse.voxels, unjudged_columns: coarse.unjudged, left, freed: coarse.freed, thin_unread })
