@@ -318,6 +318,7 @@ mod window_chrome;
 // #1431: the browser build's Save, Save As and Post as downloads; the rest refused by name.
 mod browser_files;
 mod browser_delete;
+mod browser_rows;
 mod model_groups;
 mod model_groups_picker;
 // #1450: a model file dropped on the window.
@@ -5004,10 +5005,13 @@ fn a_deleted_tool_marks_the_row_and_the_page_blocked() {
         let (rows, _) = panes::browser_rows(st);
         rows.iter()
             .find(|r| r.label == "Contour1")
-            .map(|r| r.suffix.clone())
+            .map(|r| {
+                let st = r.state.as_ref().expect("state column");
+                format!("{} {} {}", r.suffix, st.word, st.hover)
+            })
             .expect("the op row stays visible")
     };
-    assert!(!row_suffix(&harness.state().state).contains("BLOCKED"));
+    assert!(!row_suffix(&harness.state().state).contains("blocked"));
     harness
         .state_mut()
         .state
@@ -5015,14 +5019,14 @@ fn a_deleted_tool_marks_the_row_and_the_page_blocked() {
         .push_back(CommandKind::DeleteByName("EM-0600-4FL".into()));
     harness.run();
     let suffix = row_suffix(&harness.state().state);
-    assert!(suffix.contains("BLOCKED") && suffix.contains(why), "{suffix}");
+    assert!(suffix.contains("blocked") && suffix.contains(why), "{suffix}");
     let page = format!("Blocked · {why}");
     assert!(harness.query_by_label_contains(&page).is_some(), "the page names the block");
 
     harness.state_mut().state.pending.push_back(CommandKind::Undo);
     harness.run();
     let suffix = row_suffix(&harness.state().state);
-    assert!(!suffix.contains("BLOCKED") && suffix.contains("POST REFUSED"), "the seed is refused, not blocked: {suffix}");
+    assert!(!suffix.contains("blocked") && suffix.contains("refused"), "the seed is refused, not blocked: {suffix}");
     assert!(harness.query_by_label_contains("Status: BLOCKED").is_none(), "undo clears the page");
 }
 

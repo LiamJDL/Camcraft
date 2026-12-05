@@ -83,7 +83,15 @@ pub(crate) fn row_label(e: &MachineEntry) -> String {
         axes.push('?');
     }
     let mark = if e.is_valid() { "" } else { "  [refused]" };
-    format!("{}  ({kind}, {axes}, {}){mark}", e.name, e.units)
+    let session = session_suffix(&e.source);
+    format!("{}  ({kind}, {axes}, {}){session}{mark}", e.name, e.units)
+}
+
+pub(super) fn session_suffix(source: &MachineSource) -> &'static str {
+    match source {
+        MachineSource::File(path) if camcraft_app::session_files::has_machine(path) => " (this session)",
+        _ => "",
+    }
 }
 
 /// The validation heading for an entry.

@@ -22,7 +22,13 @@ fn contour_state(h: &pane_fold::H) -> OperationState {
 
 fn browser_row_suffix(h: &pane_fold::H) -> String {
     let (rows, _) = panes::browser_rows(&h.state().state);
-    rows.iter().find(|r| r.label == "Contour1").map(|r| r.suffix.clone()).expect("the op row")
+    rows.iter()
+        .find(|r| r.label == "Contour1")
+        .map(|r| {
+            let st = r.state.as_ref().expect("an op row has its state column");
+            format!("{} {} {}", r.suffix, st.word, st.hover)
+        })
+        .expect("the op row")
 }
 
 /// Fold both side panes so that their pills paint, and run.
@@ -51,7 +57,7 @@ fn all_surfaces_show_the_same_count_and_state_for_the_seed() {
 
     // The Browser row.
     let suffix = browser_row_suffix(&h);
-    assert!(suffix.contains("POST REFUSED") && suffix.contains(&format!("{n} warnings")), "{suffix}");
+    assert!(suffix.contains("refused") && suffix.contains(&format!("{n} warnings")), "{suffix}");
 
     // Both pills.
     fold_both(&mut h);
@@ -82,7 +88,7 @@ fn an_operation_the_post_refuses_shows_the_refused_state_in_band_pill_and_row() 
     let (_, _, details) = op_page::status_text(&h.state().state, "Contour1");
     let last = details.last().cloned().unwrap_or_default();
     assert_eq!(last, format!("{} of {} warnings stop the post", os.refusing, os.warnings));
-    assert!(browser_row_suffix(&h).contains("POST REFUSED"));
+    assert!(browser_row_suffix(&h).contains("refused"));
     fold_both(&mut h);
     let props = chip_texts(&h, &Tab::Properties);
     assert!(props.iter().any(|t| t.starts_with("\u{26A0} Post refused")), "{props:?}");
@@ -131,7 +137,7 @@ fn an_advisory_only_operation_reads_review_in_band_pill_and_row() {
     assert!(line.starts_with("Review") && line.ends_with(&format!("{BULLET} 1 warning")), "band: {line}");
     assert_eq!(tone, Tone::Warn, "{line}");
     let suffix = browser_row_suffix(&h);
-    assert!(suffix.contains("Review") && suffix.contains("1 warning"), "row: {suffix}");
+    assert!(suffix.contains("review") && suffix.contains("1 warning"), "row: {suffix}");
     assert!(!suffix.contains("ok") && !suffix.contains("REFUSED"), "row: {suffix}");
     fold_both(&mut h);
     let props = chip_texts(&h, &Tab::Properties);
@@ -147,7 +153,7 @@ fn a_clean_operation_still_reads_up_to_date() {
     let (line, tone, _) = op_page::status_text(&h.state().state, "Contour1");
     assert!(line.starts_with("OK"), "{line}");
     assert_eq!(tone, Tone::Ok);
-    assert!(browser_row_suffix(&h).contains("ok") && !browser_row_suffix(&h).contains("REFUSED"));
+    assert!(browser_row_suffix(&h).contains("current") && !browser_row_suffix(&h).contains("refused"));
     fold_both(&mut h);
     let props = chip_texts(&h, &Tab::Properties);
     assert!(props.iter().any(|t| t == "\u{2714} Up to date"), "{props:?}");
@@ -172,7 +178,9 @@ fn a_notes_only_operation_reads_review_in_the_row_and_the_folded_browser() {
     h.run_steps(2);
     let os = contour_state(&h);
     assert_eq!((os.word, os.warnings), (Word::Review, 0), "{os:?}");
-    assert!(browser_row_suffix(&h).contains("Review"), "row: {}", browser_row_suffix(&h));
+    let (rows, _) = panes::browser_rows(&h.state().state);
+    let word = rows.iter().find(|r| r.label == "Contour1").and_then(|r| r.state.as_ref().map(|s| s.word));
+    assert_eq!(word, Some("review"), "row: {}", browser_row_suffix(&h));
     fold_both(&mut h);
     let browser = chip_texts(&h, &Tab::Browser);
     assert!(browser.iter().any(|t| t.contains("to review")), "folded Browser: {browser:?}");

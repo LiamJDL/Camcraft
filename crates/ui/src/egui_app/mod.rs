@@ -126,6 +126,7 @@ mod painted;
 mod sim_steps;
 mod ribbon_cell;
 mod tree_badges;
+pub(crate) mod tree_state;
 mod tree_glyphs;
 mod pages;
 // #739: the WCS page, split out of pages.rs.

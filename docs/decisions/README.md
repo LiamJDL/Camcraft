@@ -21,6 +21,7 @@ files. This file, `README.md`, stays.
 
 | Issue | Decision | File |
 |---|---|---|
+| #5478 | The post-merge hold is a free-runner check, so runners test in parallel | [5478-post-merge-pipeline.md](5478-post-merge-pipeline.md) |
 | #5488 | One derived operation state: one warning count and one state word on every surface | [5488-operation-state.md](5488-operation-state.md) |
 | #5505 | The move-type key card lists the move kinds of the shown paths and yields to the heights key | [5505-move-type-key.md](5505-move-type-key.md) |
 | #4498 | The menu bar is the revD set (File, Edit, View, Operations, Window, Help) from the command table | [4498-menu-bar.md](4498-menu-bar.md) |
@@ -52,6 +53,7 @@ files. This file, `README.md`, stays.
 | #5439 | 2D Contour ramps in the lead-in air first and posts arc leads as helical arcs | [5439-contour-arc-lead-ramp.md](5439-contour-arc-lead-ramp.md) |
 | #5441 | A DXF profile in a 3+2 setup lies on the setup's own top plane | [5441-dxf-3plus2-plane.md](5441-dxf-3plus2-plane.md) |
 | #4882 | Path-kernel contributor rules on main | [4882-path-kernel-contributor-rules.md](4882-path-kernel-contributor-rules.md) |
+| #1511 | Stock soft-jaw presets, slice 1: a bundled data file, `JawSpec` on the soft jaw, MCP and script | [1511-soft-jaw-presets.md](1511-soft-jaw-presets.md) |
 | #5497 | The Display pill holds Display and four view buttons and never hides; the other view tools are rows of the Display menu | [5497-display-pill.md](5497-display-pill.md) |
 | #5494 | WCS page turns state why they are off; view cube TOP upright and a caption (#5495) | [5494-wcs-cube-polish.md](5494-wcs-cube-polish.md) |
 | #4081 | Laser Profile on a whole placed DXF profile; picked chains wait for #1870 | [4081-laser-dxf-chain.md](4081-laser-dxf-chain.md) |

@@ -18,6 +18,9 @@
 mod common;
 #[path = "mcp/tips.rs"]
 mod tips;
+// #1511: stock soft-jaw presets, by command, MCP and script.
+#[path = "mcp/soft_jaw_presets.rs"]
+mod soft_jaw_presets;
 #[path = "mcp/add_tool_spindle_warning.rs"]
 mod add_tool_spindle_warning;
 #[path = "mcp/background_generate.rs"]
@@ -68,6 +71,11 @@ mod pocket_tool_fit;
 // #5436: get_fixture_findings with meshes, the hold a setup stands on.
 #[path = "mcp/held_workholding.rs"]
 mod held_workholding;
+// #5182: an opening through a pocket floor is not an island.
+#[path = "mcp/pocket_floor_holes.rs"]
+mod pocket_floor_holes;
+#[path = "pocket_support/mod.rs"]
+mod pocket_support;
 // #3915: import_model's `changes` when it updates a model.
 #[path = "mcp/reimport_changes.rs"]
 mod reimport_changes;

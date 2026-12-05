@@ -21,7 +21,7 @@ use crate::state::{LayoutRequest, PanelSetupAsk};
 pub(super) type H = Harness<'static, ShellUi>;
 
 /// The plan's target screen (#4245): 1366 x 768.
-fn harness() -> H {
+pub(super) fn harness() -> H {
     let mut h = Harness::builder()
         .with_size(Vec2::new(1366.0, 768.0))
         .build_ui_state(frame, ShellUi::blank());

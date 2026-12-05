@@ -257,6 +257,7 @@ fn browser_tree_and_pane_follow_theme_tokens() {
         kind,
         icon,
         badge: None,
+        state: None,
         selected: false,
         hidden: false,
         depth,

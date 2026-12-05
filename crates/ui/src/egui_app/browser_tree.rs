@@ -22,6 +22,11 @@ use super::painted;
 use super::op_icons::op_icon;
 use super::tool_icons::tool_icon;
 use super::tree_badges::status_badge;
+pub(crate) use super::tree_state::row_state;
+use super::tree_state::{RowState, Tone};
+#[cfg(test)]
+pub(crate) use super::tree_state::{row_state_glyph, row_tag};
+pub(crate) use super::tree_state::{setup_hint_shown, SETUP_HINT};
 
 /// The tree's collapsible top-level sections.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,7 +84,7 @@ pub(super) fn push_row(
     depth: usize,
     leaf: Leaf,
 ) {
-    rows.push(painted::Row { label, suffix, kind, icon, badge: None, selected, hidden, depth });
+    rows.push(painted::Row { label, suffix, kind, icon, badge: None, state: None, selected, hidden, depth });
     leaves.push(leaf);
 }
 
@@ -255,12 +260,29 @@ fn setup_children(
         own(setup_mount::own_machine(w, ctx).is_some()),
     );
     push_row(rows, leaves, "Machine".to_owned(), machine, painted::Kind::Section, Some(Icon::Machine), page_open(SetupPage::Machine), false, depth, Leaf::Page(name.to_owned(), SetupPage::Machine));
+    // revD (#5498): no machine reads "not set" with a warning glyph in the warn ink.
+    if machine_missing(&setup_mount::machine_of(w, ctx))
+        && let Some(row) = rows.last_mut()
+    {
+        row.suffix.clear();
+        row.state = Some(RowState {
+            word: "not set",
+            glyph: Icon::BadgeWarning,
+            tone: Tone::Warn,
+            hover: "No machine: travel and fixture checks do not run. Click to choose one.".to_owned(),
+        });
+    }
     let post = format!(
         "{}{}",
         camcraft_app::posting::post_ref_label(&setup_mount::post_of(w, ctx)),
         own(setup_mount::own_post(w, ctx).is_some()),
     );
     push_row(rows, leaves, "Post".to_owned(), post, painted::Kind::Section, Some(Icon::Post), page_open(SetupPage::Post), false, depth, Leaf::Page(name.to_owned(), SetupPage::Post));
+}
+
+/// True when the setup has no machine at all (the label would say "no machine").
+pub(crate) fn machine_missing(m: &(String, Option<camcraft_app::machine::Machine>)) -> bool {
+    m.1.is_none() && m.0.is_empty()
 }
 
 /// "1 word" / "N words", empty for none (the browser suffixes, #2340's status count).
@@ -298,23 +320,8 @@ fn distinct_tools(state: &State, ops: &[(String, flecs_ecs::prelude::Entity)]) -
     seen.len()
 }
 
-/// The state word of the Browser row, read from the one `OperationState`
-/// word (#5488): no second rule for what a row says. A blocked row shows its
-/// own BLOCKED text with the reason, so its tag is unused.
-pub(crate) fn row_tag(word: crate::operation_state::Word) -> &'static str {
-    use crate::operation_state::Word;
-    match word {
-        Word::Never => "never",
-        Word::Stale => "STALE",
-        Word::PostRefused => "POST REFUSED",
-        Word::Review => "Review",
-        Word::UpToDate => "ok",
-        Word::Blocked => "BLOCKED",
-    }
-}
-
-/// One operation row: kind, generation tag, warnings, flow marks, and a
-/// BLOCKED reason when the tool law refuses it.
+/// One operation row: warnings and flow marks in the suffix, the state word
+/// and glyph in the fixed column, the kind and a refusal reason on hover.
 fn op_row(
     state: &State,
     t: &UiTarget,
@@ -334,7 +341,6 @@ fn op_row(
     // The one operation state (#5488): the same count and word as the band.
     let op_state = crate::operation_state::OperationState::of(w, entity);
     let status = operation::status_of(w, entity);
-    let tag = row_tag(op_state.word);
     let warns = op_state.warnings;
     let warn_text = match op_state.warning_count_text() {
         t if t.is_empty() => t,
@@ -356,15 +362,16 @@ fn op_row(
     let review = if meta.needs_review.is_empty() { "" } else { "  needs review" };
     let problem = operation::tool_gate::tool_problem_of(w, entity);
     let badge = status_badge(status, problem.is_some() || !review.is_empty() || op_state.word == crate::operation_state::Word::PostRefused, warns);
-    let suffix = match problem {
-        Some(why) => format!("{kind}{review}  BLOCKED{warn_text}{flow}  {why}"),
-        None => format!("{kind}{review}  {tag}{warn_text}{flow}"),
-    };
+    // The kind word left the row (#5498): it rides the hover text, the icon
+    // says it too. The state is the fixed column, not part of the suffix.
+    let suffix = format!("{review}{warn_text}{flow}").trim_start().to_owned();
+    let state_col = row_state(op_state.word, &kind, problem.as_deref());
     let hidden = state.hidden_paths.iter().any(|p| p == name);
     let selected = matches!(t, UiTarget::Operation(n) if n == name);
     let label = model::operation_label(w, name, entity);
     push_row(rows, leaves, label, suffix, painted::Kind::Op, Some(icon), selected, hidden, depth, Leaf::Op(name.to_owned()));
     if let Some(row) = rows.last_mut() {
         row.badge = Some(badge);
+        row.state = Some(state_col);
     }
 }
