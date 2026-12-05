@@ -10,6 +10,9 @@
 
 use egui::{Align, Button, Color32, Label, Layout, RichText, Ui, Vec2};
 
+/// Width of the status band's accent bar (#655).
+const BAND_BAR_W: f32 = 3.0;
+
 /// How a status banner reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
@@ -41,7 +44,19 @@ pub fn status_banner_located(ui: &mut Ui, id: &str, line: &str, ink: Color32, de
         "> "
     };
     let text = RichText::new(format!("{arrow}{line}")).color(ink).strong();
-    let r = ui.add(Label::new(text).sense(egui::Sense::click()).truncate());
+    // #655: SolidCraft's slim status band - a short accent bar in the
+    // tone's ink left of the line, no box or card around it.
+    let r = ui
+        .horizontal(|ui| {
+            ui.add_space(BAND_BAR_W + ui.spacing().item_spacing.x);
+            ui.add(Label::new(text).sense(egui::Sense::click()).truncate())
+        })
+        .inner;
+    let bar = egui::Rect::from_min_size(
+        egui::pos2(r.rect.left() - BAND_BAR_W - ui.spacing().item_spacing.x, r.rect.top()),
+        Vec2::new(BAND_BAR_W, r.rect.height()),
+    );
+    ui.painter().rect_filled(bar, 1.0, ink);
     if !details.is_empty() && r.clicked() {
         open = !open;
         ui.ctx().data_mut(|d| d.insert_temp(key, open));
@@ -89,8 +104,6 @@ pub struct Action<'a> {
 /// The inks the bar paints with (theme tokens and the colour-vision
 /// palette - never literals).
 pub struct BarInks {
-    pub accent: Color32,
-    pub on_accent: Color32,
     pub danger: Color32,
 }
 
@@ -101,14 +114,18 @@ pub fn action_bar(ui: &mut Ui, actions: &[Action<'_>], inks: &BarInks) -> Option
     let mut clicked = None;
     ui.separator();
     let draw = |ui: &mut Ui, i: usize, a: &Action<'_>, clicked: &mut Option<usize>| {
-        let btn = match a.kind {
-            ActionKind::Primary => Button::new(RichText::new(a.label).strong().color(inks.on_accent)).fill(inks.accent),
-            ActionKind::Secondary => Button::new(a.label),
+        // #655: the working verbs are SolidCraft kit buttons (its primary
+        // fill and white label - a bold label, the 3:1 tier - and its
+        // normal button). The destructive ones keep the colour-vision
+        // danger ink, a CAM state colour.
+        let mut r = match a.kind {
+            ActionKind::Primary => super::kit_primary(ui, a.enabled, a.label),
+            ActionKind::Secondary => super::kit_button(ui, a.enabled, false, a.label),
             ActionKind::Destructive => {
-                Button::new(RichText::new(a.label).color(inks.danger)).stroke(egui::Stroke::new(1.0, inks.danger))
+                let btn = Button::new(RichText::new(a.label).color(inks.danger)).stroke(egui::Stroke::new(1.0, inks.danger));
+                ui.add_enabled(a.enabled, btn.min_size(Vec2::new(0.0, 24.0)))
             }
         };
-        let mut r = ui.add_enabled(a.enabled, btn.min_size(Vec2::new(0.0, 24.0)));
         if let Some(h) = a.hint {
             r = r.on_hover_text(h);
         }

@@ -34,7 +34,7 @@ use super::theme::Tokens;
 pub(crate) const REFUSAL_LINK_HINT: &str = "show where the operation was refused in the viewport";
 
 /// Room the action bar (and the line above it) keeps under the scroll.
-const BAR_RESERVE: f32 = 120.0;
+const BAR_RESERVE: f32 = 112.0;
 
 /// The empty state of the properties pane when nothing is targeted and
 /// nothing is selected (M9.1): the kind comes from the button you
@@ -117,7 +117,7 @@ pub(super) fn operation_page(ui: &mut Ui, state: &mut State, name: &str, pal: &T
         // (`State::op_tab`), never a command, never saved.
         let kind = state.op_ui.params.kind();
         let tab = super::op_tabs::tab_bar(ui, kind, &mut state.op_tab, pal);
-        if tab != SEC_LEADS {
+        if start_exit_pick::pick_tab(&state.op_ui.params) != Some(tab) {
             start_exit_pick::disarm(state);
         }
         if tab == SEC_GEO
@@ -125,7 +125,7 @@ pub(super) fn operation_page(ui: &mut Ui, state: &mut State, name: &str, pal: &T
                 .as_ref()
                 .and_then(|op| crate::height_memo::pocket_fit::advice(&state.world, &target, op))
         {
-            super::layout::consequence(ui, &note);
+            super::layout::consequence_wide(ui, &note);
         }
         if let Some(role) = state.op_ui.start_exit_pick.filter(|_| start_exit_pick::collecting(state)) {
             list_row(ui, 
@@ -157,17 +157,6 @@ pub(super) fn operation_page(ui: &mut Ui, state: &mut State, name: &str, pal: &T
             }
             None => super::params_page::params_fields(ui, state, tab),
         }
-        if let Some(act) = ui.ctx().data(|d| d.get_temp::<Option<StartExitAct>>(act_id())).flatten() {
-            match act {
-                StartExitAct::Toggle(role) => start_exit_pick::toggle(state, role),
-                StartExitAct::ClearIf(role) => {
-                    if state.op_ui.start_exit_pick == Some(role) {
-                        start_exit_pick::disarm(state);
-                    }
-                }
-            }
-            ui.ctx().request_repaint();
-        }
         drop(fields);
         // #3324: a kind that does not take a start or exit pick says so
         // by name, on the tab where the contour's rows sit (else Geometry).
@@ -178,9 +167,24 @@ pub(super) fn operation_page(ui: &mut Ui, state: &mut State, name: &str, pal: &T
             super::sinker_pick_rows::sinker_pick_groups(ui, u, &mut state.op_ui.params);
             // #3328: the hole kinds type their first and last hole here.
             super::start_exit_rows::hole_order_groups(ui, u, &mut state.op_ui.params);
+            // #3325: the closed-loop kinds type the loop cut first and last.
+            super::start_exit_rows::closed_loop_groups(ui, u, &mut state.op_ui.params);
             super::start_exit_rows::not_taken_groups(ui, kind);
             // #3331: a turning kind's picks, typed in the lathe (Z, X) plane.
             super::turning_start_exit_rows::meridian_groups(ui, state.units(), &mut state.op_ui.params);
+        }
+        // #4674: the Pick buttons of the Face and the hole groups sit in
+        // the groups above, so the act is read after them.
+        if let Some(act) = ui.ctx().data(|d| d.get_temp::<Option<StartExitAct>>(act_id())).flatten() {
+            match act {
+                StartExitAct::Toggle(role) => start_exit_pick::toggle(state, role),
+                StartExitAct::ClearIf(role) => {
+                    if state.op_ui.start_exit_pick == Some(role) {
+                        start_exit_pick::disarm(state);
+                    }
+                }
+            }
+            ui.ctx().request_repaint();
         }
         if tab == SEC_FEEDS {
             // M13.2: material, edge, flutes and the suggestion.
@@ -287,7 +291,7 @@ fn needs_review_banner(ui: &mut Ui, state: &mut State, target: &str) {
 }
 
 /// The fixed bottom bar, with the one refusal line above it.
-fn actions(ui: &mut Ui, state: &mut State, target: &str, live: Option<&Operation>, exists: bool, pal: &Tokens) {
+fn actions(ui: &mut Ui, state: &mut State, target: &str, live: Option<&Operation>, exists: bool, _pal: &Tokens) {
     let unchanged = live.is_some_and(|o| o.params == state.op_ui.params && o.area == state.op_ui.area);
     // Apply never reads as a dead button: the hint says why it is dark,
     // or which edited field the door will refuse (crate::feedback).
@@ -368,7 +372,7 @@ fn actions(ui: &mut Ui, state: &mut State, target: &str, live: Option<&Operation
         },
     ];
     let visible = if inspect.is_some() { &bar[..] } else { &bar[..5] };
-    let bar_inks = BarInks { accent: pal.accent, on_accent: super::contrast::on_fill(pal.accent), danger: inks.error };
+    let bar_inks = BarInks { danger: inks.error };
     match action_bar(ui, visible, &bar_inks) {
         Some(0) => {
             start_exit_pick::disarm(state);

@@ -42,6 +42,7 @@ pub mod play_layer;
 pub mod align_pick_viz;
 pub mod avoid_viz;
 pub(crate) mod machine_modes;
+pub(crate) mod ribbon_tabs;
 mod axis_note;
 mod build_info;
 pub mod boundary_draft;
@@ -93,6 +94,8 @@ pub mod mcp_host;
 pub mod operations;
 pub mod update_check;
 pub mod path_lines;
+// #2261: the filled direction arrows of a cached path.
+mod path_arrows;
 pub(crate) mod path_overlay;
 pub mod overlay_parts;
 pub mod pick_line_memo;
