@@ -173,6 +173,16 @@ pub struct Machine {
     /// rising `spindle_len` above the holder top.
     pub spindle_d: Option<f64>,
     pub spindle_len: Option<f64>,
+    /// The spindle's own steel UNDER the gauge line - the nose ring and
+    /// the drive keys - revolved: a cylinder of `spindle_nose_d`
+    /// reaching `spindle_nose_len` below the gauge line, which every
+    /// tool on the machine carries whatever its record states
+    /// (`app::tool_body::judged`). Unstated by the unstated-limit law;
+    /// the band stands only when both are stated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spindle_nose_d: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spindle_nose_len: Option<f64>,
     /// The declared kind word (M3.3 stage C): the file's own answer to
     /// "what is this machine". `None` = the file says nothing, and the
     /// axis inventory decides (M3.2 stage E's law, kept as the

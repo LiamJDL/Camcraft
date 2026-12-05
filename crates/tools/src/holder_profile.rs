@@ -251,6 +251,23 @@ impl HolderProfile {
             return self.clone();
         }
         let all: Vec<HolderBand> = self.bands.iter().copied().chain(std::iter::once(cyl)).collect();
+        Self::union_of(&all, g.shank_radius).unwrap_or_else(|| self.clone())
+    }
+
+    /// The union of `bands` (one tool frame), band by band: each height
+    /// takes the widest band standing over it, and a gap between bands is
+    /// the shank running into the holder, judged at `gap_r` - the reading
+    /// [`Self::floored`] takes with the stand-in cylinder, for any bands
+    /// (a machine's mount ring and spindle nose under every tool).
+    /// Non-finite, empty or zero-radius bands are left out; `None` when
+    /// none is left.
+    #[must_use]
+    pub fn union_of(bands: &[HolderBand], gap_r: f64) -> Option<Self> {
+        let all: Vec<HolderBand> =
+            bands.iter().copied().filter(|b| [b.above, b.len, b.r].iter().all(|v| v.is_finite()) && b.len > 0.0 && b.r > 0.0).collect();
+        if all.is_empty() {
+            return None;
+        }
         let mut edges: Vec<f64> = all.iter().flat_map(|b| [b.above, b.above + b.len]).collect();
         edges.sort_by(f64::total_cmp);
         edges.dedup_by(|b, a| (*b - *a).abs() <= 1e-12);
@@ -260,10 +277,10 @@ impl HolderProfile {
                 let (lo, hi) = (w[0], w[1]);
                 let mid = 0.5 * (lo + hi);
                 let r = all.iter().filter(|b| b.above < mid && mid < b.above + b.len).map(|b| b.r).fold(None, |a: Option<f64>, r| Some(a.map_or(r, |a| a.max(r))));
-                (hi - lo > 1e-12).then(|| HolderBand { above: lo, len: hi - lo, r: r.unwrap_or(g.shank_radius) })
+                (hi - lo > 1e-12).then(|| HolderBand { above: lo, len: hi - lo, r: r.unwrap_or(gap_r) })
             })
             .collect();
-        Self::from_bands(bands)
+        Some(Self::from_bands(bands))
     }
 
     /// The same tool with its holder replaced by the single cylinder

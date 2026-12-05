@@ -193,6 +193,8 @@ pub(super) fn read(
         m.max_tool_diameter = scale(rate(ts.and_then(|t| t.get("max_tool_diameter"))), f);
         m.spindle_d = scale(rate(sp.and_then(|s| s.get("body_diameter"))), f);
         m.spindle_len = scale(rate(sp.and_then(|s| s.get("body_length"))), f);
+        m.spindle_nose_d = scale(rate(sp.and_then(|s| s.get("nose_diameter"))), f);
+        m.spindle_nose_len = scale(rate(sp.and_then(|s| s.get("nose_length"))), f);
         m.coolants = parse_coolants(ts.and_then(|t| t.get("coolants")));
         m.live_tool = parse_live_tool(ts.and_then(|t| t.get("live_tool")));
         m.change_drop = changer_length(ts, "change_drop", f)?;

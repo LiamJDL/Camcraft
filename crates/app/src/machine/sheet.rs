@@ -183,6 +183,8 @@ pub(crate) fn groups(raw: &Value, m: &Machine, k: Option<Kind>, posts: &[&str]) 
     g.row("Rigid tapping", tapping(sp.and_then(|s| s.get("rigid_tapping"))));
     g.row("Body diameter", val(sp.and_then(|s| s.get("body_diameter")), len));
     g.row("Body length", val(sp.and_then(|s| s.get("body_length")), len));
+    g.row("Nose diameter", val(sp.and_then(|s| s.get("nose_diameter")), len));
+    g.row("Nose length", val(sp.and_then(|s| s.get("nose_length")), len));
     out.push(g);
 
     let ts = head.and_then(|h| h.get("tool_station"));
