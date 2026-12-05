@@ -131,6 +131,7 @@ mod transport_precalc;
 mod sim_work_turn;
 mod sim_turn_shots;
 mod machine_sim_shots;
+mod m2_gate_probe;
 mod machine_sim_cache;
 mod sim_op_steps;
 mod page_layout;
