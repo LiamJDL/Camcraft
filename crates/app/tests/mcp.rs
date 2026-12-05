@@ -12,7 +12,8 @@
 //! app::model_group, app::commands::model_group, app::project::model_group_dto,
 //! app::mcp::model_group_tools (#4596),
 //! app::commands::face_to_size, app::mcp::face_to_size_tools (#3196),
-//! app::commands::align_model, app::mcp::model_align_tools (#4565).
+//! app::commands::align_model, app::mcp::model_align_tools (#4565),
+//! app::mcp::tool_catalog_tools (#3543).
 
 mod common;
 #[path = "mcp/tips.rs"]
@@ -84,6 +85,8 @@ mod source_names;
 mod sketch_recipe;
 #[path = "mcp/svg.rs"]
 mod svg;
+#[path = "mcp/tool_catalog.rs"]
+mod tool_catalog;
 #[path = "mcp/trochoid_pass_start.rs"]
 mod trochoid_pass_start;
 // #3406: part-in-spindle mode and table stations.
