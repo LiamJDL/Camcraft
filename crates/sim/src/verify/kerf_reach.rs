@@ -8,9 +8,16 @@
 //! under it meets it. The rest model reads a cut column as cleared whole,
 //! whatever the flute length, so the column's top is read BEFORE the
 //! move, and the flutes' reach from the height at which the tip first
-//! came within a radius of it. A plunge has the move's start there, so a
-//! hole cut all the way down is clear; a level pass deeper below uncut
-//! stock than the flutes reach is not. Provenance: the shop rule that the
+//! came within a radius of it. A level pass deeper below uncut stock than
+//! the flutes reach is convicted. A plunge - upright, no travel in XY -
+//! never is: its flutes meet every column of their disc at the move's
+//! start and clear it on the way down, so a hole cut all the way down is
+//! clear. Where the start itself stands under a column's top, the fault
+//! is the move that took the tool there, and that move is named: a rapid
+//! by the rapid law, a feed by this one. Read on the plunge it would be
+//! the stock's highest point standing over a hole whose own stock is
+//! lower - a spot drill on a floor under higher walls, or in a pocket an
+//! earlier operation cut. Provenance: the shop rule that the
 //! axial depth of cut stays within the flute length (machine-tool
 //! handbooks), read on our own rest model; no vendor source was
 //! consulted.
@@ -45,16 +52,26 @@ pub(super) fn kerf_bands(cx: &VerifyContext) -> Vec<(f64, f64, f64)> {
     judged.shank_bands().into_iter().chain(judged.holder_bands()).filter(|b| b.2 > 0.0 && b.1 > 0.0 && b.1 <= r).collect()
 }
 
-/// (c4) See the module doc. `warns` gains a `ShankHit` on stock for each
-/// move whose kerf band meets a column top above the flutes.
-pub(super) fn kerf_reach(path: &Toolpath, cx: &VerifyContext, rest: &Rest, chord_tol: f64, warns: &mut Vec<Warning>) {
+/// (c4) See the module doc. `warns` - law (c)'s own list (#5381) -
+/// gains a `ShankHit` on stock for each move whose kerf band meets a
+/// column top above the flutes. A move named in `warns` or in `others`,
+/// the laws before, is skipped: one word per move.
+pub(super) fn kerf_reach(
+    path: &Toolpath,
+    cx: &VerifyContext,
+    rest: &Rest,
+    chord_tol: f64,
+    others: &[Warning],
+    warns: &mut Vec<Warning>,
+) {
     if stands_down(cx) {
         return;
     }
     let bands = kerf_bands(cx);
     let step = reach_step(cx.tool.radius, &bands, chord_tol);
-    let named: std::collections::HashSet<usize> = warns
+    let named: std::collections::HashSet<usize> = others
         .iter()
+        .chain(warns.iter())
         .filter_map(|w| match *w {
             Warning::ShankHit { at, .. } | Warning::SweepHit { at, .. } => Some(at),
             _ => None,
@@ -103,6 +120,8 @@ pub(super) fn buried(
     // R·sin θ (#1303). A tool lying down or pointing down has no column
     // above its tip; that pose is law (c)'s alone.
     let (az, sine) = match m.axis.filter(|a| !is_upright(a)) {
+        // A plunge is never convicted (module doc).
+        None if plunge(m, cx.z_tol) => return false,
         None => (1.0, 0.0),
         Some(a) => {
             let len = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
@@ -129,6 +148,13 @@ pub(super) fn buried(
                 })
         })
     })
+}
+
+/// A straight move with no travel in XY (within `tol`, the margin for
+/// "moved in XY"). Coordinates that are not numbers are not a plunge.
+fn plunge(m: &Move, tol: f64) -> bool {
+    let (dx, dy) = (m.to.x - m.from.x, m.to.y - m.from.y);
+    m.arc.is_none() && dx * dx + dy * dy <= tol * tol
 }
 
 /// The centre and two rings of `RIM` points, at `d` and `d / 2`.

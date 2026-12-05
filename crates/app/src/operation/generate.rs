@@ -4496,31 +4496,38 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
             };
             // The picks' touching bodies, read as their union
             // (M13.11); empty for one body.
-            let mut warns = verify::verify_bodies(&path, &ctx, &material.bodies);
+            // #5448: law (c)'s re-read reads the program ahead again exactly
+            // where its grid still convicts a kerf band.
+            let mut warns = verify::verify_bodies_with_prior_exact(
+                &path,
+                &ctx,
+                &material.bodies,
+                || {
+                    verify_prior.get()?;
+                    Some((crate::stock_sim::Columns::of_grid(verify_prior.grid()?), verify_prior.exact()))
+                },
+                Z_TOL,
+            );
             // #1091: a dive convicted against the stock's highest point is re-read under the tool.
             super::stock_top_law::acquit(&path, mode, judged_stock.filter(|_| stock_fidelity_known), &material.facets, &geom, material.excess, &mut warns);
+            // #5448: and a band law (c4) held under that point, under the band.
+            super::stock_top_law::acquit_kerf(&path, &ctx, &material.bodies, judged_stock.filter(|_| stock_fidelity_known), &material.facets, &mut warns);
             // The program ahead cut too (#96 review): a dive the column
             // convicted against the raw block, and a feed plunge the
             // depth law convicted against this op's own floor (#3679),
             // and a steep entry the ramp law convicted (#5447), are
             // re-read against what the setup's earlier operations left
-            // standing - and so is a shank or holder law (c) held in
-            // material it read up to the stock top. Cut only when one of
-            // those laws convicted: the simulation is the costly half,
-            // and a clean path needs no second word.
-            if warns.iter().any(|w| {
-                matches!(w, Warning::RapidInStock { .. } | Warning::PlungeTooDeep { .. } | Warning::ShankHit { .. } | Warning::RampTooSteep { .. })
-            })
-                && verify_prior.get().is_some()
-                && let Some(dex) = verify_prior.grid()
+            // standing. The verifier re-reads law (c)'s own reach
+            // warnings, the exact read included (#5448), before joining
+            // the laws above. Cut only when one of these laws convicted:
+            // the simulation is the costly half, and a clean path needs
+            // no second word.
+            if warns.iter().any(|w| matches!(w, Warning::RapidInStock { .. } | Warning::PlungeTooDeep { .. } | Warning::RampTooSteep { .. }))
+                && let Some(dex) = verify_prior.get()
             {
                 let prior = crate::stock_sim::Columns::of_grid(dex);
                 verify::acquit_by_prior(&path, &prior, geom.radius, Z_TOL, &mut warns);
                 verify::acquit_plunge_by_prior(&path, &prior, geom.radius, Z_TOL, &mut warns);
-                // #5448: where the grid still convicts a kerf band, its column is read again exactly.
-                let exact = verify_prior.exact();
-                let exact = exact.as_ref().map(|f| f as &dyn Fn(crate::geo2d::Point2, f64, f64) -> f64);
-                verify::acquit_reach_by_prior(&path, &ctx, &material.bodies, &prior, exact, Z_TOL, &mut warns);
                 verify::acquit_ramp_by_prior(&path, &ctx, &prior, &mut warns);
             }
             // #1444: an undercut answers to the part's solid with the
@@ -4901,48 +4908,47 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
                 .as_deref()
                 .and_then(|t| slice::project(t, FOOTPRINT_SAMPLES).ok())
                 .filter(|r| !r.is_empty());
-            let mut warns = verify::verify_bodies(
-                &path,
-                &VerifyContext {
-                    region: &region,
-                    stock: stock_region_local.as_ref(),
-                    // The local facets: the path is local here, and
-                    // the depth law reads the part in the same frame.
-                    model: (depth_law == DepthLaw::Section).then_some(&m_gen.facets[..]),
-                    tool: &geom,
-                    // The op's real tip for the solid law (M13.7).
-                    cutter: Some(cutter),
-                    mode,
-                    stock_top_z: st_local,
-                    clearance_z: hl.clearance,
-                    stock_to_leave: stl,
-                    gouge_tol: GOUGE_TOL,
-                    z_tol: Z_TOL,
-                    finish_tol: None,
-                    // Steel runs against the world path below.
-                    fixtures: &[],
-                    spindle: None,
-                    // #864: a source imported coarser than promised.
-                    model_excess: material.excess,
-                    file_tolerance: material.file_tolerance,
-                    rims: &rims,
-                    rim_top_z: None,
-                    // No envelope runs in a plane's frame (finish_tol None).
-                    lathe_axis: None,
-                    corner_reliefs: &relief_zones,
-                    // #3679: the plunge law reads world-Z axial descents;
-                    // a tilted plane's descents answer to its own entry
-                    // law, not to the column - so the law stays silent
-                    // here.
-                    plunge_stepdown: None,
-                    // #5447: the ramp law reads world-Z descents too, so
-                    // it stays silent here for the plunge law's reason.
-                    max_ramp_deg: None,
-                },
-                &m_gen.bodies,
-            );
+            let ctx_plane = VerifyContext {
+                region: &region,
+                stock: stock_region_local.as_ref(),
+                // The local facets: the path is local here, and
+                // the depth law reads the part in the same frame.
+                model: (depth_law == DepthLaw::Section).then_some(&m_gen.facets[..]),
+                tool: &geom,
+                // The op's real tip for the solid law (M13.7).
+                cutter: Some(cutter),
+                mode,
+                stock_top_z: st_local,
+                clearance_z: hl.clearance,
+                stock_to_leave: stl,
+                gouge_tol: GOUGE_TOL,
+                z_tol: Z_TOL,
+                finish_tol: None,
+                // Steel runs against the world path below.
+                fixtures: &[],
+                spindle: None,
+                // #864: a source imported coarser than promised.
+                model_excess: material.excess,
+                file_tolerance: material.file_tolerance,
+                rims: &rims,
+                rim_top_z: None,
+                // No envelope runs in a plane's frame (finish_tol None).
+                lathe_axis: None,
+                corner_reliefs: &relief_zones,
+                // #3679: the plunge law reads world-Z axial descents;
+                // a tilted plane's descents answer to its own entry
+                // law, not to the column - so the law stays silent
+                // here.
+                plunge_stepdown: None,
+                // #5447: the ramp law reads world-Z descents too, so
+                // it stays silent here for the plunge law's reason.
+                max_ramp_deg: None,
+            };
+            let mut warns = verify::verify_bodies(&path, &ctx_plane, &m_gen.bodies);
             // #1091: the dive re-read under the tool, in the plane's frame.
             super::stock_top_law::acquit(&path, mode, stock_local.as_deref().filter(|_| stock_fidelity_known), &m_gen.facets, &geom, m_gen.excess, &mut warns);
+            // #5448: law (c4)'s band, re-read under it in the plane's frame.
+            super::stock_top_law::acquit_kerf(&path, &ctx_plane, &m_gen.bodies, stock_local.as_deref().filter(|_| stock_fidelity_known), &m_gen.facets, &mut warns);
             // #2121: a traverse at the plane's clearance, re-read under the
             // tool in the plane's frame; one that stands is named.
             let reread = super::clearance_stock::Reread { stock: stock_local.as_deref(), part: &m_gen.facets, fidelity_known: stock_fidelity_known, tool: &geom, clearance: hl.clearance, excess: m_gen.excess };

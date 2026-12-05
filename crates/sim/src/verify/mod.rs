@@ -209,6 +209,7 @@ mod hidden;
 mod hidden_span;
 mod hole_wall;
 mod kerf_reach;
+mod kerf_stock_top;
 mod laws;
 mod live_traverse;
 mod mesh_posed;
@@ -284,16 +285,17 @@ pub use types::{FallbackCause, FixturePart, Mode, VerifyContext, Warning};
 #[doc(hidden)]
 pub use crossing::{crossed_pairs, crossed_pairs_all};
 pub use laws::CROSSING_TOUCH;
-pub use engine::{verify, verify_bodies};
+pub use engine::{verify, verify_bodies, verify_bodies_with_prior, verify_bodies_with_prior_exact};
 pub use flute_reach::{flute_note, flute_reach};
 pub use thread_bore::{CHORD_CREDIT, ThreadBore};
 pub use air::cuts_no_material;
-pub use prior::{acquit_by_prior, acquit_plunge_by_prior, acquit_reach_by_prior, prior_surface};
+pub use prior::{acquit_by_prior, acquit_plunge_by_prior, prior_surface};
 pub use ramp_limit::acquit_ramp_by_prior;
 pub use undercut::acquit_undercut_by_prior;
 pub use prior_traverse::{acquit_traverses_by_prior, Traverse};
 pub use traverse_solids::acquit_traverses_by_solids;
 pub use stock_top::acquit_by_stock_top;
+pub use kerf_stock_top::acquit_kerf_by_stock_top;
 pub use laws::{
     bands_vs_fixtures, bands_vs_fixtures_held, rapids_vs_fixtures, rapids_vs_fixtures_held,
     rapids_vs_fixtures_spindle,

@@ -21,14 +21,32 @@
 - The finding is a `ShankHit` (part false) and holds the post, as law (c)
   does for a wider band. Law (c)'s or (c3)'s own finding on a move comes
   first: one word per move.
-- A plunge is never convicted: its flutes meet the column at the start and
-  clear it on the way down.
+- A plunge (upright, no travel in XY) is never convicted: its flutes meet
+  the column at the start and clear it on the way down. Where the start
+  itself stands under a column's top, the move that took the tool there is
+  named: a rapid by the rapid law, a feed by this law. Read on the plunge
+  it would be the stock's highest point over a hole whose own stock is
+  lower (a spot drill on a floor under higher walls, or in a pocket an
+  earlier operation cut), and no re-read looks at a cycle's first move.
 - A band whose bottom is at or above the raw stock top is skipped, as in
   law (c).
 - The prior acquittal (#5381) runs the same law again, with the stock top
   read as the lower of this operation's own rest and the prior operations'
   carried column. A later operation in a slot an earlier one cut is
   acquitted.
+- A column no move has cut is read at the stock's highest point, the part's
+  included, as in the column law. Where the stock under the tool stands
+  lower (a floor under walls that rise above the setup's stock, a stepped
+  casting), a conviction is read again against the stock and part solids
+  under the band (`kerf_stock_top.rs`), with the fail-closed rules of
+  #1091's re-read of a dive and the bound of #2121's re-read of a
+  traverse: each column's top is the lower of the rest and the highest
+  the solids stand over it (a slope at its own height there, not at its
+  far end), lifted by the model excess. It
+  removes only this law's own word: a move the law does not name on its
+  own rest, a hit on the part and a leaning move keep their verdict, and
+  every band wider than the cutter must end above the solids too, because
+  the one `ShankHit` of a move may be law (c)'s.
 
 **Why**
 
@@ -53,5 +71,7 @@
 
 **Cost to change later**
 
-- One file, one call in `engine.rs`, and the re-read in `prior.rs`.
+- One file, one call in `engine.rs`, the re-read in `prior.rs`, and the
+  re-read against the solids (`kerf_stock_top.rs`, called from the app's
+  `stock_top_law.rs` after verify in both frames).
   Removing the call turns the law off; no stored verdict depends on it.

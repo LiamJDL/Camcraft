@@ -8,6 +8,8 @@ use super::types::Mode;
 use super::{crossing, finish, rapids, reach, section};
 
 use crate::cl::Toolpath;
+use crate::geo2d::Point2;
+use crate::stock_sim::Columns;
 
 /// Verify a generated path. Grid-bucketed in feed count (crossings), linear
 /// per sample for the rest; called by the operation layer after
@@ -28,6 +30,34 @@ pub fn verify_bodies(
     path: &Toolpath,
     cx: &VerifyContext,
     bodies: &[std::ops::Range<usize>],
+) -> Vec<Warning> {
+    verify_bodies_with_prior(path, cx, bodies, || None, 0.0)
+}
+
+/// Verify the bodies, re-reading only law (c)'s reach warnings against
+/// the material left by earlier operations. The prior grid is requested
+/// only when that law reports a shank or holder collision. Solid-law,
+/// undercut, cycle and mid-turn warnings retain their own verdicts.
+pub fn verify_bodies_with_prior<'a>(
+    path: &Toolpath,
+    cx: &VerifyContext,
+    bodies: &[std::ops::Range<usize>],
+    prior: impl FnOnce() -> Option<Columns<'a>>,
+    z_tol: f64,
+) -> Vec<Warning> {
+    verify_bodies_with_prior_exact(path, cx, bodies, || prior().map(|c| (c, None::<fn(Point2, f64, f64) -> f64>)), z_tol)
+}
+
+/// [`verify_bodies_with_prior`], with the program ahead read exactly
+/// (#5448): where the grid still convicts a kerf band, `exact(q, lo, hi)`
+/// reads that one column again, the top standing between `lo` and `hi`,
+/// `lo` when nothing does, `hi` when it cannot read.
+pub fn verify_bodies_with_prior_exact<'a, E: Fn(Point2, f64, f64) -> f64>(
+    path: &Toolpath,
+    cx: &VerifyContext,
+    bodies: &[std::ops::Range<usize>],
+    prior: impl FnOnce() -> Option<(Columns<'a>, Option<E>)>,
+    z_tol: f64,
 ) -> Vec<Warning> {
     let mut warns: Vec<Warning> = Vec::new();
 
@@ -82,10 +112,22 @@ pub fn verify_bodies(
     }
 
     // (c) Shank/holder reach and (c3) the mid-turn sweep - [`reach`].
-    reach::band_reach(path, cx, &rest, chord_tol, &mut warns);
+    // Keep this law's warnings separate: a prior height field cannot
+    // acquit the solid or undercut laws' shank collisions.
+    let mut reach_warns = Vec::new();
+    reach::band_reach(path, cx, &rest, chord_tol, &mut reach_warns);
     // (c4) The bands (c) excuses in the kerf, above the flutes (#5448) -
-    // [`super::kerf_reach`].
-    super::kerf_reach::kerf_reach(path, cx, &rest, chord_tol, &mut warns);
+    // [`super::kerf_reach`]. Its word joins law (c)'s list, so the prior
+    // re-read below reads it too; a move another law already named is
+    // left to that law.
+    super::kerf_reach::kerf_reach(path, cx, &rest, chord_tol, &warns, &mut reach_warns);
+    if reach_warns.iter().any(|w| matches!(w, Warning::ShankHit { .. }))
+        && let Some((prior, exact)) = prior()
+    {
+        let exact = exact.as_ref().map(|f| f as &dyn Fn(Point2, f64, f64) -> f64);
+        super::prior::acquit_reach_by_prior(path, cx, bodies, &prior, exact, z_tol, &mut reach_warns);
+    }
+    warns.extend(reach_warns);
 
     // (g) The undercut law (#1444) - [`super::undercut`]: it owns the
     // bands and the Z moves of an undercut path.
