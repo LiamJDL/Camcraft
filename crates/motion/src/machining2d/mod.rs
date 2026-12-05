@@ -188,7 +188,7 @@ pub use bore_helix::{
     MAX_HELIX_ANGLE_DEG,
 };
 pub use bore_core::{bore_core_gap, bore_floor_reach, bore_leaves_core, cutting_radius_at, max_bore_diameter};
-pub use chamfer::{chamfer, chamfer_with_tolerance, ChamferParams};
+pub use chamfer::{chamfer, chamfer_picked, chamfer_with_tolerance, ChamferParams};
 pub use chamfer_body::ChamferBody;
 pub use chamfer_open::{chamfer_open_runs, chamfer_open_runs_with_body};
 pub use chamfer_ride::{ride_loops as chamfer_ride_loops, wall_lean as chamfer_wall_lean};

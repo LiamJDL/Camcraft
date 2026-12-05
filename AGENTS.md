@@ -396,8 +396,10 @@ role of each session and the overall work.
 - Use no asset from their installer or install tree. Icons, images and
   tool/NC libraries are made from scratch.
 - Reference material is limited to: Autodesk's published user documentation
-  (behaviour only, not implementation), public G-code standards (RS-274, ISO
-  6983), machine-tool handbooks, and our own design notes.
+  (behaviour only, not implementation), public user manuals of other CAM and
+  sheet-cutting products (behaviour only; never copy their text, no asset, no
+  binary or source), public G-code standards (RS-274, ISO 6983),
+  machine-tool handbooks, and our own design notes.
 - Write new geometry or toolpath algorithms from published technical
   literature, not from an inspection of HSMWorks output.
 - Each module has a one-line provenance comment: what it implements, and

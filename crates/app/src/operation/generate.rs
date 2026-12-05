@@ -3036,6 +3036,7 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
             plunge_feed,
             climb,
             side,
+            picks,
             ..
         } => {
             if tool.kind != crate::tools::ToolKind::Taper {
@@ -3100,8 +3101,16 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
                 // chains read their actual wall side in the motion arm.
                 inside: *side == Side::Inside,
             };
+            let cut_closed = |region: &Region| {
+                machining2d::chamfer_picked(region, &cp, *tolerance, picks, d * 1.5)
+            };
             match &src {
                 _ if sketch_contour.is_some() => {
+                    if !picks.is_empty() {
+                        return Err(GenError::Invalid(
+                            "2D Chamfer: start and exit points require closed model boundaries; clear them to cut a sketch".into(),
+                        ));
+                    }
                     let plan = sketch_contour.take()
                         .ok_or_else(|| unreached("chamfer sketch geometry"))??;
                     super::chamfer_sketch::generate_plan(plan, &cp, *tolerance, area.take())?
@@ -3110,6 +3119,11 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
                     let (loops, runs, _) = contour_sel
                         .take()
                         .ok_or_else(|| unreached("chamfer selection geometry"))??;
+                    if !picks.is_empty() && !runs.is_empty() {
+                        return Err(GenError::Invalid(
+                            "2D Chamfer: start and exit points require closed model boundaries; the selection contains an open edge run".into(),
+                        ));
+                    }
                     if loops.is_empty() && runs.is_empty() {
                         return Err(GenError::Empty(
                             "nothing in the selection bounds an area or an edge run".into(),
@@ -3125,10 +3139,10 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
                     } else {
                         base
                     };
-                    let mut path = if region.is_empty() {
+                    let mut path = if region.is_empty() && picks.is_empty() {
                         Toolpath::new(Vec::new())
                     } else {
-                        machining2d::chamfer_with_tolerance(&region, &cp, *tolerance)?
+                        cut_closed(&region)?
                     };
                     if !runs.is_empty() {
                         let cut = |facets: &[Triangle],
@@ -3165,7 +3179,7 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
                         m_gen,
                         frame.as_ref(),
                     )?;
-                    let path = machining2d::chamfer_with_tolerance(&region, &cp, *tolerance)?;
+                    let path = cut_closed(&region)?;
                     (region, path)
                 }
             }

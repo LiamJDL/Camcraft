@@ -334,6 +334,8 @@ pub(crate) mod viewport_layout;
 // heights key card at the view's top-left.
 pub(crate) mod viewport_hint;
 pub(crate) mod heights_key;
+// #5505 (revD slice 11): the move-type key card, same place as the heights key.
+pub(crate) mod move_key;
 pub(crate) mod world;
 mod world_verts;
 

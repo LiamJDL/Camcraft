@@ -940,6 +940,10 @@ fn viewport_panel(
                 .map(|(uv, rgb, name)| (to_px(uv), rgb8(rgb), name));
             paint_height_labels(ui.painter(), resp.rect, &font, [key, cube], labels);
         });
+        // #5505: the move-type key takes the same place; it draws only when the heights key does not.
+        crate::frame_cost::time("ui/viewport.move_key", || {
+            super::move_key::paint(ui, resp.rect, state, hud.as_ref().map(|h| h.cube), furn.placed.bar, &font);
+        });
         // The corner furniture paints last of all: opaque over the scene,
         // and it lights the feature a click would command.
         if let Some(h) = &hud {
