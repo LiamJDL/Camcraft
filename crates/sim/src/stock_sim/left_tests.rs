@@ -1,7 +1,8 @@
 //! The leftover reading on made-up parts: a ridge the cutter stepped
 //! round, a lip a corner radius leaves at an open edge, a fin only a
 //! side setup could reach, a skin on a slope, a sliver too thin for the
-//! grid, a ring too big for one finer read, a ball's corner round that is no finding, a stock face the
+//! grid, a ring too big for one finer read, a skin inside a ring's box but apart from it, a ball's
+//! corner round that is no finding, a stock face the
 //! program leaves as it came, a core a through cut freed, and an open
 //! shell that judges nothing.
 
@@ -361,6 +362,52 @@ fn a_ring_too_big_for_one_finer_read_is_read_in_boxes_and_reported_once() {
     assert!(ring.edge < EDGE, "read again finer: {ring:?}");
     assert!((41.9..42.7).contains(&ring.at.x.hypot(ring.at.y)), "on the ring: {ring:?}");
     assert!(ring.max.x - ring.min.x > 80.0 && ring.max.y - ring.min.y > 80.0, "the whole ring: {ring:?}");
+}
+
+#[test]
+fn a_skin_inside_a_rings_box_but_apart_from_it_is_reported_too() {
+    // The ring above, and a pin 4 x 4 at x 36..40, y 36..40: inside the
+    // ring's box, 13 off the ring. The cutter clears round the pin and
+    // stays 0.6 off its +X face. Two pieces, each reported on its own.
+    let mut part = boss(42.0, 360, 0.0, 20.0);
+    part.extend(block(p(36.0, 36.0, 0.0), p(40.0, 40.0, 20.0)));
+    let rc = 42.55 + 2.0;
+    let round: Vec<Point3> = (0..=720)
+        .map(|k| {
+            let a = std::f64::consts::TAU * f64::from(k) / 720.0;
+            p(rc * a.cos(), rc * a.sin(), 0.0)
+        })
+        .collect();
+    let mut moves: Vec<Move> = round.windows(2).map(|w| feed(w[0], w[1])).collect();
+    for k in 0..=108 {
+        let y = f64::from(k) - 54.0;
+        let x0 = if y.abs() < rc { (rc * rc - y * y).sqrt() } else { -54.0 };
+        if y.abs() < rc {
+            moves.push(feed(p(-54.0, y, 0.0), p(-x0, y, 0.0)));
+        }
+        if (35.0..=41.0).contains(&y) {
+            // Up to the pin's -X face, on again 0.6 off its +X face.
+            moves.push(feed(p(x0, y, 0.0), p(34.0, y, 0.0)));
+            moves.push(feed(p(42.6, y, 0.0), p(54.0, y, 0.0)));
+        } else {
+            moves.push(feed(p(x0, y, 0.0), p(54.0, y, 0.0)));
+        }
+    }
+    let s = Body::on_floor(Dexel::block(-50.0, -50.0, 50.0, 50.0, 20.0, EDGE).expect("stock grid"), 0.0);
+    let within = [Within { body: &s, to_setup: Rigid::IDENTITY, facets: &[] }];
+    let ops = [flat(&moves, 2.0)];
+    let (min, max) = (p(-50.0, -50.0, 0.0), p(50.0, 50.0, 20.0));
+    let r = program_left(&LeftInput { within: &within, setups: &[upright(&ops)], part: &part, min, max, edge: EDGE })
+        .expect("reading");
+    assert_eq!(r.thin_unread, 0, "every thin piece read again: {r:?}");
+    assert_eq!(r.left.len(), 2, "the ring and the pin's skin: {:?}", r.left);
+    let on_ring = |q: &Piece| (41.9..42.7).contains(&q.at.x.hypot(q.at.y));
+    let ring = r.left.iter().find(|q| on_ring(q)).expect("the ring");
+    let skin = r.left.iter().find(|q| !on_ring(q)).expect("the pin's skin");
+    assert!(ring.max.x - ring.min.x > 80.0 && ring.max.y - ring.min.y > 80.0, "the whole ring: {ring:?}");
+    let proud = skin.proud.expect("touches the pin");
+    assert!((0.5..=0.75).contains(&proud), "the skin is 0.6 thick: {proud}");
+    assert!((40.0..40.8).contains(&skin.at.x) && (35.5..40.5).contains(&skin.at.y), "on the pin's +X face: {skin:?}");
 }
 
 #[test]

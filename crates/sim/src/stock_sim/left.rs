@@ -274,11 +274,14 @@ pub fn program_left(input: &LeftInput) -> Result<LeftReport, StockError> {
             let read = read_grid(input, lo, hi, fine, fine / 2.0, LEFT_REPORT_MIN.max(3.0 * fine))?;
             found.extend(read.touching.into_iter().map(|(p, _)| p));
         }
-        for p in joined(found) {
-            if !left.iter().any(|q| inside(p.at, q)) {
-                left.push(p);
-            }
-        }
+        // The boxes see every piece in them; this piece's own reach from
+        // its voxels, a voxel round them. Another piece in a box is read
+        // with its own: a box test against what is listed hid a separate
+        // skin inside a ring's box.
+        let own = |at: Point3| {
+            g.voxel_of(at).is_some_and(|v| run.binary_search(&v).is_ok() || g.around(v, true).any(|(u, _)| run.binary_search(&u).is_ok()))
+        };
+        left.extend(joined(found.into_iter().filter(|p| own(p.at)).collect()));
     }
     left.sort_by(|a, b| b.proud.unwrap_or(0.0).total_cmp(&a.proud.unwrap_or(0.0)));
     Ok(LeftReport { edge: h, voxels: coarse.voxels, unjudged_columns: coarse.unjudged, left, freed: coarse.freed, thin_unread })
@@ -403,12 +406,6 @@ fn joined(found: Vec<Piece>) -> Vec<Piece> {
     out
 }
 
-/// `p` in piece `q`'s box, a voxel of `q`'s grid round it.
-fn inside(p: Point3, q: &Piece) -> bool {
-    let e = q.edge;
-    (q.min.x - e..=q.max.x + e).contains(&p.x) && (q.min.y - e..=q.max.y + e).contains(&p.y) && (q.min.z - e..=q.max.z + e).contains(&p.z)
-}
-
 /// The bounds, in the frame `to` maps into, of the box `min..max`.
 fn box_in(to: &Rigid, min: Point3, max: Point3) -> (Point3, Point3) {
     let mut lo = Point3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
@@ -462,6 +459,15 @@ impl Grid {
     fn centre(&self, i: usize, j: usize, k: usize) -> Point3 {
         let c = |o: f64, n: usize| o + (n as f64 + 0.5) * self.h;
         Point3::new(c(self.o.x, i), c(self.o.y, j), c(self.o.z, k))
+    }
+
+    /// The voxel holding `p`, if the grid does.
+    fn voxel_of(&self, p: Point3) -> Option<usize> {
+        let at = |x: f64, o: f64, n: usize| {
+            let i = ((x - o) / self.h).floor();
+            (i >= 0.0 && i < n as f64).then_some(i as usize)
+        };
+        Some(at(p.x, self.o.x, self.nx)? + self.nx * (at(p.y, self.o.y, self.ny)? + self.ny * at(p.z, self.o.z, self.nz)?))
     }
 
     /// The neighbours of `v` inside the grid, each with its centre's
