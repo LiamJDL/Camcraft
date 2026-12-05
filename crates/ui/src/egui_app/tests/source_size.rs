@@ -11,9 +11,7 @@ fn reviewed_ui_modules_do_not_grow_past_their_existing_budgets() {
         ("state.rs", include_str!("../../state.rs"), 5_252),
         ("shell.rs", include_str!("../shell.rs"), 1_230),
         ("mod.rs", include_str!("../mod.rs"), 536),
-        // Our build declares four test modules of its own in tests.rs (op_speed_row, machine_sim_shots,
-        // machine_sim_cache, m2_gate_probe): upstream's budget plus those four lines. Local, not for upstream.
-        ("tests.rs", include_str!("../tests.rs"), 5_524 + 4),
+        ("tests.rs", include_str!("../tests.rs"), 5_524),
         ("frame.rs", include_str!("../shell_window/frame.rs"), 440),
     ];
     for (name, source, limit) in existing {
