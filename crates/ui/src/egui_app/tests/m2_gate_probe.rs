@@ -147,6 +147,21 @@ fn m2_gate_probe_measures_the_window() {
     let f0 = sc.at(0.0);
     let first_feed_op = sc.segs.iter().find(|g| g.feed.is_some()).and_then(|g| sc.ops.get(g.op)).cloned().unwrap_or_default();
     let _ = writeln!(js, "\"start\": {{\"op\": {}, \"first_feed_op\": {}, \"nc_line\": {}}},", js_s(f0.op.and_then(|i| sc.ops.get(i)).map_or("", String::as_str)), js_s(&first_feed_op), play.at(0.0).map_or(0, |m| m.line));
+    let fixtures: Vec<String> = if play.setup.is_empty() {
+        Vec::new()
+    } else {
+        camcraft_app::fixture::tagged(&state.world, Some(play.setup.as_str())).into_iter().map(|(n, _)| format!("{}:{}", js_s(&n), !state.hidden_in_view(&n))).collect()
+    };
+    let _ = writeln!(js, "\"fixtures_drawn\": {{{}}},", fixtures.join(","));
+    // Then every setup drawn and every path shown, as the user can with the browser's eyes: the tool is judged against them.
+    let active = camcraft_app::setup::active(&state.world);
+    let _ = writeln!(js, "\"active_setup\": {},", js_s(active.as_deref().unwrap_or("")));
+    for name in camcraft_app::setup::names(&state.world) {
+        if Some(&name) != active.as_ref() && !state.setup_displayed(&name) {
+            state.toggle_setup_display(&name);
+        }
+    }
+    state.show_all_toolpaths();
     let ms = &mut state.machine_sim;
     (ms.machine, ms.job, ms.shown) = (Some(machine), Some(job), true);
     ms.play = Some((Arc::downgrade(&sc), Ok(Arc::clone(&play))));
@@ -196,30 +211,52 @@ fn m2_gate_probe_measures_the_window() {
         let line = mom.as_ref().map_or(0, |m| m.line);
         let model_names: Vec<String> = camcraft_app::model::model_entities(&state.world).into_iter().map(|(n, _)| n).filter(|n| !state.hidden_in_view(n)).collect();
         let model_boxes: Vec<String> = model_names.iter().zip(&scene.parts).map(|(n, p)| format!("{}:{}", js_s(n), js_box(bbox(p.verts.iter().copied())))).collect();
-        let mesh_of = |name: &str| -> Option<Vec<[f32; 3]>> {
-            if let Some(b) = name.strip_prefix("machine:") {
-                let k = names.iter().position(|n| *n == b)?;
-                return mom.as_ref().map(|m| m.bodies[k].0.clone());
-            }
-            let k = model_names.iter().position(|n| n == name)?;
-            scene.parts.get(k).map(|p| p.verts.clone())
-        };
+        let (start_s, _) = camcraft_machine::timeline::starts(&play.read.segs);
+        let (si, sf) = camcraft_machine::timeline::at_frac(&start_s, &play.read.segs, play.clocks.ours(t));
+        let frames = play.read.segs.get(si).and_then(|g| play.scene.frames(&camcraft_machine::timeline::axes(g, sf)).ok());
+        let body = |n: &str| play.scene.bodies.iter().position(|b| b.name == n);
         let mut gaps = Vec::new();
-        if shot_at.contains(&i) || k == 0 {
-            for (a, b) in &contacts {
-                let g = match (mesh_of(a), mesh_of(b)) {
-                    (Some(va), Some(vb)) => {
-                        let one = |x: &[[f32; 3]], y: &[[f32; 3]]| x.iter().step_by((x.len() / 3000).max(1)).map(|v| dist_to_tris(v.map(f64::from), y)).fold(f64::INFINITY, f64::min);
-                        format!("{:.5}", one(&va, &vb).min(one(&vb, &va)))
-                    }
-                    _ => "null".into(),
-                };
-                gaps.push(format!("[{},{},{}]", js_s(a), js_s(b), g));
+        for (a, b) in &contacts {
+            let g = match (body(a), body(b), frames.as_ref()) {
+                (Some(ia), Some(ib), Some(fr)) => {
+                    let (ba, bb) = (&play.scene.bodies[ia], &play.scene.bodies[ib]);
+                    let x = play.scene.place(fr, ba).inv().after(&play.scene.place(fr, bb));
+                    ba.bvh.distance_under(&bb.bvh, &x, 50.0).map_or("null".into(), |d| format!("{d:.5}"))
+                }
+                _ => "null".into(),
+            };
+            gaps.push(format!("[{},{},{}]", js_s(a), js_s(b), g));
+        }
+        let seg_d = |p: [f64; 3], a: [f32; 6], b: [f32; 6]| -> f64 {
+            let o = [f64::from(a[0]), f64::from(a[1]), f64::from(a[2])];
+            let d = [f64::from(b[0]) - o[0], f64::from(b[1]) - o[1], f64::from(b[2]) - o[2]];
+            let w = [p[0] - o[0], p[1] - o[1], p[2] - o[2]];
+            let l2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+            let u = if l2 > 0.0 { ((w[0] * d[0] + w[1] * d[1] + w[2] * d[2]) / l2).clamp(0.0, 1.0) } else { 0.0 };
+            ((w[0] - u * d[0]).powi(2) + (w[1] - u * d[1]).powi(2) + (w[2] - u * d[2]).powi(2)).sqrt()
+        };
+        // The floor grid's lines run the whole floor (4.8 m and longer); a path's never do.
+        let span = |l: &[[f32; 6]; 2]| f64::from(l[1][0] - l[0][0]).hypot(f64::from(l[1][1] - l[0][1])).hypot(f64::from(l[1][2] - l[0][2]));
+        let path: Vec<&[[f32; 6]; 2]> = ov.as_chunks::<2>().0.iter().filter(|l| span(l) < 2000.0).collect();
+        let tip_to_overlay = path.iter().map(|l| seg_d(tip, l[0], l[1])).fold(f64::INFINITY, f64::min);
+        let path_js: Vec<String> = path.iter().map(|l| format!("[{:.3},{:.3},{:.3},{:.3},{:.3},{:.3}]", l[0][0], l[0][1], l[0][2], l[1][0], l[1][1], l[1][2])).collect();
+        let outside = |v: [f32; 6]| -> f64 {
+            match steel_box {
+                Some((lo, hi)) => (0..3).map(|c| f64::from((lo[c] - 200.0 - v[c]).max(v[c] - hi[c] - 200.0).max(0.0))).fold(0.0, f64::max),
+                None => 0.0,
+            }
+        };
+        let (mut strays, mut stray_worst) = (0usize, 0.0f64);
+        for l in ov.as_chunks::<2>().0.iter() {
+            let (oa, ob) = (outside(l[0]), outside(l[1]));
+            if (oa == 0.0) != (ob == 0.0) && oa.max(ob) > 500.0 {
+                strays += 1;
+                stray_worst = stray_worst.max(oa.max(ob));
             }
         }
         let turn_js = turn.map_or("null".into(), |(o, d, a)| format!("[{},{},{:.9}]", js_v(o), js_v(d), a));
         samples.push(format!(
-            "{{\"k\":{k},\"seg\":{i},\"t\":{t:.4},\"op\":{},\"nc_line\":{line},\"doc\":{},\"turn\":{turn_js},\"tip\":{},\"axis\":{},\"turned_doc\":{},\"tip_to_turned_doc\":{gap_doc:.5},\"tip_to_model\":{to_model:.5},\"tip_to_stock\":{to_stock:.5},\"steel_box\":{},\"model_box\":{},\"stock_box\":{},\"overlay_lines\":{},\"overlay_longest\":{:.3},\"overlay_longest_ends\":[[{},{},{}],[{},{},{}]],\"machine_boxes\":{{{}}},\"model_boxes\":{{{}}},\"contacts\":[{}]}}",
+            "{{\"k\":{k},\"seg\":{i},\"t\":{t:.4},\"op\":{},\"nc_line\":{line},\"doc\":{},\"turn\":{turn_js},\"tip\":{},\"axis\":{},\"turned_doc\":{},\"tip_to_turned_doc\":{gap_doc:.5},\"tip_to_model\":{to_model:.5},\"tip_to_stock\":{to_stock:.5},\"steel_box\":{},\"model_box\":{},\"stock_box\":{},\"overlay_lines\":{},\"overlay_longest\":{:.3},\"overlay_longest_ends\":[[{},{},{}],[{},{},{}]],\"machine_boxes\":{{{}}},\"model_boxes\":{{{}}},\"contacts\":[{}],\"tip_to_overlay\":{:.5},\"path_lines\":{},\"path\":[{}],\"strays\":{},\"stray_worst\":{:.1}}}",
             js_s(sc.ops.get(s.op).map_or("?", String::as_str)),
             js_v(doc),
             js_v(tip),
@@ -233,7 +270,12 @@ fn m2_gate_probe_measures_the_window() {
             longest.1[0], longest.1[1], longest.1[2], longest.2[0], longest.2[1], longest.2[2],
             body_boxes.join(","),
             model_boxes.join(","),
-            gaps.join(",")
+            gaps.join(","),
+            tip_to_overlay,
+            path.len(),
+            path_js.join(","),
+            strays,
+            stray_worst
         ));
         if !shot_at.contains(&i) {
             continue;
