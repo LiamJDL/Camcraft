@@ -103,7 +103,7 @@ declaredOptions = {
   // A touch probe kept on through every move of its operations, so the control alarms on any touch (M78).
   probeArmedMoves: { type: "enum", title: "Probe armed through moves", group: "Probing", description: "g93 - in touch-probe operations the probe is switched on (probeOn) at the first move and stays on into each touch-probe operation that follows with no tool change; every move is G31 ... M78, so the control alarms if anything touches the probe: a positioning move at probeArmedFeed, a simultaneous A B move G93 G31 at its inverse-time F. G53 lifts and table indexes stay G0, and a back-off after a touch stays G1, as it starts on the face it touched. No G94 form: a classic control times a G94 move that turns a rotary from Settings 34 and 79, which the post cannot read, by a rule its manual does not give", choices: [{ id: "off", title: "Off" }, { id: "g93", title: "G31 M78, simultaneous moves in G93" }], default: "off" },
   probeArmedFeed: { type: "integer", title: "Armed probe positioning feed", group: "Probing", description: "mm/min: the feed of a positioning move written as G31 under probeArmedMoves (0: not stated, and an armed post is refused)", min: 0, max: 100000, default: 0 },
-  probeLinkSections: { type: "boolean", title: "Link probe operations", group: "Probing", description: "On an A B trunnion: a touch-probe operation with the same tool and work offset as the one before, starting where that one was planned to end (its last move's planned end, within 0.005 mm; a back-off's is the expected trip plus the back-off) with the table at the A B words it left, runs on from it: no G53 lift, no index and no move to its first point, and the probe stays on from the first touch of the run to its end. An index picks the B word 360s from its own nearest the table's B (a B that does not roll over turns a whole revolution from B360 to B0)", default: false },
+  probeLinkSections: { type: "boolean", title: "Link probe operations", group: "Probing", description: "On an A B trunnion: a touch-probe operation with the same tool and work offset as the one before, starting where that one ended (within 0.005 mm of the end of its last move, which only an absolute move states: an operation that ends on a touch or on its back-off, wherever the stylus tripped, is never run on from) with the table at the A B words it left, runs on from it: no G53 lift, no index and no move to its first point, and the probe stays on from the first touch of the run to its end. An index picks the B word 360s from its own nearest the table's B (a B that does not roll over turns a whole revolution from B360 to B0). Do not jog at a stop between linked operations: the next one starts from wherever the tool was left", default: false },
 };
 
 // #1388: optional explanations; conservative house budgets, not control maxima.
@@ -1999,14 +1999,15 @@ function skipVar(ai) {
 // section's first probe move and off at that section's end.
 var probeArmed = false;
 // The probeLinkSections option (an A B trunnion): a touch-probe operation with the tool and work offset of the last
-// one, starting where that one was planned to end with the table at the words it left, runs on from it - no G53
-// lift, no index, no move to its first point - and the probe stays on through the run. The planned end, not the
-// real one: a back-off is incremental from wherever the stylus tripped. Nothing checks for a jog at a stop between
-// two linked operations: the next one starts from wherever the tool was left.
-var LINK_TOL = 0.005;  // mm: a first point this near the last planned end is at it (the stream's words are 0.001)
-var planEnd = null;    // the planned end of the last move, posted X Y Z (null: unknown, or the tool moved since)
+// one, starting where that one ended with the table at the words it left, runs on from it - no G53 lift, no index,
+// no move to its first point - and the probe stays on through the run. Only an absolute move states where the tool
+// is (a positioning, guarded or solved move ends at its target or alarms): a touch stops wherever the stylus trips
+// and a back-off is incremental from there, so after either the end is unknown and no run goes on from it. Nothing
+// checks for a jog at a stop between two linked operations: the next one starts from wherever the tool was left.
+var LINK_TOL = 0.005;  // mm: a first point this near the last move's end is at it (the stream's words are 0.001)
+var planEnd = null;    // the end of the last move, posted X Y Z (null: unknown - a touch, a back-off - or the tool moved since)
 var planOp = "";       // the touch-probe operation it was in: tool, work offset ("": none)
-var linkFrom = null;   // the planned end this section may run on from
+var linkFrom = null;   // the end this section may run on from
 var linkWait = false;  // ... until its first motion judges it (linkJudge)
 var linkSkip = false;  // a first rapid to where the tool already is: not written
 function linkOn() { return optBool("probeLinkSections", false) && !!trunnion(); }
@@ -2087,7 +2088,7 @@ function onProbeMove() {
   probeArm();
   var mcode = optStr("probeSkipAlarm", "position") === "mcode";
   block(["G31", wo("X", p.X, orgX), wo("Y", p.Y, orgY), wo("Z", p.Z, orgZ), fw(p.Feed), mcode ? "M79" : ""]);
-  planEnd = planAt(p.ExpectX, p.ExpectY, p.ExpectZ);  // planned: where it should trip
+  planEnd = null;  // probeLinkSections: wherever the stylus tripped, which no absolute move has stated
   if (!mcode) {
     var ai = travelAxis(p);
     var tgt = [p.X - orgX, p.Y - orgY, p.Z - orgZ][ai];
@@ -2105,10 +2106,10 @@ function onProbeMove() {
 // where a G31 ... M78 could meet the skip signal at once.
 function onProbeRetreat() {
   probeSeat();               // #1028
-  var p = properties, from = planEnd;
+  var p = properties;
   block(["G91", "G1", w("X", p.DeltaX), w("Y", p.DeltaY), w("Z", p.DeltaZ), fw(p.Feed)]);
   block(["G90"]);
-  planEnd = from && [from[0] + (Number(p.DeltaX) || 0), from[1] + (Number(p.DeltaY) || 0), from[2] + (Number(p.DeltaZ) || 0)];
+  planEnd = null;  // probeLinkSections: incremental from wherever the stylus tripped
 }
 // #174. A protected positioning move (the descent to a touch's start,
 // the travel between touches, the rise) is the same G31 Feed Until

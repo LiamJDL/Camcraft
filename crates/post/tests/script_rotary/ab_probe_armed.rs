@@ -44,12 +44,31 @@ fn stop(name: &str, x: i64, y: i64) -> String {
     )
 }
 
+/// A Z touch at (x, y), the face expected at Z 18, that ends where the stylus
+/// stopped: on the face, or on its 2 mm back-off from there (planned Z 20).
+fn open_stop(name: &str, x: i64, y: i64, back_off: bool) -> String {
+    let (x, y) = (x * 1000, y * 1000);
+    let back = if back_off { format!("RETREAT 0 0 2000 EXPECT {x} {y} 20000 F 60000\n") } else { String::new() };
+    format!(
+        "{}SECTION\nRapid X {x} Y {y} Z 30000\nGUARD {x} {y} 20000 F 120000\n\
+         TOUCH {x} {y} 16000 EXPECT {x} {y} 18000 F 30000 M 0\n{back}\
+         FOUND CONFIRM TOL 500 AXIS Z 18000 0\nENDSECTION\n",
+        op(name)
+    )
+}
+
 /// A simultaneous section with the probe held at (10, 5, 30), the tool axis
 /// from upright through `axes` (the stream's A B C, degrees).
 fn turn(name: &str, axes: &[[i64; 3]]) -> String {
-    let mut s = format!("{}PARAM SectionMode simultaneous 5-axis\nSECTION\nRapid X 10000 Y 5000 Z 30000 A 0 B 0 C 0\n", op(name));
+    turn_at(name, [10, 5, 30], axes)
+}
+
+/// As [`turn`], the probe held at `at` (mm).
+fn turn_at(name: &str, at: [i64; 3], axes: &[[i64; 3]]) -> String {
+    let [x, y, z] = at.map(|v| v * 1000);
+    let mut s = format!("{}PARAM SectionMode simultaneous 5-axis\nSECTION\nRapid X {x} Y {y} Z {z} A 0 B 0 C 0\n", op(name));
     for [a, b, c] in axes {
-        s += &format!("Feed X 10000 Y 5000 Z 30000 A {} B {} C {} F 120000\n", a * 1000, b * 1000, c * 1000);
+        s += &format!("Feed X {x} Y {y} Z {z} A {} B {} C {} F 120000\n", a * 1000, b * 1000, c * 1000);
     }
     s + "ENDSECTION\n"
 }
@@ -204,4 +223,18 @@ fn linked_an_upright_operation_after_a_turn_to_b360_stays_at_b360() {
     let s = section(&on, "Probe2");
     let home = s.iter().position(|l| l.starts_with("G91 G28")).unwrap_or(s.len());
     assert!(!s[..home].iter().any(|l| l.starts_with("G0 ") || l.starts_with("G53")), "{on}");
+}
+
+#[test]
+fn linked_a_run_never_starts_from_a_touch_or_its_back_off() {
+    // A touch stops wherever the stylus trips (the confirm allows 0.5 either side of Z 18) and a back-off is
+    // incremental from there: neither end is known until an absolute move states it. A turn planned from
+    // either (the face at Z 18, the back-off at Z 20) lifts, indexes and moves to its first point.
+    for (back_off, z) in [(false, 18), (true, 20)] {
+        let text = format!("; HSMW-CNC v1\n{}{}", open_stop("Probe1", 10, 5, back_off), turn_at("Turn", [10, 5, z], &[[0, 20, -90], [0, 0, 0]]));
+        let p = post(&text, json!({ "probeLinkSections": true })).expect("posts");
+        let t = section(&p, "Turn");
+        let at = |h: &str| t.iter().position(|l| l.starts_with(h)).unwrap_or_else(|| panic!("back-off {back_off}, {h}: {t:#?}"));
+        assert!(at("G53 G0 Z") < at("G0 A") && at("G0 A") < at("G0 X") && at("G0 X") < at("G93 G1"), "back-off {back_off}: {t:#?}");
+    }
 }
