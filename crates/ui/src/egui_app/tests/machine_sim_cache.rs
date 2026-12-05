@@ -12,15 +12,18 @@ use camcraft_machine::toy::Toy;
 use super::*;
 use crate::state::Sim;
 
-/// The seed with Simulate up and the toy machine shown, its check finished; `prep` changes the document first.
-fn playing(toy: &Toy, prep: impl FnOnce(&mut State)) -> (State, Arc<camcraft_app::sim::Script>, Arc<MachinePlay>) {
+/// The toy machine's job file: where its work offsets sit, and the tool's length.
+fn job_file(toy: &Toy) -> std::path::PathBuf {
     let job = toy.0.join("job.json");
     let text = r#"{ "G54": { "X": 100, "Y": 50, "Z": -300 }, "G59": { "X": 0, "Y": 0, "Z": 0 },
         "trunnion": { "wcs": "G59" }, "tool_offsets": { "1": 80 } }"#;
     std::fs::write(&job, text).expect("job file");
-    let mut state = ShellUi::seeded().state;
-    // The seed as shipped is refused by the post (its shank meets 30 mm of wall, `post_refusal.rs`): its contour 10 mm
-    // deep instead, which the 15 mm of flute reaches with the shank clear.
+    job
+}
+
+/// The seed as shipped is refused by the post (its shank meets 30 mm of wall, `post_refusal.rs`): its contour 10 mm
+/// deep instead, which the 15 mm of flute reaches with the shank clear, generated.
+fn shallow(state: &mut State) {
     let e = model::find_by_name(&state.world, "Contour1").expect("the seed's op");
     let mut params = model::operation_of(&state.world, &e).expect("op").params.clone();
     if let OpParams::Contour { bottom_z, .. } = &mut params {
@@ -29,6 +32,13 @@ fn playing(toy: &Toy, prep: impl FnOnce(&mut State)) -> (State, Arc<camcraft_app
     state.pending.push_back(CommandKind::EditOperationParams { name: "Contour1".into(), params });
     state.pending.push_back(CommandKind::GenerateOperation("Contour1".into()));
     state.settle();
+}
+
+/// The seed with Simulate up and the toy machine shown, its check finished; `prep` changes the document first.
+fn playing(toy: &Toy, prep: impl FnOnce(&mut State)) -> (State, Arc<camcraft_app::sim::Script>, Arc<MachinePlay>) {
+    let job = job_file(toy);
+    let mut state = ShellUi::seeded().state;
+    shallow(&mut state);
     prep(&mut state);
     let sc = crate::egui_app::shell::cached_script(&mut state);
     assert!(sc.total > 0.0, "the seed has a program");
@@ -182,5 +192,47 @@ fn the_work_is_drawn_as_the_machine_holds_it_whatever_setup_is_active() {
         let drawn = crate::egui_app::world_verts::model_src(&state, &e, [0.0; 3]).expect("the part draws").verts;
         let off = apart(&drawn, &held);
         assert!(drawn.len() == held.len() && off < 1e-3, "{name} is drawn {off} mm from where the machine holds it");
+    }
+}
+
+/// Selecting the Machine node opens the machine right there, in the main view. The
+/// project names its machine and job files: a click on the browser's Machine node opens the Machine page and puts
+/// Simulate up at the start of the program with the machine built and drawn - no Show, no file pickers.
+#[test]
+fn the_machine_node_opens_the_projects_machine_in_simulate() {
+    let toy = Toy::new("ui-machine-node").expect("the toy machine");
+    let job = job_file(&toy);
+    let mut h = shell_harness();
+    shallow(&mut h.state_mut().state);
+    h.run_steps(2);
+    let click = |h: &mut Harness<'static, ShellUi>| {
+        let (_, leaves) = panes::browser_rows(&h.state().state);
+        let node = leaves.into_iter().find(|l| matches!(l, panes::Leaf::Page(_, crate::state::SetupPage::Machine)));
+        super::super::browser_pane::click(&mut h.state_mut().state, node.expect("the Machine node"));
+        h.run_steps(2);
+    };
+    // A project that names no machine says so and leaves Simulate down.
+    click(&mut h);
+    let st = &h.state().state;
+    assert!(st.sim.is_none() && !st.machine_sim.shown, "{}", st.status);
+    assert!(st.status.contains("no machine model"), "{}", st.status);
+
+    h.state_mut().state.pending.push_back(CommandKind::SetMachineView(Some((toy.mch(), job))));
+    h.run_steps(2);
+    assert!(h.state().state.status.contains("machine saved"), "{}", h.state().state.status);
+    click(&mut h);
+    let st = &h.state().state;
+    assert!(matches!(st.ui_target, UiTarget::SetupNode(_, crate::state::SetupPage::Machine)), "the Machine page opens");
+    assert_eq!(st.sim, Some(Sim { t: 0.0, playing: false, speed: 1.0 }), "Simulate is up at the start, ready to play");
+    let play = match &st.machine_sim.play {
+        Some((_, Ok(p))) => Arc::clone(p),
+        Some((_, Err(e))) => panic!("the machine did not build: {e}"),
+        None => panic!("the machine was not built: {}", st.status),
+    };
+    assert!(crate::machine_sim::shown(st) && !crate::machine_sim::parts(st).is_empty(), "the machine is drawn");
+    let started = std::time::Instant::now();
+    while play.found.get().is_none() {
+        assert!(started.elapsed().as_secs() < 120, "the check did not finish");
+        std::thread::sleep(std::time::Duration::from_millis(20));
     }
 }

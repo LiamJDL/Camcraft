@@ -509,6 +509,8 @@ pub enum CommandKind {
     SetComponentMesh(Box<MeshJob>),
     /// The document's workpiece material (M13.2); `None` states none.
     SetWorkMaterial(Option<camcraft_app::tools::WorkMaterial>),
+    /// The machine Simulate plays on (its machine and job files), saved with the project; `None` clears it.
+    SetMachineView(Option<(std::path::PathBuf, std::path::PathBuf)>),
     /// The op page's "Apply suggestion" (M13.2): feed + spindle speed
     /// from the cutting-data table, one undo unit.
     ApplyCuttingData(String),
@@ -3766,22 +3768,7 @@ impl State {
             CommandKind::SetSetupWorkholdingRpm { setup, max_rpm } => self.set_workholding_rpm(&setup, max_rpm),
             CommandKind::SetSheetJob { setup, job } => self.set_sheet_job(&setup, job),
             CommandKind::FaceToSize(spec) => self.face_to_size(&spec),
-            CommandKind::EditMachineDialog => {
-                let (path, m) = machine::of(&self.world);
-                match m {
-                    Some(m) => {
-                        self.machine_editor =
-                            Some(crate::egui_app::machine_editor::MachineEditor {
-                                path,
-                                machine: m,
-                            });
-                    }
-                    None => self.refuse(
-                        ErrorScope::Setup,
-                        String::from("no machine to edit - load one first"),
-                    ),
-                }
-            }
+            CommandKind::EditMachineDialog => self.edit_machine_dialog(),
             CommandKind::EditMachineApply { path, machine } => self.mount_edited(path, *machine),
             // #384: the Machines pane's "Use for this setup" - routed
             // like every machine verb (`setup_mount`).
@@ -3887,6 +3874,7 @@ impl State {
                     Err(err) => self.refuse(ErrorScope::Tool, format!("tool not updated: {err}")),
                 }
             }
+            CommandKind::SetMachineView(files) => crate::machine_sim::save_view(self, files),
             CommandKind::SetWorkMaterial(m) => match SetWorkMaterial::new(&self.world, m) {
                 Ok(command) => {
                     let (tools, ops) = command.seeded();

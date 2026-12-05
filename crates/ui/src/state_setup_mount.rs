@@ -117,6 +117,14 @@ impl State {
         let _ = self.route_machine(MachineVerb::Mount(String::new(), None), "machine cleared", "machine not cleared");
     }
 
+    /// The machine editor, opened on the document's machine; with none, a refusal.
+    pub(super) fn edit_machine_dialog(&mut self) {
+        match machine::of(&self.world) {
+            (path, Some(m)) => self.machine_editor = Some(crate::egui_app::machine_editor::MachineEditor { path, machine: m }),
+            (_, None) => self.refuse(ErrorScope::Setup, String::from("no machine to edit - load one first")),
+        }
+    }
+
     /// The machine editor's Apply.
     pub(super) fn mount_edited(&mut self, path: String, m: Machine) {
         let _ = self.route_machine(MachineVerb::Mount(path, Some(Box::new(m))), "machine edited", "machine edit refused");
