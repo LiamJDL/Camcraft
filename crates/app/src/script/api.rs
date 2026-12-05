@@ -334,6 +334,13 @@ fn holds_post(env: &Env, entity: &Entity) -> bool {
 /// scope holding the post with its own warnings (named under
 /// `held_by`).
 pub(crate) fn v_verify(env: &mut Env, args: Vec<Value>) -> Result<Value, String> {
+    verify_with(env, args, false)
+}
+
+/// `verify`, and with `left` (#5449) what the whole program leaves
+/// standing, read on a voxel grid of the whole document: seconds to
+/// minutes on a big block, so only a caller that asks pays for it.
+pub(crate) fn verify_with(env: &mut Env, args: Vec<Value>, left: bool) -> Result<Value, String> {
     let all = inventory(env);
     let scope: Vec<(String, Entity, OpStatus)> = if args.is_empty() {
         all.clone()
@@ -361,8 +368,21 @@ pub(crate) fn v_verify(env: &mut Env, args: Vec<Value>) -> Result<Value, String>
         if let Some(line) = r.not_judged {
             g["not_judged"] = json!(line);
         }
-        if !r.warnings.is_empty() {
-            g["warnings"] = gate_warnings(env, &r.warnings, &mut operations);
+        // #5449, #1565: what the whole program leaves, read in the
+        // block's frame when asked - advisory, so it rides with the
+        // warnings. It reads the whole program, so a verify of named
+        // operations says where it is read instead.
+        let mut warnings = r.warnings;
+        if left && args.is_empty() {
+            match crate::stock_sim::left::left_findings(&env.world) {
+                Ok(found) => warnings.extend(found),
+                Err(why) => g["left_not_judged"] = json!(why),
+            }
+        } else if left {
+            g["left_not_judged"] = json!("the leftover is read on a verify of the whole document, not of named operations");
+        }
+        if !warnings.is_empty() {
+            g["warnings"] = gate_warnings(env, &warnings, &mut operations);
         }
         g
     } else {
