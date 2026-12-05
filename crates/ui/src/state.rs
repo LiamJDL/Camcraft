@@ -2105,9 +2105,6 @@ pub struct State {
     pub setup_name_draft: String,
     /// The window's pending dock ask (see [`PanelSetupAsk`]).
     pub panel_setup_ask: Option<PanelSetupAsk>,
-    /// #4483: each folded side pane, its open share and its split width
-    /// (`workspace::fold::PaneFolds`). View state, like the dock it belongs to.
-    pub(crate) pane_folds: Vec<(crate::egui_app::shell::Tab, f32, f32)>,
     /// #5231 on #5230: the bottom edge (screen y) of the lowest fold pill
     /// at the view's left, as the last frame drew it; `None` when no pill
     /// stands there. The heights key card starts below it. View state.
@@ -2620,7 +2617,6 @@ impl State {
             panel_setups_open: false,
             setup_name_draft: String::new(),
             panel_setup_ask: None,
-            pane_folds: Vec::new(),
             left_pill_bottom: None,
             tree_menu: None,
             retype_confirm: None,

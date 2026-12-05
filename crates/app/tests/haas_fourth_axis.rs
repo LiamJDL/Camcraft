@@ -6,7 +6,7 @@
 //! cannot state: a tilt the A axis cannot reach, an A past travel, an arc
 //! or a cycle on an indexed A, a tilt on a machine with no A about X, and
 //! an index on a machine that states no safe Z. An A that changes inside
-//! an operation (G93) is `haas_wrapped_a.rs`.
+//! an operation (G93) is `machine/haas_wrapped_a.rs`.
 //! #5201: after each tool change (and at program start) the first
 //! traverse lifts to the machine's safe Z, moves X Y, and only then brings
 //! Z down (on the 4th-axis machine every section turns A at that lift,

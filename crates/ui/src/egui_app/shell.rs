@@ -10,7 +10,7 @@
 //! native window (winit's loop, the surface, GPU bring-up, the per-frame
 //! draw) lives in `shell_window`, built only off wasm32.
 //! Provenance: our own code, graduated from our own spike, specced from the
-//! egui/egui-wgpu/egui_dock docs and vendored sources; no HSMWorks material
+//! egui/egui-wgpu docs and vendored sources; no HSMWorks material
 //! involved.
 
 // The unified-wgpu guarantee from the S0 resolution test: every wgpu type in
@@ -130,9 +130,8 @@ pub(crate) fn shell_layout(
             panes::status(ui, &mut *state, &pal, icons);
         });
     // #667: the Setups page pick sweep runs here, once a frame, whatever
-    // the dock shows. Viewport clicks route inside the dock (egui_dock
-    // draws leaves breadth-first, so in the default layout the viewport
-    // draws before the properties leaf), so the sweep brackets it:
+    // the workspace shows. Viewport clicks route inside the workspace (the
+    // view draws before the cards, #5229), so the sweep brackets it:
     // a properties pane that will not draw this frame - closed, or behind
     // another tab in its leaf - disarms every pick BEFORE the dock, and a
     // drawn pane's rows mark their setups during it, the rest disarmed
@@ -159,8 +158,8 @@ pub(crate) fn shell_layout(
             super::home::page(ui, state, &pal);
             return;
         }
-        // #4483: the fold law holds folded side panes at chip width.
-        if dock.hold_folds(&mut state.pane_folds) {
+        // #4483: the fold law turns folded side cards into pills.
+        if dock.hold_folds() {
             ui.ctx().request_repaint();
         }
         // #5354: the 3D view is the ground under the cards; the target

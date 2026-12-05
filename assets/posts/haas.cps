@@ -22,7 +22,7 @@ axisInversion = true; // verified on the engine's mirrored stream for an inverte
 probeAxisInversion = true; // probing blocks verified on the mirrored stream (#392): macro interpreter on a simulated inverted machine
 workOffsetIndex = true; // reads PARAM WorkOffset as the 1-based offset number (#931)
 workOffsetMax = 105;    // G54..G59, then G154 P1-P99 (Haas 96-8000 rev V, G154: "99 additional work offsets";
-                        // G110-G129 are P1-P20, and the Second Home button rapids to P20) (#931)
+                        // G110-G129 are P1-P20, and the Second Home button rapids to P20) (#931, #1979)
 wcsRotation = true;        // #760: writes G68 X0. Y0. R / G69 in Control mode from PARAM WcsYaw & WcsRotationMode
 rotariesBeforeTraverse = true; // #1984: each section turns A at the safe Z (G53 G0 Z, then G0 A) before its first X/Y traverse (indexFor, xyFirst)
 uprightReturn = true; // #1984: the same G53 G0 Z, then G0 A turn writes A0 at a section after a tilted section
@@ -94,7 +94,6 @@ declaredOptions = {
   // left where they are; every operation can be started on its own, from its N.
   coldStart: { type: "boolean", title: "Every operation a cold start", group: "Behavior", description: "Each operation starts at its own N block and states all it needs, so the program can be started at any operation: the safe start, M5 and M9, its tool called again (T.. M6; a Haas skips a change to the tool already in the spindle when Setting 49 is on), G43 H, on an A B trunnion the table turned at the top of Z (brakes released and clamped with rotaryBrake), then the spindle and the coolant, then the approach", default: false },
   toolChangeXY: { type: "string", title: "Tool change X Y (machine)", group: "Behavior", description: "The machine X and Y (G53, program units) the table goes to for a tool change, after Z goes to the top: written before every T.. M6, and A and B do not move. Empty: X and Y stay where the last operation left them", default: "" },
-  rotaryBrake: { type: "boolean", title: "Use rotary brake codes", group: "Rotary & 4th axis", description: "Write M11 (release the 4th-axis brake) before and M10 (engage it) after each A index (on an A B trunnion also M13 and M12 for B)", default: false },
   // A touch probe's control: the skip Z it reports, the codes that arm it and
   // the macro variables free for its trips. Each is the machine's own; the
   // defaults are the behaviour this post always had.
@@ -109,6 +108,7 @@ declaredOptions = {
   probeArmedMoves: { type: "enum", title: "Probe armed through moves", group: "Probing", description: "g93 - in touch-probe operations the probe is switched on (probeOn) at the first move and stays on into each touch-probe operation that follows with no tool change; every move is G31 ... M78, so the control alarms if anything touches the probe: a positioning move at probeArmedFeed, a simultaneous A B move G93 G31 at its inverse-time F. G53 lifts and table indexes stay G0, and a back-off after a touch stays G1, as it starts on the face it touched. No G94 form: a classic control times a G94 move that turns a rotary from Settings 34 and 79, which the post cannot read, by a rule its manual does not give", choices: [{ id: "off", title: "Off" }, { id: "g93", title: "G31 M78, simultaneous moves in G93" }], default: "off" },
   probeArmedFeed: { type: "integer", title: "Armed probe positioning feed", group: "Probing", description: "mm/min: the feed of a positioning move written as G31 under probeArmedMoves (0: not stated, and an armed post is refused)", min: 0, max: 100000, default: 0 },
   probeLinkSections: { type: "boolean", title: "Link probe operations", group: "Probing", description: "On an A B trunnion: a touch-probe operation with the same tool and work offset as the one before, starting where that one was planned to end (its last move's planned end, within 0.005 mm; a back-off's is the expected trip plus the back-off) with the table at the A B words it left, runs on from it: no G53 lift, no index and no move to its first point, and the probe stays on from the first touch of the run to its end. An index picks the B word 360s from its own nearest the table's B (a B that does not roll over turns a whole revolution from B360 to B0)", default: false },
+  rotaryBrake: { type: "boolean", title: "Use rotary brake codes", group: "Rotary & 4th axis", description: "Write M11 (release the 4th-axis brake) before and M10 (engage it) after each A index (on an A B trunnion also M13 and M12 for B)", default: false },
 };
 
 // #1388: optional explanations; conservative house budgets, not control maxima.
@@ -1486,7 +1486,7 @@ function startPreamble() {
   // #1977: G94 (feed per minute) joins the safe-start block: a G93 or
   // G95 that an earlier program left modal never reads this program's F
   // words (Haas Mill NGC Operator's Manual 2025, G94 p. 386).
-  // A G154 offset goes on a line of its own, as the shop's programs write it.
+  // #1979: a G154 offset is written on a line of its own, after the safe-start block.
   block(["G17", "G90", "G94"].concat(wcsIndex > 6 ? [] : [wcsWord], ["G40", "G49", "G80"]));
   if (wcsIndex > 6) block([wcsWord]);
   planeG = 17;              // the preamble states the plane
@@ -2161,7 +2161,7 @@ function onProbeMove() {
   }
   if (has(p.Measure) && p.Measure >= 0) {
     var b = probeBase() + 3 * p.Measure, r = optInt("probeResultVar", 190);
-    if (b + 2 > 999 || (b <= r + 2 && b + 2 >= r)) throw new Error("probe: touch " + p.Measure + inOp() + " would keep its trip in #" + b + "-#" + (b + 2) + ", past #999 or over the result variables from #" + r);
+    if (b + 2 > 999 || (b <= r + 2 && b + 2 >= r)) throw new Error("probe: touch " + p.Measure + " would keep its trip in #" + b + "-#" + (b + 2) + ", past #999 or over the result variables from #" + r);
     block(["#" + b + "=" + skipVar(0)]);
     block(["#" + (b + 1) + "=" + skipVar(1)]);
     block(["#" + (b + 2) + "=" + skipVar(2)]);
@@ -2241,7 +2241,7 @@ function onProbeResult() {
     // amount at each turn, so a correction measured at one turn moves the
     // others wrong: no offset is set, the result is only checked.
     if (trunnion() && optStr("trunnionSetups", "refuse") === "index") throw new Error("probe: " + mName() + " holds one work offset on the A B pivot for every setup (trunnionSetups index) - a correction measured at one turn is wrong at another, so the result sets no offset; probe with no offset to set and check #190..");
-    // #5221 + 20 x (n - 1) are G54..G59's own; a G154 offset's are #14001.. (the stream sets G54..G59 only).
+    // #5221 + 20 x (n - 1) are G54..G59's own; a G154 offset's are #14001 + 20 x (n - 7), not built here.
     if (wcsIndex > 6) throw new Error("probe: a result measured in a G154 work offset is not built - probe in G54-G59");
     var act = 5221 + 20 * (wcsIndex - 1);
     var words = ["G10", "L2", "P" + (Number(p.SetWorkOffset) + 1)];
@@ -2265,6 +2265,7 @@ function noteEndUnits() {
   }
 }
 function onClose() {
+  probeDisarm();             // #5592: a stream that ends with no ENDSECTION still gets its probe off block
   endPreamble();
   // #504: a trip home with nothing written after it (a trailing Go
   // home) already is the program-end home - written once, not twice.

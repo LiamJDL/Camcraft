@@ -21,6 +21,7 @@ files. This file, `README.md`, stays.
 
 | Issue | Decision | File |
 |---|---|---|
+| #5639 | The Multi-Axis Deburr names its tilt cap and lean by field and range; list_operation_types states the range | [5639-deburr-tilt-range.md](5639-deburr-tilt-range.md) |
 | #5478 | The post-merge hold is a free-runner check, so runners test in parallel | [5478-post-merge-pipeline.md](5478-post-merge-pipeline.md) |
 | #5488 | One derived operation state: one warning count and one state word on every surface | [5488-operation-state.md](5488-operation-state.md) |
 | #5505 | The move-type key card lists the move kinds of the shown paths and yields to the heights key | [5505-move-type-key.md](5505-move-type-key.md) |
@@ -45,6 +46,7 @@ files. This file, `README.md`, stays.
 | #5499 | Ribbon command search over the tab commands and Fold / Open as view state | [5499-ribbon-search-fold.md](5499-ribbon-search-fold.md) |
 | #5228 | Workspace layout seam; panes draw as cards over the view ground | [5228-floating-frame.md](5228-floating-frame.md) |
 | #5354 | The 3D view renders under the workspace cards through an off-axis lens | [5354-viewport-under-cards.md](5354-viewport-under-cards.md) |
+| #5229 | The workspace runs on SolidCraft's panel host; egui_dock is gone; old setups convert one way | [5229-panel-layout-engine.md](5229-panel-layout-engine.md) |
 | #5258 | Heidenhain posts: a verified manual tool change is machine-file data | [5258-manual-change-verified.md](5258-manual-change-verified.md) |
 | #5198 | Refuse two part-in-spindle setups on one G43 H register with different stick-outs | [5198-shared-g43-h.md](5198-shared-g43-h.md) |
 | #5447 | A tool's maximum ramp angle (RMPX), judged by verify as an advisory law | [5447-ramp-limit.md](5447-ramp-limit.md) |
@@ -59,3 +61,4 @@ files. This file, `README.md`, stays.
 | #4081 | Laser Profile on a whole placed DXF profile; picked chains wait for #1870 | [4081-laser-dxf-chain.md](4081-laser-dxf-chain.md) |
 | #5448 | A shank no wider than its cutter is judged above the flutes (verify law c4) | [5448-shank-above-flutes.md](5448-shank-above-flutes.md) |
 | #5500 | The revD ribbon: workflow tabs, groups with their names under the buttons, one card | [5500-ribbon-tabs.md](5500-ribbon-tabs.md) |
+| #5572 | A planar chord certificate also tries the chord with its ends on the region's micron lattice | [5572-chord-lattice.md](5572-chord-lattice.md) |

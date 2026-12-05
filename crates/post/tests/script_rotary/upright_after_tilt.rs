@@ -240,7 +240,9 @@ fn tormach_states_upright_after_an_indexed_section() {
     );
     for tool in [1, 2] {
         let mut r = dump_of(&tilted, "Lean1", 1);
-        r.extend(dump_of(&upright_path(), "Flat2", tool));
+        let mut flat = dump_of(&upright_path(), "Flat2", tool);
+        post::set_section_mode(&mut flat, post::SectionMode::ThreeAxis);
+        r.extend(flat);
         let out = engine::run(&read("assets/posts/tormach.cps"), &m, &cnc::serialize(&r)).expect("tormach posts");
         assert_returns("tormach", &out, 'A', &format!("tool {tool}"));
     }

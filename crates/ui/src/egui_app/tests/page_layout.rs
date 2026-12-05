@@ -93,9 +93,13 @@ pub(super) fn assert_shell_layout(h: &H) {
     let ver = crate::build_info::toolbar_version();
     let build = texts.iter().find(|(t, _)| t.starts_with(&ver)).map(|(_, p)| *p);
     assert!(build.is_some_and(|b| b.y < tab_y), "shell: the build identity sits on the ribbon");
-    let (b, v, p) = (at(&texts, "Browser"), at(&texts, "Viewport"), at(&texts, "Properties"));
-    assert!(b.x < v.x && v.x < p.x, "shell: dock order must be Browser | Viewport | Properties");
-    assert!((b.y - v.y).abs() < 1.0 && (v.y - p.y).abs() < 1.0, "shell: the tab titles share a row");
+    // #5229 (revD): the view has no tab title; its room starts right of
+    // the Browser card.
+    let (b, p) = (at(&texts, "Browser"), at(&texts, "Properties"));
+    let view = h.state().dock.rect_of(&Tab::Viewport).expect("the view's room");
+    let v = view.left_top();
+    assert!(b.x < v.x && v.x < p.x, "shell: order must be Browser | Viewport | Properties");
+    assert!((b.y - p.y).abs() < 1.0, "shell: the card titles share a row");
     let in_browser = |q: egui::Pos2| q.y > b.y && q.x < v.x;
     for row in ["Setups", "SETUP", "Stock", "Fixtures", "MODELS", "Block", "TOOLS"] {
         at_where(&texts, row, in_browser);
@@ -264,8 +268,10 @@ fn layout_page_operation() {
     assert_page_layout(
         &h,
         "Operation",
-        // #1992: Delete operation stands in the leaf, under Generate.
-        &["Operation: Contour1", "Geometry", "Lead in / Lead out", "Models", "Edges", "Generate", "Delete operation"],
+        // #1992: Delete operation stands in the leaf, under Generate. The
+        // pick-mode radios wrap with the card's width (Edges may share the
+        // Models row), so only the row's first radio anchors it.
+        &["Operation: Contour1", "Geometry", "Lead in / Lead out", "Models", "Generate", "Delete operation"],
     );
 }
 

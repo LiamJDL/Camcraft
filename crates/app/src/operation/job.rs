@@ -287,7 +287,7 @@ pub fn collect_job(world: &World, op: &Operation, op_name: &str) -> Result<GenJo
     // tilted-selection refusal, for every generation entry point.
     if matches!(&op.params, OpParams::Contour { finish: Some(_), tilt: Some(_), .. }) {
         return Err(GenError::Invalid(
-            "the finish sequence cuts picked closed rings only, not a 3+2 tilt; turn the finish sequence off".into(),
+            "the finish sequence cuts picked closed rings, picked open runs or a whole-model source, not a 3+2 tilt; turn the finish sequence off".into(),
         ));
     }
     // The one refusal the wrap owes (M5.1 B): a picked selection is

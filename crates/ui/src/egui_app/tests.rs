@@ -139,10 +139,12 @@ mod page_layout_windows;
 mod page_layout_1366;
 // #5228: the workspace card frame and the seam check.
 mod page_layout_shell;
-// #5230: the setup page layout checks, split from page_layout.rs.
-mod page_layout_setup;
 // #5354: the 3D view under the cards, and the pointer routing over it.
 mod view_under_cards;
+// UX review 4 Dec (#5229 panel host): the Properties card body scrolls, the Display strip stays.
+mod small_screens;
+// #5230: the setup page layout checks, split from page_layout.rs.
+mod page_layout_setup;
 mod pocket_climb;
 // #4601: Contour Feeds -> Climb milling through the kit checkbox.
 mod contour_climb;
@@ -5502,21 +5504,7 @@ fn a_lathe_over_a_mill_post_offers_the_lathe_post_and_rides_undo() {
 }
 
 
-#[test]
-fn clipboard_keeps_review_notes_after_source_is_deleted() {
-    let mut shell = ShellUi::seeded();
-    let source = model::find_by_name(&shell.state.world, "Contour1").expect("source");
-    let mut meta = model::operation_meta_of(&shell.state.world, &source);
-    meta.needs_review = vec!["Legacy rest settings were dropped".into()];
-    source.entity_view(&shell.state.world).set(meta.clone());
-    shell.state.copy_operation("Contour1");
-    shell.state.history.execute(&shell.state.world,
-        camcraft_app::commands::DeleteOperation::new(&shell.state.world, "Contour1").expect("delete source"));
-    shell.state.paste_operation();
-    shell.state.drain_actions();
-    let copy = model::find_by_name(&shell.state.world, "Contour1 Copy").expect("copy");
-    assert_eq!(model::operation_meta_of(&shell.state.world, &copy).needs_review, meta.needs_review);
-}
+mod clipboard_review_notes;
 
 mod dropdown_icon_rows;
 mod dropdown_theme;

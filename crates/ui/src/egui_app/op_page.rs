@@ -34,8 +34,11 @@ use super::theme::Tokens;
 /// the structural test finds the link by it.
 pub(crate) const REFUSAL_LINK_HINT: &str = "show where the operation was refused in the viewport";
 
-/// Room the action bar (and the line above it) keeps under the scroll.
+/// Room the action bar (and the line above it) keeps under the scroll on
+/// the first frame; then the bar's measured height (`layout::band_reserve`).
 const BAR_RESERVE: f32 = 112.0;
+/// The key of the action bar's measured height.
+const BAND: &str = "op_page";
 
 /// The empty state of the properties pane when nothing is targeted and
 /// nothing is selected (M9.1): the kind comes from the button you
@@ -72,7 +75,7 @@ pub(super) fn operation_page(ui: &mut Ui, state: &mut State, name: &str, pal: &T
     // Everything but the action bar scrolls; the scroll's own viewport is
     // also what bounds the page's width (the dock body may scroll
     // sideways), so the bar takes the same width under it.
-    let max_h = (ui.available_height() - BAR_RESERVE).max(80.0);
+    let max_h = (ui.available_height() - super::layout::band_reserve(ui, BAND, BAR_RESERVE)).max(80.0);
     let out = ScrollArea::vertical().id_salt("op_page_scroll").max_height(max_h).auto_shrink([false, false]).show(ui, |ui| {
         // egui draws the vertical scrollbar over the viewport's right
         // edge. A control flush right in the control column - the box of
@@ -203,7 +206,9 @@ pub(super) fn operation_page(ui: &mut Ui, state: &mut State, name: &str, pal: &T
         }
     });
     ui.set_max_width((out.inner_rect.width() - 12.0).max(120.0));
+    let top = ui.cursor().min.y;
     crate::frame_cost::time("ui/properties.op.actions", || actions(ui, state, &target, live.as_ref(), exists, pal));
+    super::layout::note_band(ui, BAND, ui.min_rect().bottom() - top + ui.spacing().item_spacing.y);
 }
 
 /// The status banner's line and details, from the world (pure; the
