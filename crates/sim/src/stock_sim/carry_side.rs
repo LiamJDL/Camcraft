@@ -336,3 +336,6 @@ impl Body {
 #[cfg(test)]
 #[path = "carry_side_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "carry_side_memory_tests.rs"]
+mod memory_tests;
