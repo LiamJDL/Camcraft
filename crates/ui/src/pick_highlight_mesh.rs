@@ -148,6 +148,20 @@ fn push_screen_polyline_runs(
     }
 }
 
+/// The sharpest corner of a closed screen outline, when it is sharper than a right angle. epaint joins a closed
+/// line's corners with a miter of no length limit, so the outline of a needle-thin picked face threw a spike
+/// hundreds of pixels long from each sharp corner. Such an outline is stroked as an open line that starts and ends
+/// at this corner: epaint cuts an open line's sharp corners off, and the seam sits where it shows least.
+fn sharpest_corner(pts: &[egui::Pos2]) -> Option<usize> {
+    let n = pts.len();
+    let dir = |i: usize| (pts[(i + 1) % n] - pts[i]).normalized();
+    (0..n)
+        .map(|i| (i, dir((i + n - 1) % n).dot(dir(i))))
+        .filter(|(_, cos)| *cos < 0.0)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(i, _)| i)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_batched_mesh(
     painter: &egui::Painter,
@@ -190,10 +204,13 @@ fn build_batched_mesh(
                        mesh: &mut egui::Mesh,
                        stroke: egui::Stroke| {
         for (pts, closed) in &paths {
-            let shape = if *closed {
-                egui::epaint::PathShape::closed_line(pts.clone(), stroke)
-            } else {
-                egui::epaint::PathShape::line(pts.clone(), stroke)
+            let shape = match sharpest_corner(pts).filter(|_| *closed) {
+                Some(at) => {
+                    let open = pts[at..].iter().chain(&pts[..=at]).copied().collect();
+                    egui::epaint::PathShape::line(open, stroke)
+                }
+                None if *closed => egui::epaint::PathShape::closed_line(pts.clone(), stroke),
+                None => egui::epaint::PathShape::line(pts.clone(), stroke),
             };
             tess.tessellate_path(&shape, mesh);
         }
