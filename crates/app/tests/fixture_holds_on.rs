@@ -4,6 +4,10 @@
 //! document that uses none of this reads its fixtures exactly as before.
 //!
 //! Provenance: our own fixtures over our own commands; made-up parts only.
+//!
+//! Gate map: covers app::fixture, app::fixture_carried, app::fixture_struck,
+//! app::rotary_stack, app::posting_index_swing, app::posting_swing_standing,
+//! app::mcp (fixture_tools).
 
 use flecs_ecs::core::EntityViewGet;
 use flecs_ecs::prelude::World;

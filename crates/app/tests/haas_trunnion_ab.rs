@@ -14,6 +14,8 @@
 //! Operator's Manual 96-8000 rev V, M10-M13. The rotation algebra is
 //! plain rigid-body math, written here by hand so the post is checked
 //! against an independent rotation, not against itself.
+//!
+//! Gate map: covers post::post (haas.cps), app::posting.
 
 use camcraft_app::cl::MoveKind;
 use camcraft_app::commands::{AddTool, AlignPartToSetup, CreateOperation, CreateSetup, GenerateOperation, History, ImportModel, SetStock};

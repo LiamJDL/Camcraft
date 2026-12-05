@@ -3,6 +3,9 @@
 //! hold starts the next file, numbered on from the document's number.
 //!
 //! Provenance: our own fixtures over our own commands; made-up parts only.
+//!
+//! Gate map: covers app::posting_mounts, app::posting_setup_change,
+//! app::setup_post_options, app::project (file), app::schema.
 
 use std::collections::BTreeMap;
 

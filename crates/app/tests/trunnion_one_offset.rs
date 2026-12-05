@@ -7,6 +7,9 @@
 //!
 //! Provenance: our own tests over a made-up A B trunnion (round numbers,
 //! no real machine's data) and a made-up block.
+//!
+//! Gate map: covers app::posting, app::posting_mounts, app::posting_preview,
+//! app::posting_wcs_slot.
 
 use std::collections::BTreeMap;
 
