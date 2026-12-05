@@ -77,6 +77,42 @@ fn their_clock_anchors_where_the_tips_meet_and_what_the_post_adds_plays_between(
     assert!(near(s.ours(1.0), 4.0) && near(s.theirs(4.0), 1.0));
 }
 
+/// A run of theirs at one point is one piece. A CAM view's playback goes to where a path starts, and the path's own first
+/// move goes there again; the program writes that point once. Left as two pieces, the second looked ahead for the point's
+/// next visit (a second level that starts where the first did) and took it: the first level then played on the second
+/// level's lines, and the second on whatever follows the operation.
+#[test]
+fn a_run_of_theirs_at_one_point_is_one_piece() {
+    let s = [0.0, 0.0, 50.0];
+    let theirs = [
+        (s, 1.0),                 // the way to where the path starts
+        (s, 1.0),                 // the path's own first move, to the same point
+        ([0.0, 0.0, -1.0], 2.0),  // down
+        ([10.0, 0.0, -1.0], 3.0), // the first level's cut
+        ([10.0, 0.0, 50.0], 4.0), // up
+        (s, 5.0),                 // back to the start
+        ([0.0, 0.0, -2.0], 6.0),  // down
+        ([10.0, 0.0, -2.0], 7.0), // the second level's cut
+        ([10.0, 0.0, 50.0], 8.0), // up
+    ];
+    // Ours: the same moves, the start written once, each taking twice as long.
+    let ours = [
+        (s, 2.0),
+        ([0.0, 0.0, -1.0], 4.0),
+        ([10.0, 0.0, -1.0], 6.0),
+        ([10.0, 0.0, 50.0], 8.0),
+        (s, 10.0),
+        ([0.0, 0.0, -2.0], 12.0),
+        ([10.0, 0.0, -2.0], 14.0),
+        ([10.0, 0.0, 50.0], 16.0),
+    ];
+    let c = Clocks::of(&theirs, &ours, 0.01);
+    assert_eq!(c.anchored, 8, "every point of the program is met, once");
+    assert!(near(c.ours(2.5), 5.0), "half way along the first level's cut, on both clocks: {}", c.ours(2.5));
+    assert!(near(c.ours(6.5), 13.0), "half way along the second level's cut: {}", c.ours(6.5));
+    assert!(near(c.theirs(5.0), 2.5) && near(c.theirs(13.0), 6.5));
+}
+
 /// A link the other clock runs in no time (a CAM view's playback goes from one setup to the next in an instant): its
 /// pieces all end at one of their moments. On the program's clock that moment is where the link STARTS, the end of the
 /// cut before it; an instant later the link is over. Read as the link's end, the machine stood at the next setup's

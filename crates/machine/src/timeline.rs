@@ -155,7 +155,8 @@ pub struct Clocks {
 
 impl Clocks {
     /// `theirs`, `ours`: each piece's end point (in one frame for both) and end time, in order. A piece of theirs
-    /// anchors on the first of ours after the last anchor (within `AHEAD`) whose end is within `tol` of its end.
+    /// anchors on the first of ours after the last anchor (within `AHEAD`) whose end is within `tol` of its end; a run
+    /// of theirs at one point is one piece.
     #[must_use]
     pub fn of(theirs: &[(V, f64)], ours: &[(V, f64)], tol: f64) -> Clocks {
         let cell = |p: V| -> [i64; 3] { p.map(|v| (v / tol.max(1e-9)).floor() as i64) };
@@ -163,9 +164,19 @@ impl Clocks {
         for (k, &(p, _)) in ours.iter().enumerate() {
             grid.entry(cell(p)).or_default().push(k);
         }
+        // A run of theirs at one point (a playback goes to where a path starts, and the path's first move goes there
+        // again) is one piece met at its last, as `line_ends` meets ours. Left apart, the second piece would look ahead
+        // for the point's next visit and take it, and every piece between would lose its own line.
+        let mut runs: Vec<(V, f64)> = Vec::with_capacity(theirs.len());
+        for &(p, t) in theirs {
+            match runs.last_mut() {
+                Some(o) if norm(sub(o.0, p)) <= tol => o.1 = t,
+                _ => runs.push((p, t)),
+            }
+        }
         let mut anchors = vec![(0.0, 0.0)];
         let (mut next, mut anchored) = (0, 0);
-        for &(p, t) in theirs {
+        for &(p, t) in &runs {
             let c = cell(p);
             let mut best: Option<usize> = None;
             for d in 0..27 {
