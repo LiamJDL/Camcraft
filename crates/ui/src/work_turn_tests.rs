@@ -87,3 +87,27 @@ fn turning_lines_moves_their_points_and_keeps_their_colours() {
     // (0, 5, 0) is carried to (0, 0, -5) - the reviewer's pose.
     assert!((lines[1][0].abs() + lines[1][1].abs() + (lines[1][2] + 5.0).abs()) < 1e-4, "{:?}", lines[1]);
 }
+
+#[test]
+fn carried_lines_stand_where_the_other_setup_holds_the_part() {
+    // A quarter turn about X, then 10 up: (1, 2, 3) to (1, -3, 2) to (1, -3, 12).
+    let h = std::f64::consts::FRAC_1_SQRT_2;
+    let carry = camcraft_app::schema::Location { pos: Point3::new(0.0, 0.0, 10.0), rot: [h, 0.0, 0.0, h] };
+    let mut lines = vec![[1.0_f32, 2.0, 3.0, 0.1, 0.2, 0.3]];
+    super::carry_lines(&mut lines, &carry);
+    for (got, want) in lines[0][..3].iter().zip([1.0_f32, -3.0, 12.0]) {
+        assert!((got - want).abs() < 1e-5, "{:?}", lines[0]);
+    }
+    assert_eq!(lines[0][3..], [0.1_f32, 0.2, 0.3], "the colour rides along untouched");
+}
+
+#[test]
+fn a_carry_has_a_key_of_its_own() {
+    let at = |z: f64| camcraft_app::schema::Location { pos: Point3::new(0.0, 0.0, z), rot: [0.0, 0.0, 0.0, 1.0] };
+    let plain = super::NO_TURN;
+    assert_ne!(super::carried_bits(plain, &at(10.0)), plain, "carried lines are not the lines as cached");
+    assert_ne!(super::carried_bits(plain, &at(10.0)), super::carried_bits(plain, &at(11.0)), "two carries, two keys");
+    let mut turn = plain;
+    (turn[0], turn[7]) = (1, 0.5_f64.to_bits());
+    assert_ne!(super::carried_bits(turn, &at(10.0)), super::carried_bits(plain, &at(10.0)), "the turn stays in the key");
+}

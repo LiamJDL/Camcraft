@@ -125,3 +125,30 @@ fn the_scene_stands_the_job_files_hardware_on_the_machine() {
     assert_eq!(fixtures, ["the plate", "a bolt"], "the job's fitted hardware stands in the scene");
     assert!(scene.notes.iter().any(|n| n.contains("a clamp left off") && n.contains("not fitted")), "{:?}", scene.notes);
 }
+
+/// What stands where one setup holds the part is carried to where another holds it: a point of the part, seen in a
+/// turned setup, lands where the as-modelled setup has it, and the other way round.
+#[test]
+fn a_turned_setups_point_is_carried_to_where_another_setup_holds_the_part() {
+    use camcraft_app::commands::{AlignPartToSetup, CreateSetup, ImportModel};
+    use camcraft_app::geometry::{Mesh, Point3, cube, transform_point};
+    use camcraft_app::setup_align;
+    let world = new_world();
+    let mut h = History::default();
+    let block = cube(Point3::new(-5.0, -5.0, 0.0), Point3::new(5.0, 5.0, 10.0)).facets.to_vec();
+    h.execute(&world, ImportModel::from_mesh("part", Mesh::from_facets(block)));
+    h.execute(&world, CreateSetup::new(&world, Some("Flat"), None).expect("Flat"));
+    h.execute(&world, CreateSetup::new(&world, Some("Turned"), None).expect("Turned"));
+    h.execute(&world, AlignPartToSetup::angles(&world, "Turned", [90.0, 0.0, 0.0]).expect("the turn"));
+    assert!(setup_align::carry(&world, Some("Flat"), Some("Flat")).is_none(), "one setup holds the part one way");
+    let turned = setup_align::stored(&world, "Turned").expect("the stored turn");
+    let p = Point3::new(3.0, 4.0, 5.0);
+    let seen = transform_point(p, turned.pos, turned.rot);
+    assert!((seen.x - p.x).abs() + (seen.y - p.y).abs() + (seen.z - p.z).abs() > 1.0, "the turned setup moves the point: {seen:?}");
+    let c = setup_align::carry(&world, Some("Turned"), Some("Flat")).expect("the two setups hold the part differently");
+    let back = transform_point(seen, c.pos, c.rot);
+    assert!((back.x - p.x).abs() < 1e-9 && (back.y - p.y).abs() < 1e-9 && (back.z - p.z).abs() < 1e-9, "{back:?}");
+    let there = setup_align::carry(&world, Some("Flat"), Some("Turned")).expect("and the other way");
+    let again = transform_point(p, there.pos, there.rot);
+    assert!((again.x - seen.x).abs() < 1e-9 && (again.y - seen.y).abs() < 1e-9 && (again.z - seen.z).abs() < 1e-9, "{again:?}");
+}

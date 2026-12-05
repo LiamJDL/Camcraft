@@ -94,6 +94,40 @@ pub(crate) fn turn_lines(lines: &mut [[f32; 6]], view: Option<&TurnView>) {
     }
 }
 
+/// A path cut in another setup than the one the machine in Simulate holds
+/// the work as, carried to where the part stands on the machine
+/// (`setup_align::carry`): its lines are in its own setup's frame, and the
+/// machine's turn starts from the frame of the setup it holds. `None`
+/// without the machine, and for a path of the held setup.
+#[must_use]
+pub(crate) fn carry(state: &State, op: &flecs_ecs::prelude::Entity) -> Option<camcraft_app::schema::Location> {
+    let held = crate::machine_sim::setup(state)?;
+    let own = camcraft_app::model::operation_of(&state.world, op)?.setup;
+    camcraft_app::setup_align::carry(&state.world, own.as_deref(), held)
+}
+
+/// The key of lines carried and then turned: the turn's bits (or
+/// [`NO_TURN`]) with the carry folded into the tag.
+#[must_use]
+pub(crate) fn carried_bits(mut bits: [u64; 8], carry: &camcraft_app::schema::Location) -> [u64; 8] {
+    let mut h = 0xcbf2_9ce4_8422_2325_u64;
+    for v in [carry.pos.x, carry.pos.y, carry.pos.z, carry.rot[0], carry.rot[1], carry.rot[2], carry.rot[3]] {
+        h = (h ^ v.to_bits()).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    bits[0] = bits[0].wrapping_add(2).wrapping_add(h << 2);
+    bits
+}
+
+/// The work-side overlay lines carried in place (two `[x, y, z, r, g, b]`
+/// vertices per line; the colours ride along untouched).
+pub(crate) fn carry_lines(lines: &mut [[f32; 6]], carry: &camcraft_app::schema::Location) {
+    use camcraft_app::geometry::{Point3, transform_point};
+    for l in lines {
+        let p = transform_point(Point3::new(f64::from(l[0]), f64::from(l[1]), f64::from(l[2])), carry.pos, carry.rot);
+        [l[0], l[1], l[2]] = [crate::interact::ftoz(p.x), crate::interact::ftoz(p.y), crate::interact::ftoz(p.z)];
+    }
+}
+
 #[cfg(test)]
 #[path = "work_turn_tests.rs"]
 mod tests;

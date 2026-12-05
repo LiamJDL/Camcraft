@@ -146,6 +146,16 @@ pub fn inverse(a: Location) -> Location {
     Location { pos: Point3::new(-p.x, -p.y, -p.z), rot }
 }
 
+/// What stands where setup `from` holds the part, carried to where setup
+/// `to` holds it: back through `from`'s alignment to the part, and out
+/// through `to`'s. `None` when both hold it the same way.
+#[must_use]
+pub fn carry(world: &World, from: Option<&str>, to: Option<&str>) -> Option<Location> {
+    let c = compose(alignment(world, to).unwrap_or_default(), inverse(alignment(world, from).unwrap_or_default()));
+    let still = is_identity_rot(c.rot) && c.pos.x.abs() < 1e-9 && c.pos.y.abs() < 1e-9 && c.pos.z.abs() < 1e-9;
+    (!still).then_some(c)
+}
+
 /// An entity's pose in a setup's frame: a part reads the setup's
 /// alignment composed onto its document `Location`; everything else -
 /// and every part of an unaligned setup - reads `transform_of` as is.

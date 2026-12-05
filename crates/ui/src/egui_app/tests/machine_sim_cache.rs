@@ -36,7 +36,11 @@ fn shallow(state: &mut State) {
 
 /// The seed with Simulate up and the toy machine shown, its check finished; `prep` changes the document first.
 fn playing(toy: &Toy, prep: impl FnOnce(&mut State)) -> (State, Arc<camcraft_app::sim::Script>, Arc<MachinePlay>) {
-    let job = job_file(toy);
+    playing_on(toy, job_file(toy), prep)
+}
+
+/// [`playing`] on a job file of the caller's.
+fn playing_on(toy: &Toy, job: std::path::PathBuf, prep: impl FnOnce(&mut State)) -> (State, Arc<camcraft_app::sim::Script>, Arc<MachinePlay>) {
     let mut state = ShellUi::seeded().state;
     shallow(&mut state);
     prep(&mut state);
@@ -235,4 +239,20 @@ fn the_machine_node_opens_the_projects_machine_in_simulate() {
         assert!(started.elapsed().as_secs() < 120, "the check did not finish");
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
+}
+
+/// The job file's own hardware (a plate, its pins and bolts) is no document model: the machine draws it.
+#[test]
+fn the_job_files_own_hardware_is_drawn_with_the_machine() {
+    let toy = Toy::new("ui-machine-sim-hardware").expect("the toy machine");
+    let (bare, _, _) = playing(&toy, |_| {});
+    let job = toy.0.join("job-plate.json");
+    let text = r#"{ "G54": { "X": 100, "Y": 50, "Z": -300 }, "G59": { "X": 0, "Y": 0, "Z": 0 },
+        "trunnion": { "wcs": "G59" }, "tool_offsets": { "1": 80 },
+        "fixture_hardware": [ { "name": "a plate", "wcs": "G54", "on_platter": false, "seat_work_z_mm": -60.0, "head_k_mm": 10.0,
+            "boxes": [ { "x": [-80.0, 80.0], "y": [-60.0, 60.0] } ] } ] }"#;
+    std::fs::write(&job, text).expect("job file");
+    let (plated, _, play) = playing_on(&toy, job, |_| {});
+    assert!(play.scene.bodies.iter().any(|b| b.name == "a plate"), "the plate stands in the scene");
+    assert_eq!(verts(&plated).len(), verts(&bare).len() + 1, "the plate the job file states is drawn with the machine");
 }

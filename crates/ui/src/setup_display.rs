@@ -53,9 +53,14 @@ impl State {
         self.undisplayed_setups().iter().any(|s| setup::wcs_entity_name(&self.world, Some(s)) == name)
     }
 
-    /// Does this fixture stay undrawn (and unpickable) because its setup is?
+    /// Does this fixture stay undrawn (and unpickable) because its setup is? The machine in Simulate holds the work
+    /// as its own setup does: what that setup bolts down is drawn with it, whichever setup is active.
     #[must_use]
     pub(crate) fn fixture_hidden_by_setup(&self, name: &str) -> bool {
-        self.undisplayed_setups().iter().any(|s| fixture::tagged(&self.world, Some(s)).iter().any(|(n, _)| n == name))
+        let held = crate::machine_sim::setup(self).flatten();
+        self.undisplayed_setups()
+            .iter()
+            .filter(|s| Some(s.as_str()) != held)
+            .any(|s| fixture::tagged(&self.world, Some(s)).iter().any(|(n, _)| n == name))
     }
 }

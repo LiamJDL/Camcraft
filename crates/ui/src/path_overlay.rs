@@ -287,7 +287,8 @@ pub fn toolpath_overlay(state: &State) -> PathOverlay {
             continue;
         };
         // The lines, arrows and marks ride one work turn: one entry.
-        let verts = turned(state, &built.verts, view.as_ref());
+        let carry = crate::work_turn::carry(state, &entity);
+        let verts = turned(state, &built.verts, carry.as_ref(), view.as_ref());
         drawn.push(entity);
         // #261: warned moves wear the gouge colour (crate::path_lines).
         if !draw_path(&mut out, &built, &verts) || !built.whole {
@@ -347,26 +348,36 @@ fn draw_path(out: &mut PathOverlay, built: &Built, verts: &Arc<Vec<[f32; 6]>>) -
 
 /// One path's lines under the playhead's work turn, cached under the
 /// unturned cache line's own identity (#4266). No turn (no playhead
-/// turn) is the cached lines themselves.
+/// turn) is the cached lines themselves. `carry` first takes a path cut
+/// in another setup to where the machine in Simulate holds the part
+/// (`work_turn::carry`); its bits are part of the key.
 fn turned(
     state: &State,
     lines: &std::sync::Arc<Vec<[f32; 6]>>,
+    carry: Option<&camcraft_app::schema::Location>,
     view: Option<&crate::work_turn::TurnView>,
 ) -> std::sync::Arc<Vec<[f32; 6]>> {
-    let Some(v) = view else { return std::sync::Arc::clone(lines) };
+    if carry.is_none() && view.is_none() {
+        return std::sync::Arc::clone(lines);
+    }
     let probe = crate::frame_cache::probe6(
         lines.first().copied().unwrap_or_default(),
         lines.last().copied().unwrap_or_default(),
     );
-    let view = *v;
+    let bits = view.map_or(crate::work_turn::NO_TURN, |v| v.bits);
+    let bits = carry.map_or(bits, |c| crate::work_turn::carried_bits(bits, c));
+    let (carry, view) = (carry.copied(), view.copied());
     state.frame_cache.turned_lines.turned(
         std::sync::Arc::as_ptr(lines) as u64,
         lines.len(),
-        view.bits,
+        bits,
         probe,
         || {
             let mut out = lines.as_ref().clone();
-            crate::work_turn::turn_lines(&mut out, Some(&view));
+            if let Some(c) = &carry {
+                crate::work_turn::carry_lines(&mut out, c);
+            }
+            crate::work_turn::turn_lines(&mut out, view.as_ref());
             out
         },
     )

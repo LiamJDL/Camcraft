@@ -218,7 +218,11 @@ impl MachinePlay {
             }
         }
         // The changer's arm only while it stands swung down; the tool, fixtures, stock and part are the document's.
-        let drawn = |b: &camcraft_machine::scene::Body| b.role == Role::Machine && b.side != Side::Enclosure && (!b.change || (g.kind == Kind::Change && g.trip.is_none()));
+        // The job file's own hardware is no document model (the one work body stated as solids): it is drawn here.
+        let drawn = |b: &camcraft_machine::scene::Body| {
+            (b.role == Role::Machine && b.side != Side::Enclosure && (!b.change || (g.kind == Kind::Change && g.trip.is_none())))
+                || (b.role == Role::Fixture && b.side == Side::Work && !b.solids.is_empty())
+        };
         let bodies = self
             .scene
             .bodies
