@@ -40,7 +40,7 @@
 //! finite number, every conviction stands. A column no facet stands over
 //! holds no material: the solids bound everything the op can meet.
 
-use super::kerf_reach::{buried, kerf_bands};
+use super::kerf_reach::{arc_heights, buried, kerf_bands};
 use super::reach_points::{reach_points, reach_step};
 use super::rest::Rest;
 use super::stock_top_shell::closed_shell;
@@ -98,8 +98,9 @@ pub fn acquit_kerf_by_stock_top(
         if buried(m, cx, &kerf, (chord_tol, kerf_step), &capped, &in_stock, &|_, _, t| t) {
             return true; // the solids bear it out
         }
-        // The word may be law (c)'s too: its bands end above the solids, or it stands.
-        !reach_points(m, chord_tol, wide_step).iter().all(|&(p, z)| {
+        // The word may be law (c)'s too: its bands end above the solids, or it stands. Law
+        // (c) reads an arc at its end's Z; a helix is asked at its own heights as well.
+        !reach_points(m, chord_tol, wide_step).into_iter().chain(arc_heights(m, chord_tol)).all(|(p, z)| {
             wide.iter().all(|&(above, band_r, _)| {
                 top_under(solids, p, p, band_r + grow).is_none_or(|top| z + above >= top + e - z_tol)
             })

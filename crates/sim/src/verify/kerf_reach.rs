@@ -28,7 +28,12 @@
 //! cut. A leaning move is read about its tip as well, the band's bottom
 //! at its rim's lowest point (#1303's R·sin θ), so the reading carries on
 //! across the upright tolerance with no step (#938); law (c) judges the
-//! leaning band against the walls in full. One `ShankHit` per move, and
+//! leaning band against the walls in full. An arc is read along its own
+//! chords, each point at its own Z on the arc: a helix is not level, and
+//! read at its end's Z a rising one hid the stock its shank ran in at its
+//! low start. The flutes' reach is taken from where the tip came within
+//! a radius of the column for the stay it is in: a column the arc left
+//! and came back to is read from its return. One `ShankHit` per move, and
 //! none on a move law (c) or (c3) already named. Part material inside
 //! the cutter's own disc is the gouge laws' to name first, so the word is
 //! stock.
@@ -39,6 +44,7 @@ use super::types::{Mode, VerifyContext, Warning};
 use super::upright::is_upright;
 use crate::cl::{Move, MoveKind, Toolpath};
 use crate::geo2d::Point2;
+use crate::geometry::Point3;
 
 /// Rim points of each of the two rings a band's disc is read on.
 const RIM: usize = 8;
@@ -134,20 +140,57 @@ pub(super) fn buried(
     // #904's slack: a column at the cutter's own radius is the wall the
     // flutes passed, never the band's.
     let tol = cx.tightened(cx.gouge_tol);
-    reach_points(m, chord_tol, step).into_iter().any(|(p, z)| {
+    // An arc is read along its own chords (module doc); point k ends chord k - 1.
+    let chords = m.arc.map(|_| m.segments3(chord_tol));
+    let pts = chords.as_deref().map_or_else(|| reach_points(m, chord_tol, step), arc_points);
+    pts.into_iter().enumerate().any(|(k, (p, z))| {
+        let entry = |q: Point2| match chords.as_deref() {
+            Some(c) => arc_entry_z(&c[..k.min(c.len())], q, r, z),
+            None => entry_z(m.from, m.to, q, r, z),
+        };
         bands.iter().any(|&(above, band_r, _)| {
             let h0 = z + above * az - band_r * sine;
-            // Law (c)'s Z-window skip: no column stands above the stock top.
+            // Law (c)'s Z-window skip: no column stands above the stock top. A column that
+            // ends under the band is not asked where it was first met.
             h0 < cx.stock_top_z
                 && disc(p, band_r.min(r - tol)).any(|q| {
-                    let over = (entry_z(m, q, r, z) + flute).max(h0) + tol;
                     in_stock(q) && {
                         let t = top(q);
-                        t > over && exact(q, over, t) > over
+                        t > h0 + tol && {
+                            let over = (entry(q) + flute).max(h0) + tol;
+                            t > over && exact(q, over, t) > over
+                        }
                     }
                 })
         })
     })
+}
+
+/// An arc's points: its start, then each chord's end, each with the
+/// tip's own Z there (`Move::segments3`: Z rides the sweep).
+fn arc_points(chords: &[(Point3, Point3)]) -> Vec<(Point2, f64)> {
+    let at = |p: Point3| (Point2::new(p.x, p.y), p.z);
+    chords.first().map(|&(a, _)| at(a)).into_iter().chain(chords.iter().map(|&(_, b)| at(b))).collect()
+}
+
+/// The points of an arc at their own heights, for a reading that must
+/// hold on a helix as well; none for a straight move.
+pub(super) fn arc_heights(m: &Move, chord_tol: f64) -> Vec<(Point2, f64)> {
+    m.arc.map_or_else(Vec::new, |_| arc_points(&m.segments3(chord_tol)))
+}
+
+/// The tip's Z where q came within `r` of the tip for the stay it is in
+/// at the end of an arc's `chords` so far, the read point (`z`, when
+/// there is no chord yet): back along the chords while q stays within
+/// reach, to the chord that brought it in - or to the arc's start. What
+/// the flutes cut on an earlier stay is not counted: the tool may have
+/// gone down more than their length in between.
+fn arc_entry_z(chords: &[(Point3, Point3)], q: Point2, r: f64, z: f64) -> f64 {
+    let within = |p: Point3| (p.x - q.x).powi(2) + (p.y - q.y).powi(2) <= r * r;
+    match chords.iter().rposition(|&(a, _)| !within(a)) {
+        Some(j) => entry_z(chords[j].0, chords[j].1, q, r, chords[j].1.z),
+        None => chords.first().map_or(z, |&(a, _)| a.z),
+    }
 }
 
 /// A straight move with no travel in XY (within `tol`, the margin for
@@ -167,25 +210,22 @@ fn disc(c: Point2, d: f64) -> impl Iterator<Item = Point2> {
     }))
 }
 
-/// The tip's Z where q first came within `r` of the tip on a straight
-/// move: its start when q stood within reach there, else the first
-/// crossing of the reach circle, never past the sampled point's `z`. An
-/// arc reads at its end's Z, as law (c) reads its points.
-fn entry_z(m: &Move, q: Point2, r: f64, z: f64) -> f64 {
-    if m.arc.is_some() {
-        return z;
-    }
-    let (dx, dy) = (m.to.x - m.from.x, m.to.y - m.from.y);
-    let (wx, wy) = (m.from.x - q.x, m.from.y - q.y);
+/// The tip's Z where q first came within `r` of the tip on the straight
+/// run `from` to `to` - a straight move, or one chord of an arc: its
+/// start when q stood within reach there, else the first crossing of
+/// the reach circle, never past the sampled point's `z`.
+fn entry_z(from: Point3, to: Point3, q: Point2, r: f64, z: f64) -> f64 {
+    let (dx, dy) = (to.x - from.x, to.y - from.y);
+    let (wx, wy) = (from.x - q.x, from.y - q.y);
     let c = wx * wx + wy * wy - r * r;
     if c <= 0.0 {
-        return m.from.z;
+        return from.z;
     }
     let (a, b) = (dx * dx + dy * dy, wx * dx + wy * dy);
     let disc = b * b - a * c;
     if !(a > 0.0 && disc >= 0.0) {
         return z;
     }
-    let ze = m.from.z + ((-b - disc.sqrt()) / a).clamp(0.0, 1.0) * (m.to.z - m.from.z);
-    if (ze - m.from.z).abs() <= (z - m.from.z).abs() { ze } else { z }
+    let ze = from.z + ((-b - disc.sqrt()) / a).clamp(0.0, 1.0) * (to.z - from.z);
+    if (ze - from.z).abs() <= (z - from.z).abs() { ze } else { z }
 }

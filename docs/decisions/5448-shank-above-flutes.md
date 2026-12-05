@@ -28,6 +28,14 @@
   it would be the stock's highest point over a hole whose own stock is
   lower (a spot drill on a floor under higher walls, or in a pocket an
   earlier operation cut), and no re-read looks at a cycle's first move.
+- An arc is read along its own chords, each point at its own Z on the arc
+  (`Move::segments3`). A helix is not level: read at its end's Z, as law
+  (c) reads an arc's points, a rising helix out of a deep hole showed the
+  band above the stock while its low start ran in stock. The flutes' reach
+  is taken from where the tip came within the cutter's radius of q for the
+  stay it is in. A column the arc left and came back to is read from its
+  return, because the tool may have gone down more than the flute length
+  in between. A level arc reads as before.
 - A band whose bottom is at or above the raw stock top is skipped, as in
   law (c).
 - The prior acquittal (#5381) runs the same law again, with the stock top
@@ -46,7 +54,8 @@
   removes only this law's own word: a move the law does not name on its
   own rest, a hit on the part and a leaning move keep their verdict, and
   every band wider than the cutter must end above the solids too, because
-  the one `ShankHit` of a move may be law (c)'s.
+  the one `ShankHit` of a move may be law (c)'s. On an arc those bands are
+  asked at law (c)'s reading and at the arc's own heights.
 
 **Why**
 
@@ -68,6 +77,14 @@
 - Make #3525's note hold the post. It fires on depth alone, including
   levels the flutes reach, where nothing rubs.
 - Put the law in (c3) `turn_cells`. Upright cells are law (c)'s.
+- On an arc, the flutes' reach from each point's own height, with no first
+  contact. It never reads too little. But an arc that goes down while its
+  columns stay under the cutter, close to a plunge, would be named where
+  nothing rubs: the reading the plunge rule was made to stop.
+- On an arc, the first contact on the whole arc. A column beside both ends
+  of a half-turn is under the cutter at the start, is left, and is met
+  again lower down. Read from the start it stood clear, where the same arc
+  written as straight chords is named.
 
 **Cost to change later**
 

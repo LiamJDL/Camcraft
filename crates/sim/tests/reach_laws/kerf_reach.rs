@@ -34,7 +34,7 @@ use camcraft_sim::stock_sim::{Columns, Dexel};
 use camcraft_sim::verify::{Mode, ToolGeom, VerifyContext, Warning, acquit_kerf_by_stock_top, verify, verify_bodies_with_prior_exact};
 
 /// The block's top.
-const TOP: f64 = 40.0;
+pub(super) const TOP: f64 = 40.0;
 
 /// The block's bounds (x0, y0, x1, y1).
 const BLOCK: [f64; 4] = [-40.0, -30.0, 40.0, 30.0];
@@ -54,14 +54,14 @@ fn reg(loops: Vec<Loop>) -> Region {
     }
 }
 
-fn mv(kind: MoveKind, a: (f64, f64, f64), b: (f64, f64, f64)) -> Move {
+pub(super) fn mv(kind: MoveKind, a: (f64, f64, f64), b: (f64, f64, f64)) -> Move {
     let feed = (kind != MoveKind::Rapid).then_some(500.0);
     Move::new(kind, Point3::new(a.0, a.1, a.2), Point3::new(b.0, b.1, b.2), feed)
 }
 
 /// A D10 end mill with `flute` mm of flute, a shank of radius `shank_r`
 /// 35 long and a D40 holder.
-fn mill(flute: f64, shank_r: f64) -> ToolGeom {
+pub(super) fn mill(flute: f64, shank_r: f64) -> ToolGeom {
     ToolGeom { radius: 5.0, nose_radius: 0.0, flute_len: flute, shank_radius: shank_r, shank_len: 35.0, holder_radius: 20.0, holder_len: 40.0 }
 }
 
@@ -95,7 +95,7 @@ fn path(moves: Vec<Move>) -> Toolpath {
 /// whole block.
 /// `prior`: the program ahead's grid, its top and its bounds (x0, y0, x1, y1).
 /// `exact`: the program ahead read again where the grid convicts.
-fn judge_with(
+pub(super) fn judge_with(
     moves: &[Move],
     tool: &ToolGeom,
     mode: Mode,
@@ -131,7 +131,7 @@ fn judge(moves: &[Move], tool: &ToolGeom) -> Vec<Warning> {
 }
 
 /// The moves the shank law named on stock, in order.
-fn shank_hits(w: &[Warning]) -> Vec<usize> {
+pub(super) fn shank_hits(w: &[Warning]) -> Vec<usize> {
     w.iter()
         .filter_map(|w| match *w {
             Warning::ShankHit { at, part } => {
@@ -256,7 +256,7 @@ fn a_grid_that_still_convicts_is_read_again_exactly() {
 
 /// A D10 cutter with `flute` mm of flute, a D10 shank `shank` long and a
 /// D50 holder over it.
-fn short(flute: f64, shank: f64) -> ToolGeom {
+pub(super) fn short(flute: f64, shank: f64) -> ToolGeom {
     ToolGeom { radius: 5.0, nose_radius: 0.0, flute_len: flute, shank_radius: 5.0, shank_len: shank, holder_radius: 25.0, holder_len: 40.0 }
 }
 
@@ -272,7 +272,7 @@ fn flip(t: &Triangle) -> Triangle {
 /// The made-up part as one closed, outward shell: a 100 x 60 block, Z -4
 /// to 16, with a 60 x 30 recess from its top down to Z 8. `floor` false
 /// leaves the recess's two floor facets out: an open shell.
-fn tray(floor: bool) -> Vec<Triangle> {
+pub(super) fn tray(floor: bool) -> Vec<Triangle> {
     let outer = cube(Point3::new(-50.0, -30.0, -4.0), Point3::new(50.0, 30.0, 16.0)).facets;
     let recess = cube(Point3::new(-30.0, -15.0, 8.0), Point3::new(30.0, 15.0, 16.0)).facets;
     let mut f: Vec<Triangle> = outer.iter().take(2).cloned().collect(); // bottom
@@ -292,15 +292,25 @@ fn tray(floor: bool) -> Vec<Triangle> {
 }
 
 /// The setup's stock: the block's outline, Z -4 up to `top`.
-fn slab(top: f64) -> Vec<Triangle> {
+pub(super) fn slab(top: f64) -> Vec<Triangle> {
     cube(Point3::new(-50.0, -30.0, -4.0), Point3::new(50.0, 30.0, top)).facets.to_vec()
 }
 
 /// A level pass at Z 7, 1 mm into the recess floor, along Y from -5 to 5
-/// at X `x` (move 2, after a rapid and a plunge), with the stock's
-/// highest point at the walls' top (Z 16) on a model `excess` coarser
-/// than promised: `f` gets the path and its context.
+/// at X `x` (move 2, after a rapid and a plunge).
 fn with_pass<T>(x: f64, tool: &ToolGeom, excess: f64, f: impl FnOnce(&Toolpath, &VerifyContext) -> T) -> T {
+    let moves = vec![
+        mv(MoveKind::Rapid, (x, -5.0, 45.0), (x, -5.0, 10.0)),
+        mv(MoveKind::Plunge, (x, -5.0, 10.0), (x, -5.0, 7.0)),
+        mv(MoveKind::Feed, (x, -5.0, 7.0), (x, 5.0, 7.0)),
+    ];
+    over_the_tray(moves, tool, excess, f)
+}
+
+/// `moves` over the tray's block, with the stock's highest point at the
+/// walls' top (Z 16) on a model `excess` coarser than promised: `f` gets
+/// the path and its context.
+pub(super) fn over_the_tray<T>(moves: Vec<Move>, tool: &ToolGeom, excess: f64, f: impl FnOnce(&Toolpath, &VerifyContext) -> T) -> T {
     let block = reg(vec![sq(-50.0, -30.0, 50.0, 30.0)]);
     let cx = VerifyContext {
         region: &block,
@@ -314,12 +324,7 @@ fn with_pass<T>(x: f64, tool: &ToolGeom, excess: f64, f: impl FnOnce(&Toolpath, 
         model_excess: excess,
         ..Default::default()
     };
-    let p = path(vec![
-        mv(MoveKind::Rapid, (x, -5.0, 45.0), (x, -5.0, 10.0)),
-        mv(MoveKind::Plunge, (x, -5.0, 10.0), (x, -5.0, 7.0)),
-        mv(MoveKind::Feed, (x, -5.0, 7.0), (x, 5.0, 7.0)),
-    ]);
-    f(&p, &cx)
+    f(&path(moves), &cx)
 }
 
 /// The shank's hits on that pass as the laws give them, and after the
