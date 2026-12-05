@@ -256,3 +256,27 @@ fn the_job_files_own_hardware_is_drawn_with_the_machine() {
     assert!(play.scene.bodies.iter().any(|b| b.name == "a plate"), "the plate stands in the scene");
     assert_eq!(verts(&plated).len(), verts(&bare).len() + 1, "the plate the job file states is drawn with the machine");
 }
+
+/// The machine holds the work as the program's first setup does: what that setup bolts down is drawn with the machine
+/// while another setup is the active one, and follows its own setup's eye again once the machine is not drawn.
+#[test]
+fn the_held_setups_fixtures_are_drawn_while_another_setup_is_active() {
+    let toy = Toy::new("ui-machine-sim-held").expect("the toy machine");
+    let cube = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/models/cube.stl");
+    let (mut state, _, play) = playing(&toy, |state| {
+        let mut run = |k: CommandKind| {
+            state.pending.push_back(k);
+            state.settle();
+        };
+        run(CommandKind::CreateSetup { name: None, datum_from: None });
+        run(CommandKind::GenerateOperation("Contour1".into()));
+        run(CommandKind::ImportFile(cube));
+        run(CommandKind::TagFixture { name: "cube".into(), setup: Some("Setup1".into()) });
+        run(CommandKind::CreateSetup { name: None, datum_from: None });
+    });
+    assert_eq!(play.setup, "Setup1", "the machine holds the work as the program's first setup");
+    assert_eq!(camcraft_app::setup::active(&state.world).as_deref(), Some("Setup2"), "another setup is the active one");
+    assert!(!state.fixture_hidden_by_setup("cube"), "the held setup's fixture is drawn with the machine");
+    state.machine_sim.shown = false;
+    assert!(state.fixture_hidden_by_setup("cube"), "with no machine drawn it follows its setup's eye");
+}
