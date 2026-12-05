@@ -282,6 +282,25 @@ fn a_prior_that_cannot_be_read_under_the_ramp_leaves_it_standing() {
 }
 
 #[test]
+fn a_prior_read_under_only_part_of_the_ramp_leaves_it_standing() {
+    // A grid that ends at X 10, the middle of the ramp, faced deep to
+    // Z -20: the stations it holds read no bite, but the ramp's far half
+    // stands in stock the prior cannot read. An unread station is the
+    // raw stock (fail closed), so the conviction stands as found.
+    let mut half = match Dexel::block(-40.0, -40.0, 10.0, 40.0, 0.0, 0.25) {
+        Ok(d) => d,
+        Err(e) => panic!("block: {e:?}"),
+    };
+    for k in 0..half.nx * half.ny {
+        half.lower(k, -20.0);
+    }
+    let w = judge_on(vec![ramp()], &mill(0.0), &block(), Mode::Area, Some(5.0), Some(&half));
+    let found = ramps(&judge(vec![ramp()], Some(5.0)));
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(ramps(&w), found, "as found: {w:?}");
+}
+
+#[test]
 fn a_ramp_from_past_the_stock_s_edge_into_faced_stock_is_acquitted() {
     // It starts 5 past the edge at X 40, over air, and goes down into
     // stock an earlier operation faced to Z -6 right across: the part
