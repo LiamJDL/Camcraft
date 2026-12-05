@@ -77,6 +77,25 @@ fn their_clock_anchors_where_the_tips_meet_and_what_the_post_adds_plays_between(
     assert!(near(s.ours(1.0), 4.0) && near(s.theirs(4.0), 1.0));
 }
 
+/// A link the other clock runs in no time (a CAM view's playback goes from one setup to the next in an instant): its
+/// pieces all end at one of their moments. On the program's clock that moment is where the link STARTS, the end of the
+/// cut before it; an instant later the link is over. Read as the link's end, the machine stood at the next setup's
+/// approach while the playback still showed the cut's last point.
+#[test]
+fn a_link_the_other_clock_runs_in_no_time_starts_at_its_first_anchor() {
+    // Theirs: a cut to (10, 0, 0) by 1.0, a lift, a way over and a way down in no time, then a cut on to (30, 0, 0).
+    let theirs =
+        [([10.0, 0.0, 0.0], 1.0), ([10.0, 0.0, 50.0], 1.0), ([20.0, 0.0, 50.0], 1.0), ([20.0, 0.0, 0.0], 1.0), ([30.0, 0.0, 0.0], 2.0)];
+    // Ours: the same points, the link taking 8 (a tool change and an index inside it).
+    let ours =
+        [([10.0, 0.0, 0.0], 1.0), ([10.0, 0.0, 50.0], 2.0), ([20.0, 0.0, 50.0], 8.0), ([20.0, 0.0, 0.0], 9.0), ([30.0, 0.0, 0.0], 10.0)];
+    let s = Clocks::of(&theirs, &ours, 0.01);
+    assert_eq!(s.anchored, 5);
+    assert!(near(s.ours(1.0), 1.0), "at the cut's end the program stands at the cut's end, not at the link's: {}", s.ours(1.0));
+    assert!(near(s.ours(0.5), 0.5) && near(s.ours(1.5), 9.5), "{} {}", s.ours(0.5), s.ours(1.5));
+    assert!(near(s.theirs(5.0), 1.0) && near(s.theirs(9.0), 1.0), "the whole link is their one moment");
+}
+
 #[test]
 fn the_tip_in_the_work_frame_lands_on_the_programmed_point_wherever_the_table_is() {
     let toy = Toy::new("timeline").unwrap();

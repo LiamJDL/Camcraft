@@ -206,9 +206,17 @@ impl Clocks {
     }
 }
 
-/// Along rising `(a, b)` pairs, `b` at `x` (or `a`, `back`), in proportion between the two pairs around it.
+/// Along rising `(a, b)` pairs, `b` at `x` (or `a`, `back`), in proportion between the two pairs around it; at an `x`
+/// that pairs share, the first of them.
 fn between(pairs: &[(f64, f64)], x: f64, back: bool) -> f64 {
     let key = |p: &(f64, f64)| if back { (p.1, p.0) } else { *p };
+    // Several anchors can share one moment (a link the other clock runs in no time: a setup change in a CAM view's
+    // playback). That moment is the first of them, where the link starts; the instant after it, the link is over.
+    let first = pairs.partition_point(|p| key(p).0 < x);
+    // (`first` is the first pair at or after `x`, so at or before it too is at it.)
+    if let Some((_, y)) = pairs.get(first).map(key).filter(|p| p.0 <= x) {
+        return y;
+    }
     let i = pairs.partition_point(|p| key(p).0 <= x);
     match (i.checked_sub(1).map(|k| key(&pairs[k])), pairs.get(i).map(key)) {
         (Some((x0, y0)), Some((x1, y1))) if x1 > x0 => y0 + (y1 - y0) * (x - x0) / (x1 - x0),
