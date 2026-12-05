@@ -147,12 +147,19 @@ fn m2_gate_probe_measures_the_window() {
     let f0 = sc.at(0.0);
     let first_feed_op = sc.segs.iter().find(|g| g.feed.is_some()).and_then(|g| sc.ops.get(g.op)).cloned().unwrap_or_default();
     let _ = writeln!(js, "\"start\": {{\"op\": {}, \"first_feed_op\": {}, \"nc_line\": {}}},", js_s(f0.op.and_then(|i| sc.ops.get(i)).map_or("", String::as_str)), js_s(&first_feed_op), play.at(0.0).map_or(0, |m| m.line));
+    // The window holds the machine and a playhead first, as Simulate does: the held setup's fixtures follow that, not their eye.
+    let ms = &mut state.machine_sim;
+    (ms.machine, ms.job, ms.shown) = (Some(machine), Some(job), true);
+    ms.play = Some((Arc::downgrade(&sc), Ok(Arc::clone(&play))));
+    state.sim = Some(Sim { t: 0.0, playing: false, speed: 1.0 });
     let fixtures: Vec<String> = if play.setup.is_empty() {
         Vec::new()
     } else {
         camcraft_app::fixture::tagged(&state.world, Some(play.setup.as_str())).into_iter().map(|(n, _)| format!("{}:{}", js_s(&n), !state.hidden_in_view(&n))).collect()
     };
     let _ = writeln!(js, "\"fixtures_drawn\": {{{}}},", fixtures.join(","));
+    // The eyes as the window opens, for the pictures.
+    let opened = (state.shown_setups.clone(), state.hidden_paths.clone(), state.show_all_paths);
     // Then every setup drawn and every path shown, as the user can with the browser's eyes: the tool is judged against them.
     let active = camcraft_app::setup::active(&state.world);
     let _ = writeln!(js, "\"active_setup\": {},", js_s(active.as_deref().unwrap_or("")));
@@ -162,9 +169,6 @@ fn m2_gate_probe_measures_the_window() {
         }
     }
     state.show_all_toolpaths();
-    let ms = &mut state.machine_sim;
-    (ms.machine, ms.job, ms.shown) = (Some(machine), Some(job), true);
-    ms.play = Some((Arc::downgrade(&sc), Ok(Arc::clone(&play))));
 
     // Sample feed moves evenly: the end of each chosen Simulate seg.
     let feeds: Vec<usize> = (0..sc.segs.len()).filter(|&i| sc.segs[i].feed.is_some() && sc.segs[i].secs > 0.0).collect();
@@ -281,9 +285,19 @@ fn m2_gate_probe_measures_the_window() {
             continue;
         }
         let Some(gpu) = gpu.as_ref() else { continue };
+        // The pictures as the window opens: its saved setup and path eyes, not the all-eyes-on measuring state (a reference
+        // setup's fixtures would stand over the part and count as it).
+        let measuring = (
+            std::mem::replace(&mut state.shown_setups, opened.0.clone()),
+            std::mem::replace(&mut state.hidden_paths, opened.1.clone()),
+            std::mem::replace(&mut state.show_all_paths, opened.2),
+        );
+        let pic = super::super::world::collect(&state);
+        let pic_ov = pic.overlay.flat();
+        let pic_model: Vec<[f32; 3]> = pic.parts.iter().filter(|p| !p.stock && !steel(p)).flat_map(|p| p.verts.iter().copied()).collect();
         let mut view = View3D::new(&gpu.device, format, SHOT.0, SHOT.1);
         let mut eye = Some(crate::trace::eye::StockEye::new(&gpu.device, format).expect("the stock eye builds"));
-        let centre = bbox(model_verts.iter().copied()).map_or(tip, |(lo, hi)| std::array::from_fn(|d| f64::from(lo[d] + hi[d]) / 2.0));
+        let centre = bbox(pic_model.iter().copied()).map_or(tip, |(lo, hi)| std::array::from_fn(|d| f64::from(lo[d] + hi[d]) / 2.0));
         let mut snap = |state: &mut crate::state::State, parts: &[crate::viewport::GpuPart], lines: &[[f32; 6]], cam: Camera| -> (Vec<u8>, u32, u32) {
             state.cam = cam;
             view.set_document(&gpu.device, &gpu.queue, parts);
@@ -298,12 +312,12 @@ fn m2_gate_probe_measures_the_window() {
         for (tag, r) in [("near", radius), ("wide", radius * 3.0)] {
             let cam = Camera::frame(centre, r).toward([0.9, -1.3, 0.55]);
             let (bg, w, h) = snap(&mut state, &[], &[], cam);
-            let steel_parts: Vec<crate::viewport::GpuPart> = scene.parts.iter().filter(|p| steel(p)).map(copy_part).collect();
-            let model_parts: Vec<crate::viewport::GpuPart> = scene.parts.iter().filter(|p| !steel(p)).map(copy_part).collect();
+            let steel_parts: Vec<crate::viewport::GpuPart> = pic.parts.iter().filter(|p| steel(p)).map(copy_part).collect();
+            let model_parts: Vec<crate::viewport::GpuPart> = pic.parts.iter().filter(|p| !steel(p)).map(copy_part).collect();
             let count = |img: &[u8]| img.as_chunks::<4>().0.iter().zip(bg.as_chunks::<4>().0.iter()).filter(|(a, b)| (0..3).any(|c| (i32::from(a[c]) - i32::from(b[c])).abs() > 12)).count();
             let (st, _, _) = snap(&mut state, &steel_parts, &[], cam);
             let (mo, _, _) = snap(&mut state, &model_parts, &[], cam);
-            let (full, _, _) = snap(&mut state, &scene.parts, &ov, cam);
+            let (full, _, _) = snap(&mut state, &pic.parts, &pic_ov, cam);
             let file = format!("shot-{k:02}-{tag}.png");
             let img = ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &full);
             let mut png = Vec::new();
@@ -313,6 +327,7 @@ fn m2_gate_probe_measures_the_window() {
             std::fs::write(out.join(&file), &png).expect("write png");
             pictures.push(format!("{{\"k\":{k},\"view\":\"{tag}\",\"file\":{},\"pixels\":{},\"machine_pixels\":{},\"model_pixels\":{},\"full_pixels\":{}}}", js_s(&file), (w * h), count(&st), count(&mo), count(&full)));
         }
+        (state.shown_setups, state.hidden_paths, state.show_all_paths) = measuring;
     }
     let _ = write!(js, "\"gpu\": {},\n\"samples\": [\n  {}\n],\n\"pictures\": [\n  {}\n]\n}}\n", gpu.is_some(), samples.join(",\n  "), pictures.join(",\n  "));
     std::fs::write(out.join("probe.json"), js).expect("write probe.json");
