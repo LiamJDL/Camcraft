@@ -9,6 +9,7 @@ pub mod batch;
 pub mod builtin_vise;
 pub mod cutting_data;
 pub mod delete_entity;
+pub mod duplicate_model;
 pub mod fixture;
 pub mod fixture_move;
 pub mod fixture_plate;
@@ -115,6 +116,7 @@ pub mod update_model_follow;
 // #2463: link a model to its source file, or unlink it.
 pub mod model_group;
 pub mod model_link;
+pub mod linked_model_update;
 // #3691: a save into another folder keeps relative model links on their files.
 pub mod model_link_rebase;
 // #1339: a person vouches for a mesh of unknown fidelity.
@@ -129,6 +131,7 @@ pub use batch::BatchCommand;
 pub use builtin_vise::{InsertVise, SetVise, VisePlacement};
 pub use cutting_data::{ApplyCuttingData, SetWorkMaterial};
 pub use delete_entity::DeleteEntity;
+pub use duplicate_model::DuplicateModel;
 pub use fixture::{
     AddFixtureModel, DeleteFixture, MoveFixture, SetFixtureFixed, TagFixture, UntagFixture,
 };
@@ -154,8 +157,8 @@ pub use align_model::AlignModelToZPlane;
 pub use move_model::MoveModel;
 pub use operation::{
     ApplyCutRecipe, ChangeOperationKind, ClearToolpath, CreateOperation, DeleteOperation, EditOperationLinks,
-    EditOperationParams, GenerateOperation, MarkOperationReviewed, PasteOperation, RegenerateAll,
-    RenameOperation, ReorderOperation, SetOperationDoNotTouch, SetOperationGeometry,
+    EditOperationParams, FinishedRound, GenerateOperation, MarkOperationReviewed, PasteOperation, RegenerateAll,
+    RegenerateBatch, RegenerateRound, RenameOperation, ReorderOperation, SetOperationDoNotTouch, SetOperationGeometry,
     StagedGeneration,
 };
 pub use post::SelectPost;
@@ -170,6 +173,7 @@ pub use pattern_folder::{
     SetPatternMembers,
 };
 pub use model_link::SetModelSource;
+pub use linked_model_update::LinkedModelUpdate;
 pub use model_link_rebase::RebaseModelLinks;
 pub use repair_model::RepairModel;
 pub use vouch_fidelity::VouchModelFidelity;
