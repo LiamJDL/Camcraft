@@ -32,7 +32,7 @@ fn turned(p: [f64; 3], turn: Option<([f64; 3], [f64; 3], f64)>) -> [f64; 3] {
 
 fn dist_to_tris(p: [f64; 3], verts: &[[f32; 3]]) -> f64 {
     verts
-        .chunks_exact(3)
+        .as_chunks::<3>().0.iter()
         .map(|c| {
             let tri: [[f64; 3]; 3] = std::array::from_fn(|i| c[i].map(f64::from));
             camcraft_machine::mesh::norm(camcraft_machine::mesh::sub(p, camcraft_machine::mesh::nearest_on_tri(p, &tri)))
@@ -92,12 +92,12 @@ fn m2_gate_probe_measures_the_window() {
     let mut js = String::from("{\n");
 
     let mut state = crate::headless_open::open(CommandKind::OpenProjectFile(project)).unwrap_or_else(|e| panic!("{e}")).state;
-    let _ = write!(js, "\"opened_status\": {},\n", js_s(&state.status));
+    let _ = writeln!(js, "\"opened_status\": {},", js_s(&state.status));
     // REGEN=1: "Regenerate all stale" first, as the window's own button does (the post refuses a stale op).
     if var("REGEN").as_deref() == Some("1") {
         state.pending.push_back(CommandKind::RegenerateAll);
         state.settle();
-        let _ = write!(js, "\"regen_status\": {},\n", js_s(&state.status));
+        let _ = writeln!(js, "\"regen_status\": {},", js_s(&state.status));
     }
     crate::actions::toggle_deviate(&mut state);
     let sc = crate::egui_app::shell::cached_script(&mut state);
@@ -122,7 +122,7 @@ fn m2_gate_probe_measures_the_window() {
     };
     let _ = write!(js, "\"setup\": {},\n\"title\": {},\n\"rows\": {rows},\n\"hits\": [{}],\n", js_s(&play.setup), js_s(&play.scene.title), hits.iter().map(|h| js_s(h)).collect::<Vec<_>>().join(","));
     let notes: Vec<String> = play.scene.notes.iter().chain(&play.read.notes).map(|n| js_s(n)).collect();
-    let _ = write!(js, "\"notes\": [{}],\n", notes.join(","));
+    let _ = writeln!(js, "\"notes\": [{}],", notes.join(","));
     let ids: Vec<String> = play.scene.machine.model.part_ids().map(|s| s.to_string()).collect();
     let bodies: Vec<String> = play
         .scene
@@ -133,7 +133,7 @@ fn m2_gate_probe_measures_the_window() {
     let _ = write!(js, "\"bodies\": [\n  {}\n],\n", bodies.join(",\n  "));
     let mut cut: Vec<_> = play.scene.cutters.iter().map(|(t, (r, b))| format!("\"{t}\":[{r},{b}]")).collect();
     cut.sort();
-    let _ = write!(js, "\"cutters\": {{{}}},\n", cut.join(","));
+    let _ = writeln!(js, "\"cutters\": {{{}}},", cut.join(","));
     let contacts: Vec<(String, String)> = var("CONTACTS").map(|c| c.split(';').filter_map(|p| p.split_once(':').map(|(a, b)| (a.trim().to_owned(), b.trim().to_owned()))).collect()).unwrap_or_default();
     // The program as the machine reads it: every piece of motion, machine axes.
     let segs: Vec<String> = play
@@ -146,7 +146,7 @@ fn m2_gate_probe_measures_the_window() {
 
     let f0 = sc.at(0.0);
     let first_feed_op = sc.segs.iter().find(|g| g.feed.is_some()).and_then(|g| sc.ops.get(g.op)).cloned().unwrap_or_default();
-    let _ = write!(js, "\"start\": {{\"op\": {}, \"first_feed_op\": {}, \"nc_line\": {}}},\n", js_s(f0.op.and_then(|i| sc.ops.get(i)).map_or("", String::as_str)), js_s(&first_feed_op), play.at(0.0).map_or(0, |m| m.line));
+    let _ = writeln!(js, "\"start\": {{\"op\": {}, \"first_feed_op\": {}, \"nc_line\": {}}},", js_s(f0.op.and_then(|i| sc.ops.get(i)).map_or("", String::as_str)), js_s(&first_feed_op), play.at(0.0).map_or(0, |m| m.line));
     let ms = &mut state.machine_sim;
     (ms.machine, ms.job, ms.shown) = (Some(machine), Some(job), true);
     ms.play = Some((Arc::downgrade(&sc), Ok(Arc::clone(&play))));
@@ -180,13 +180,13 @@ fn m2_gate_probe_measures_the_window() {
         let steel_box = bbox(scene.parts.iter().filter(|p| steel(p)).flat_map(|p| p.verts.iter().copied()));
         let ov = scene.overlay.flat();
         let mut longest = (0.0f64, [0.0f32; 6], [0.0f32; 6]);
-        for l in ov.chunks_exact(2) {
+        for l in ov.as_chunks::<2>().0.iter() {
             let d = ((l[1][0] - l[0][0]) as f64).hypot((l[1][1] - l[0][1]) as f64).hypot((l[1][2] - l[0][2]) as f64);
             if d > longest.0 {
                 longest = (d, l[0], l[1]);
             }
         }
-        let (tip, axis) = pose.map_or(([f64::NAN; 3], [f64::NAN; 3]), |p| p);
+        let (tip, axis) = pose.unwrap_or(([f64::NAN; 3], [f64::NAN; 3]));
         let gap_doc = camcraft_machine::mesh::norm(camcraft_machine::mesh::sub(tip, tdoc));
         let to_model = if model_verts.is_empty() || tip[0].is_nan() { f64::NAN } else { dist_to_tris(tip, &model_verts) };
         let to_stock = if stock_verts.is_empty() || tip[0].is_nan() { f64::NAN } else { dist_to_tris(tip, &stock_verts) };
@@ -258,7 +258,7 @@ fn m2_gate_probe_measures_the_window() {
             let (bg, w, h) = snap(&mut state, &[], &[], cam);
             let steel_parts: Vec<crate::viewport::GpuPart> = scene.parts.iter().filter(|p| steel(p)).map(copy_part).collect();
             let model_parts: Vec<crate::viewport::GpuPart> = scene.parts.iter().filter(|p| !steel(p)).map(copy_part).collect();
-            let count = |img: &[u8]| img.chunks_exact(4).zip(bg.chunks_exact(4)).filter(|(a, b)| (0..3).any(|c| (i32::from(a[c]) - i32::from(b[c])).abs() > 12)).count();
+            let count = |img: &[u8]| img.as_chunks::<4>().0.iter().zip(bg.as_chunks::<4>().0.iter()).filter(|(a, b)| (0..3).any(|c| (i32::from(a[c]) - i32::from(b[c])).abs() > 12)).count();
             let (st, _, _) = snap(&mut state, &steel_parts, &[], cam);
             let (mo, _, _) = snap(&mut state, &model_parts, &[], cam);
             let (full, _, _) = snap(&mut state, &scene.parts, &ov, cam);
@@ -285,7 +285,6 @@ fn m2_gate_probe_measures_the_window() {
 #[ignore = "machine 2 gate probe, run by the machine 2 view gate scripts with CAMCRAFT_M2GATE_* set"]
 #[test]
 fn m2_gate_probe_pick_outline_stays_on_the_part() {
-    use egui_kittest::kittest::Queryable as _;
     let var = |k: &str| std::env::var(format!("CAMCRAFT_M2GATE_{k}")).ok();
     let project = PathBuf::from(var("PROJECT").expect("CAMCRAFT_M2GATE_PROJECT"));
     let op = var("OP").expect("CAMCRAFT_M2GATE_OP");
