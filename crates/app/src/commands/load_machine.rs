@@ -103,3 +103,45 @@ impl Command for LoadMachine {
         machine::set(world, &self.prev.0, self.prev.1.as_ref());
     }
 }
+
+/// SetMachineView: name the machine Simulate plays the program on - the
+/// machine file with its model and the job file - or clear it. Saved with
+/// the project; the browser's Machine node opens it. Setup furniture like
+/// `LoadMachine`: it writes the singleton, its inverse the previous value.
+/// The files are read where they are named: one that is not there is
+/// refused at the front door, and the project keeps absolute paths.
+pub struct SetMachineView {
+    prev: Option<crate::schema::MachineView>,
+    next: Option<crate::schema::MachineView>,
+}
+
+impl SetMachineView {
+    /// `files` is the machine file and the job file; `None` clears the view.
+    pub fn new(world: &World, files: Option<(&std::path::Path, &std::path::Path)>) -> Result<Self, CommandError> {
+        let abs = |p: &std::path::Path, what: &str| {
+            std::fs::canonicalize(p)
+                .map(|p| p.to_string_lossy().into_owned())
+                .map_err(|e| CommandError::Invalid(format!("the {what} {} cannot be read: {e}", p.display())))
+        };
+        let next = match files {
+            None => None,
+            Some((m, j)) => Some(crate::schema::MachineView { machine: abs(m, "machine file")?, job: abs(j, "job file")? }),
+        };
+        let prev = crate::machine_play::view_of(world);
+        if prev == next {
+            let why = if next.is_none() { "the project names no machine to clear" } else { "the machine view already names those files" };
+            return Err(CommandError::Invalid(why.to_owned()));
+        }
+        Ok(Self { prev, next })
+    }
+}
+
+impl Command for SetMachineView {
+    fn apply(&self, world: &World) {
+        crate::machine_play::view_set(world, self.next.clone());
+    }
+
+    fn invert(&self, world: &World) {
+        crate::machine_play::view_set(world, self.prev.clone());
+    }
+}

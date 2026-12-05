@@ -1,0 +1,97 @@
+//! The machine Simulate plays on, kept with the project: its machine and job files stated as one undo step, saved and
+//! opened with the project (an older project, or one that names none, opens with none), and every refusal named -
+//! through the command and over MCP.
+//!
+//! Gate map (M4.4): covers app::commands::SetMachineView, app::machine_play (view_of, view_set), app::project,
+//! app::mcp::setup_tools (set_machine_view).
+
+use std::path::PathBuf;
+
+use camcraft_app::commands::{History, SetMachineView};
+use camcraft_app::machine_play::view_of;
+use camcraft_app::mcp::Server;
+use camcraft_app::schema::MachineView;
+use camcraft_app::world::new_world;
+use serde_json::{Value, json};
+
+/// A folder holding a machine file and a job file (their contents are not read here), canonical paths.
+fn files(tag: &str) -> (PathBuf, PathBuf) {
+    let dir = std::env::temp_dir().join(format!("camcraft-machine-view-{tag}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("folder");
+    let (m, j) = (dir.join("mill.mch"), dir.join("job.json"));
+    std::fs::write(&m, "{}").expect("machine file");
+    std::fs::write(&j, "{}").expect("job file");
+    (m.canonicalize().expect("machine"), j.canonicalize().expect("job"))
+}
+
+fn view(m: &std::path::Path, j: &std::path::Path) -> MachineView {
+    MachineView { machine: m.to_string_lossy().into_owned(), job: j.to_string_lossy().into_owned() }
+}
+
+#[test]
+fn the_machine_view_is_one_undo_step_and_rides_the_project_file() {
+    let (m, j) = files("undo");
+    let dir = m.parent().expect("folder").to_owned();
+    let world = new_world();
+    let mut history = History::default();
+    assert_eq!(view_of(&world), None, "a new project names no machine");
+    let err = SetMachineView::new(&world, None).err().expect("nothing to clear").to_string();
+    assert!(err.contains("no machine to clear"), "{err}");
+    // A relative spelling lands absolute: the project keeps where the files are.
+    let rel = dir.join(".").join("mill.mch");
+    history.execute(&world, SetMachineView::new(&world, Some((&rel, &j))).expect("set"));
+    assert_eq!(view_of(&world), Some(view(&m, &j)));
+    let err = SetMachineView::new(&world, Some((&m, &j))).err().expect("the same files").to_string();
+    assert!(err.contains("already names those files"), "{err}");
+    let err = SetMachineView::new(&world, Some((&dir.join("gone.mch"), &j))).err().expect("a missing file").to_string();
+    assert!(err.contains("the machine file") && err.contains("gone.mch") && err.contains("cannot be read"), "{err}");
+    history.undo(&world);
+    assert_eq!(view_of(&world), None, "undo takes it back");
+    history.redo(&world);
+    assert_eq!(view_of(&world), Some(view(&m, &j)));
+
+    let path = dir.join("project.camproj");
+    camcraft_app::project::save(&world, &path).expect("save");
+    let text = std::fs::read_to_string(&path).expect("written");
+    assert!(text.contains("\"machine_view\""), "{text}");
+    let back = new_world();
+    camcraft_app::project::load(&back, &path).expect("load");
+    assert_eq!(view_of(&back), Some(view(&m, &j)), "the project opens with its machine");
+
+    // Cleared, the file carries no key; opening a project that names none clears the one in hand (the units law).
+    history.execute(&world, SetMachineView::new(&world, None).expect("clear"));
+    camcraft_app::project::save(&world, &path).expect("save");
+    assert!(!std::fs::read_to_string(&path).expect("written").contains("machine_view"));
+    camcraft_app::project::load(&back, &path).expect("load");
+    assert_eq!(view_of(&back), None, "opening a project without one leaves none");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn call(server: &mut Server, id: i64, name: &str, args: Value) -> (bool, Value) {
+    let msg = json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": { "name": name, "arguments": args } });
+    let reply = server.handle(&msg).expect("a response");
+    let result = &reply["result"];
+    let is_err = result["isError"] == json!(true);
+    (is_err, if is_err { result["content"][0]["text"].clone() } else { result["structuredContent"].clone() })
+}
+
+#[test]
+fn set_machine_view_over_mcp_names_the_files_and_refuses_by_name() {
+    let (m, j) = files("mcp");
+    let mut server = Server::new();
+    let _ = server.handle(&json!({ "jsonrpc": "2.0", "id": 0, "method": "initialize", "params": { "protocolVersion": "2025-06-18" } }));
+    let (ms, js) = (m.to_string_lossy().into_owned(), j.to_string_lossy().into_owned());
+    for args in [json!({}), json!({ "machine": ms }), json!({ "machine": ms, "job": js, "clear": true })] {
+        let (err, body) = call(&mut server, 1, "set_machine_view", args.clone());
+        assert!(err && body.as_str().is_some_and(|b| b.contains("\"clear\": true")), "{args}: {body}");
+    }
+    let (err, body) = call(&mut server, 2, "set_machine_view", json!({ "machine": ms, "job": js }));
+    assert!(!err, "{body}");
+    assert_eq!(body, json!({ "machine": ms, "job": js }));
+    let (err, body) = call(&mut server, 3, "set_machine_view", json!({ "machine": ms, "job": js }));
+    assert!(err && body.as_str().is_some_and(|b| b.contains("already names")), "{body}");
+    let (err, body) = call(&mut server, 4, "set_machine_view", json!({ "clear": true }));
+    assert!(!err && body == json!({ "machine": null, "job": null }), "{body}");
+    let _ = std::fs::remove_dir_all(m.parent().expect("folder"));
+}
+

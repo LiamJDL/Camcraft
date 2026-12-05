@@ -283,6 +283,8 @@ pub fn collect(world: &World) -> ProjectFile {
         pinned: crate::ribbon::pinned_of(world),
         // No stated material writes no key (the theme's law again).
         material: crate::cutting::material_of(world).map(|m| m.word().to_owned()),
+        // No machine view writes no key.
+        machine_view: crate::machine_play::view_of(world).map(|v| super::file::MachineViewDto { machine: v.machine, job: v.job }),
         // Off writes no key (the material's law, #110).
         skip_stops: crate::setup_post_options::document(world).skip_stops,
         // One combined program writes no key (#111).

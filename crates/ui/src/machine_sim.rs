@@ -1,19 +1,21 @@
 //! The machine in Simulate (#2592's playback): the machine file's model posed by the document's own program on
 //! Simulate's clock (`camcraft_app::machine_play`), drawn with the document. The tool rides the spindle, the bodies
 //! in a hit wear the gouge colour, the stock is cut as it plays in Deviate's colours, and the program's hits and near
-//! misses are found while it plays and stepped through on the row under the transport. View state, never a command: the machine and job files are this
-//! session's own.
+//! misses are found while it plays and stepped through on the row under the transport. The machine and job files are the
+//! project's (`SetMachineView`, saved with it): the browser's Machine node opens the machine at the start of the program,
+//! built without a Show, ready to play.
 //! Provenance: our own.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
+use camcraft_app::commands::SetMachineView;
 use camcraft_app::machine_play::{MachinePlay, Moment, Stock};
 use camcraft_app::sim::Script;
 
 use crate::file_dialog::FileDialog;
-use crate::state::State;
+use crate::state::{CommandKind, ErrorScope, Sim, State};
 use crate::viewport::{GpuPart, STRUCK_CLASS};
 
 /// The class machine steel's vertices carry: shaded darker than the document's models (`viewport/shader.rs`).
@@ -111,6 +113,40 @@ pub(crate) fn struck(state: &State) -> Vec<String> {
     moment(state).map(|m| m.struck.clone()).unwrap_or_default()
 }
 
+/// The document's machine view as the files in use: taken up when the document names other files (opened, undone,
+/// set by an agent), the playback then built again.
+fn adopt(state: &mut State) {
+    let Some(v) = camcraft_app::machine_play::view_of(&state.world) else { return };
+    let (m, j) = (PathBuf::from(v.machine), PathBuf::from(v.job));
+    let ms = &mut state.machine_sim;
+    if ms.machine.as_ref() != Some(&m) || ms.job.as_ref() != Some(&j) {
+        (ms.machine, ms.job, ms.play) = (Some(m), Some(j), None);
+    }
+}
+
+/// Simulate's machine and job files stated as the project's (`SetMachineView`, one undo step); `None` clears them.
+pub(crate) fn save_view(state: &mut State, files: Option<(PathBuf, PathBuf)>) {
+    match SetMachineView::new(&state.world, files.as_ref().map(|(m, j)| (m.as_path(), j.as_path()))) {
+        Ok(command) => {
+            state.history.execute(&state.world, command);
+            state.status = if files.is_some() { "machine saved with the project" } else { "machine view cleared" }.to_owned();
+        }
+        Err(err) => state.refuse(ErrorScope::Setup, format!("machine not saved: {err}")),
+    }
+}
+
+/// The browser's Machine node: the project's machine shown in Simulate at once, the playhead where it stands (the
+/// start of the program when Simulate was down), ready to play. A project that names no machine says so.
+pub(crate) fn open(state: &mut State) {
+    if camcraft_app::machine_play::view_of(&state.world).is_none() {
+        state.status = "This project has no machine model yet: pick its machine and job files on Simulate's Machine row".to_owned();
+        return;
+    }
+    adopt(state);
+    state.machine_sim.shown = true;
+    state.sim.get_or_insert(Sim { t: 0.0, playing: false, speed: 1.0 });
+}
+
 fn pick(title: &str, what: &str, ext: &str) -> Option<PathBuf> {
     FileDialog::new().set_title(title).add_filter(what, &[ext]).pick_file()
 }
@@ -126,21 +162,24 @@ pub(crate) fn row(ui: &mut egui::Ui, state: &mut State) {
     if live(state).is_some_and(|(p, _)| p.found.get().is_none()) || stock(state).is_some_and(|(_, settled)| !settled) {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
     }
+    adopt(state);
     let sc = crate::egui_app::shell::cached_script(state);
     let ms = &mut state.machine_sim;
-    let mut build = false;
+    // Shown and never built (the Machine node, a project opened with it shown): built now, no Show to press.
+    let mut build = ms.shown && ms.play.is_none() && ms.machine.is_some() && ms.job.is_some() && !sc.is_empty();
+    let mut save = false;
     let mut go: Option<f64> = None;
     ui.horizontal(|ui| {
         ui.label("Machine");
         if ui.button(name_of(ms.machine.as_deref(), "Machine file...")).on_hover_text("The machine file whose model plays the program (.mch with a urdf block)").clicked()
             && let Some(p) = pick("Machine file", "Machine", "mch")
         {
-            (ms.machine, ms.play, build) = (Some(p), None, ms.shown);
+            (ms.machine, ms.play, build, save) = (Some(p), None, ms.shown, true);
         }
         if ui.button(name_of(ms.job.as_deref(), "Job file...")).on_hover_text("Where each work offset sits on the machine, and the tool lengths").clicked()
             && let Some(p) = pick("Job file", "Job", "json")
         {
-            (ms.job, ms.play, build) = (Some(p), None, ms.shown);
+            (ms.job, ms.play, build, save) = (Some(p), None, ms.shown, true);
         }
         let ready = ms.machine.is_some() && ms.job.is_some();
         let current = ms.play.as_ref().is_some_and(|(w, _)| std::ptr::eq(w.as_ptr(), Arc::as_ptr(&sc)));
@@ -184,6 +223,11 @@ pub(crate) fn row(ui: &mut egui::Ui, state: &mut State) {
             None => {}
         }
     });
+    // Both files picked: the project keeps them.
+    if save && let (Some(m), Some(j)) = (ms.machine.clone(), ms.job.clone()) {
+        state.pending.push_back(CommandKind::SetMachineView(Some((m, j))));
+    }
+    let ms = &state.machine_sim;
     if build && let (Some(m), Some(j)) = (ms.machine.clone(), ms.job.clone()) {
         let built = MachinePlay::build(&state.world, &m, &j, &sc);
         state.machine_sim.play = Some((Arc::downgrade(&sc), built));
