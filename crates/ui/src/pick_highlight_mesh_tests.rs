@@ -5,8 +5,7 @@
 //! vertices move or change colour. crates/ui/AGENTS.md, "Frame cost".
 //! Provenance: our own unit tests; no vendor material consulted.
 
-use camcraft_app::geometry::feature::LoopKind;
-use camcraft_app::geometry::{Point3, Triangle, cube};
+use camcraft_app::geometry::{Point3, cube};
 use camcraft_app::model;
 use camcraft_app::operation::{FeatureSel, GeoSel};
 use egui::{Color32, Pos2, Rect, Shape, pos2};
@@ -353,46 +352,36 @@ fn highlight_near_clip_keeps_a_segment_crossing_the_positive_w_boundary() {
     assert!(paths[0].0[1].distance(pos2(500.0, 300.0)) < 0.01);
 }
 
-/// A prism "Part" whose two end faces are triangles of base 10 and height `h`, its top end face picked.
-fn picked_wedge(h: f64) -> State {
-    let p = Point3::new;
-    let (a0, b0, c0) = (p(0.0, 0.0, 0.0), p(10.0, 0.0, 0.0), p(5.0, h, 0.0));
-    let (a1, b1, c1) = (p(0.0, 0.0, 5.0), p(10.0, 0.0, 5.0), p(5.0, h, 5.0));
-    let t = Triangle::new;
-    let facets = vec![
-        t(a0, c0, b0),
-        t(a1, b1, c1),
-        t(a0, b0, b1),
-        t(a0, b1, a1),
-        t(b0, c0, c1),
-        t(b0, c1, b1),
-        t(c0, a0, a1),
-        t(c0, a1, c1),
-    ];
-    let mut st = State::new();
-    let part = model::spawn(&st.world, "Part");
-    model::set_facets(&st.world, &part, facets.into());
-    let features = model::features_of(&st.world, &part).expect("prism features");
-    let on_top = |l: &camcraft_app::geometry::feature::Loop| {
-        l.verts.len() == 3 && l.verts.iter().all(|&v| features.verts[v as usize][2] == 5.0)
-    };
-    let top = features.faces.iter().find(|f| f.loops.len() == 1 && on_top(&f.loops[0])).expect("the top end face");
-    assert!(!matches!(top.loops[0].kind, LoopKind::Open), "its outline is a closed ring");
-    let sel = GeoSel { entity: "Part".into(), feature: FeatureSel::Face(top.id) };
-    st.points_pick = Some(PointsPick { setup: "Setup1".into(), picks: vec![sel] });
-    st
-}
-
-/// A needle-thin picked face keeps its outline by the face. The needle face lies inside the wide one, so its
-/// stroke lies inside the wide one's stroke, give or take a stroke width. A closed stroke's corner join had no
-/// length limit, and each of the needle's two sharp corners threw a spike hundreds of pixels long.
+// A picked face seen almost edge-on projects to a needle-thin closed outline.
 #[test]
-fn a_needle_thin_picked_face_paints_no_spike() {
+fn highlight_acute_closed_outline_has_no_unbounded_stroke_vertices() {
     let ctx = egui::Context::default();
-    let boxed = |verts: &[(Pos2, Color32)]| Rect::from_points(&verts.iter().map(|(p, _)| *p).collect::<Vec<_>>());
-    let wide = frame(&ctx, &picked_wedge(8.0), Slot::Selected, PANE, INK);
-    let needle = frame(&ctx, &picked_wedge(0.02), Slot::Selected, PANE, INK);
-    assert!(!wide.is_empty() && !needle.is_empty(), "both faces paint");
-    let (wide, needle) = (boxed(&wide), boxed(&needle));
-    assert!(wide.expand(6.0).contains_rect(needle), "the needle's stroke {needle:?} leaves the wide face's {wide:?}");
+    let painter = ctx.layer_painter(egui::LayerId::background()).with_clip_rect(PANE);
+    for corners in [
+        vec![[-0.5, 0.0, 2.0], [0.5, 0.0, 2.0], [-0.5, 0.0001, 2.0]],
+        vec![[-0.5, 0.0, 2.0], [0.0, 0.0001, 2.0], [0.5, 0.0, 2.0], [0.0, -0.0001, 2.0]],
+    ] {
+        for seam in 0..corners.len() {
+            let mut pts = corners.clone();
+            pts.rotate_left(seam);
+            let poly = crate::pick_highlight::WorldPolyline { pts, closed: true };
+            let mut paths = Vec::new();
+            super::push_screen_polyline_runs(&poly, &CLIP_MVP, &clip_to_px, &mut paths);
+            let outline = &paths[0].0;
+            let resolved = crate::pick_highlight::ResolvedHighlights {
+                polylines: vec![poly], ..Default::default()
+            };
+            let mesh = super::build_batched_mesh(
+                &painter, &resolved, false, &CLIP_MVP, 4.0 / 3.0, &clip_to_px,
+                2.0, 4.0, INK, HALO,
+            ).expect("the edge-on outline still paints");
+            for vertex in &mesh.vertices {
+                let distance = (0..outline.len()).map(|i| {
+                    distance_to_segment(vertex.pos, outline[i], outline[(i + 1) % outline.len()])
+                }).fold(f32::INFINITY, f32::min);
+                assert!(distance <= 4.0,
+                    "seam {seam}: stroke vertex {:?} is {distance} points from the outline", vertex.pos);
+            }
+        }
+    }
 }

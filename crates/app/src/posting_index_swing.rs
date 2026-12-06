@@ -318,10 +318,9 @@ pub(super) fn index_swing_problems(world: &World) -> Vec<String> {
     let mut last_setup: Option<Option<String>> = None;
     // A stop or a trip home between two ops - the op's own, or the
     // re-clamp stop at a setup change (#1532, the default) - leaves the
-    // table where the operator or the post put it: the post restates A
-    // after every section boundary for that reason (#1984). The change
-    // after one finds the table in any pose: the whole sweep, as the
-    // first op's does. Stops that cannot be read count as stops.
+    // table where the operator or a trip home put it. The change after
+    // one finds the table in any pose: the whole sweep, as the first
+    // op's does. Stops that cannot be read count as stops.
     let afters = crate::program_entry::posted_afters(world, &ops, |e| {
         model::operation_of(world, e)
             .is_some_and(|op| crate::setup_post_options::of(world, op.setup.as_deref()).skip_stops)

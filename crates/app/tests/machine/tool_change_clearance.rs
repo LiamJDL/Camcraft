@@ -5,13 +5,12 @@
 //! tool's tip that far below the nose - or the changer's own steel,
 //! `change_reach` below it, when lower - must clear the sweep by the
 //! margin. Once per change; machines that state no drop are untouched.
-//! The first op's change is judged on the whole sweep; a later one on the
+//! The first op's change, and a change after a stop or a trip home (the
+//! table may have moved), is judged on the whole sweep; a later one on the
 //! work as the last op's setup holds it.
 //!
 //! Provenance: our own tests over a made-up A B trunnion mill (round
 //! numbers, no real machine's data) and a made-up block of stock.
-//!
-//! Gate map: covers app::posting_index_swing, post::machine (def, parse).
 
 use camcraft_app::commands::{
     AddTool, CreateOperation, CreateSetup, GenerateOperation, History, LoadMachine, SetPostOptions, SetStock,

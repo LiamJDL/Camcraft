@@ -216,10 +216,15 @@ fn positive(key: &str, x: &Value, out: &mut Vec<Refusal>) {
 
 fn spindle(sp: Option<&Value>, out: &mut Vec<Refusal>) {
     let Some(sp) = sp.filter(|s| !s.is_null()) else { return };
-    for k in ["min_speed", "max_speed", "power"] {
+    for k in ["min_speed", "max_speed", "power", "nose_diameter", "nose_length"] {
         if let Some(x) = sp.get(k) {
             positive(&format!("spindle {k}"), x, out);
         }
+    }
+    // The nose under the gauge line stands only as a cylinder: both or neither.
+    let stated = |k: &str| sp.get(k).is_some_and(|x| !x.is_null());
+    if stated("nose_diameter") != stated("nose_length") {
+        out.push(Refusal::new("spindle.nose_diameter", "state nose_diameter and nose_length together (the spindle's steel under the gauge line)"));
     }
     if let Some(x) = sp.get("rigid_tapping").filter(|x| !x.is_null() && !x.is_boolean()) {
         out.push(Refusal::new("spindle.rigid_tapping", format!("{x} must be true or false")));

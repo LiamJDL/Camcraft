@@ -8,8 +8,17 @@
 //! algebra. Our own design; no vendor file or source consulted.
 //!
 //! The laws here:
-//! - **No body, no change.** A tool without a [`ToolBody`] reads exactly
-//!   its own record, so every output stays byte-identical.
+//! - **No body, no change** - on a machine that states no spindle mount
+//!   and no spindle nose. A tool without a [`ToolBody`] reads exactly its
+//!   own record, so every output stays byte-identical.
+//! - **The spindle's steel is every tool's.** On a machine whose file
+//!   states its `tooling.spindle_mount` (a library taper) or its
+//!   spindle's nose under the gauge line (`spindle.nose_diameter` /
+//!   `nose_length`), every spindle tool is judged no smaller than that
+//!   steel ([`mount_floor`]): a bare record's stated cylinder, or its
+//!   body, floored by the mount's ring and standoff and by the nose under
+//!   its gauge line - steel every holder in that spindle carries,
+//!   whatever the record states.
 //! - **Never smaller than the body.** Laws that read one holder cylinder
 //!   get the cylinder enclosing the body ([`HolderProfile::enclose`]);
 //!   the fixture laws, the ones that name a collision, read its bands.
@@ -33,16 +42,17 @@
 use std::sync::Arc;
 
 use flecs_ecs::core::EntityViewGet; // try_get is not re-exported in prelude (0.2.2)
+use flecs_ecs::core::WorldGet;
 use flecs_ecs::prelude::{Entity, World};
 
 use camcraft_tools::holder_library::HolderRef;
-use camcraft_tools::holder_profile::{HolderProfile, HolderStack, MAX_BODY_HEIGHT};
+use camcraft_tools::holder_profile::{HolderBand, HolderProfile, HolderStack, MAX_BODY_HEIGHT};
 use camcraft_tools::spun::SpunProfile;
 use camcraft_tools::lathe_holder::{LatheClearance, LathePlacement};
 use camcraft_tools::lathe_insert_zone::InsertZone;
 
 use crate::geometry::{Point3, Triangle};
-use crate::schema::ToolBody;
+use crate::schema::{MachineDef, ToolBody};
 use crate::tools::{Tool, ToolGeom, ToolKind};
 
 /// The frame a body is placed in, the placement it landed with, and
@@ -228,18 +238,77 @@ pub fn fits(tool: &Tool, body: &ToolBody) -> Result<(), String> {
 /// body (#369) leaves the record as it is: the revolved-stock law
 /// reads it (`tool_body_lathe::clearance_of`), no cylinder law does.
 pub fn judged(world: &World, entity: &Entity, tool: Tool) -> Result<(Tool, Option<HolderProfile>), String> {
+    let g = tool.geom();
     let Some(body) = body_of(world, entity) else {
-        return Ok((tool, None));
+        // A bare record on a machine that states its mount or nose: the
+        // stated cylinder floored by them, under the cylinder's top.
+        let stated = HolderBand { above: g.flute_len + g.shank_len, len: g.holder_len, r: g.holder_radius };
+        let floor = mount_floor(world, stated.above + stated.len.max(0.0), g.flute_len);
+        let Some(profile) = (!floor.is_empty()).then(|| HolderProfile::union_of(&[&[stated][..], &floor[..]].concat(), g.shank_radius)).flatten() else {
+            return Ok((tool, None));
+        };
+        let enclosed = profile.enclose(&tool).ok_or("the spindle mount's ring reaches into the flutes")?;
+        return Ok((enclosed, Some(profile)));
     };
     fits(&tool, &body)?;
     match body.frame {
         BodyFrame::Lathe { .. } => Ok((tool, None)),
         BodyFrame::Spindle { profile, .. } => {
+            // The body's own top is its gauge line (the library's outlines
+            // stop there), read before an assumed body is floored.
+            let gauge = profile.top().max(g.flute_len + g.shank_len);
             let profile = checked_profile(&tool, profile, body.machine_default);
+            let floor = mount_floor(world, gauge, g.flute_len);
+            let profile = if floor.is_empty() {
+                profile
+            } else {
+                HolderProfile::union_of(&[profile.bands(), &floor[..]].concat(), g.shank_radius).unwrap_or(profile)
+            };
             let enclosed = profile.enclose(&tool).ok_or("the tool body reaches into the flutes")?;
             Ok((enclosed, Some(profile)))
         }
     }
+}
+
+/// What the document's machine states of the spindle's own steel: its
+/// mount (when the holder library draws that taper) and its nose under
+/// the gauge line (diameter, length; both stated). `None` when neither.
+// ponytail: the document's machine; a setup that owns another machine
+// (#343) is judged by the document's - pass the op's setup when one does.
+fn machine_steel(world: &World) -> Option<(Option<camcraft_tools::holder_library::Taper>, Option<(f64, f64)>)> {
+    let (mount, d, l) = world
+        .try_get::<&MachineDef>(|m| m.machine.as_ref().map(|m| (m.spindle_mount.clone(), m.spindle_nose_d, m.spindle_nose_len)))
+        .flatten()?;
+    let taper = mount.as_deref().and_then(camcraft_tools::holder_library::mount);
+    let nose = d.zip(l);
+    (taper.is_some() || nose.is_some()).then_some((taper, nose))
+}
+
+/// The steel every spindle tool on the document's machine carries,
+/// whatever its record states, as bands under a gauge line `gauge` mm
+/// above the tip: the stated mount's ring and standoff
+/// (`tooling.spindle_mount`, the holder library's numbers) and the
+/// spindle's nose under the gauge line (`spindle.nose_diameter` x
+/// `nose_length`: the nose ring and the drive keys, revolved). Never
+/// below the flutes' top `fl`: a record whose gauge line sits that low
+/// carries the ring over its shank. Empty when the machine states
+/// neither - the unstated-limit law.
+#[must_use]
+pub fn mount_floor(world: &World, gauge: f64, fl: f64) -> Vec<HolderBand> {
+    let Some((taper, nose)) = machine_steel(world) else {
+        return Vec::new();
+    };
+    let mut v = taper.map(|t| t.bands_under(gauge)).unwrap_or_default();
+    if let Some((d, l)) = nose {
+        v.push(HolderBand { above: gauge - l, len: l, r: 0.5 * d });
+    }
+    v.into_iter()
+        .filter_map(|b| {
+            let lo = b.above.max(fl);
+            let hi = b.above + b.len;
+            (hi > lo).then_some(HolderBand { above: lo, len: hi - lo, r: b.r })
+        })
+        .collect()
 }
 
 /// The body profile as the judging laws read it (#828): an assumed
@@ -274,6 +343,16 @@ pub fn stack(geom: &ToolGeom, body: Option<&HolderProfile>) -> HolderStack {
 /// law reads off it.
 pub fn digest(world: &World, entity: &Entity, h: &mut impl std::hash::Hasher) {
     let body = body_of(world, entity);
+    // The machine's spindle steel is judged with every spindle tool: its
+    // own stamp term, so stating or changing it regenerates what it judges.
+    let lathe = matches!(body.as_ref().map(|b| &b.frame), Some(BodyFrame::Lathe { .. }));
+    if !lathe && let Some((taper, nose)) = machine_steel(world) {
+        h.write(b"mount-floor");
+        h.write(taper.map_or("", |t| t.name).as_bytes());
+        for v in nose.map_or([0.0, 0.0], |(d, l)| [d, l]) {
+            h.write(&v.to_bits().to_le_bytes());
+        }
+    }
     // #828: an assumed holder is judged floored - its own stamp term.
     if body.as_ref().is_some_and(|b| b.machine_default) {
         h.write(b"machine-default");

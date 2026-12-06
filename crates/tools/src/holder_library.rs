@@ -71,6 +71,41 @@ impl Taper {
     pub fn standoff_r(&self) -> f64 {
         (self.gauge_d + self.standoff * 7.0 / 24.0) * 0.5
     }
+
+    /// The ring and the standoff under a gauge line `gauge` mm above the
+    /// tip, bottom-up, as the library's outlines draw them: the ring a
+    /// full cylinder at its outside diameter, the standoff at
+    /// [`Self::standoff_r`] (none for a collar). Every holder of this
+    /// mount carries this steel, whatever else it is.
+    #[must_use]
+    pub fn bands_under(&self, gauge: f64) -> Vec<crate::holder_profile::HolderBand> {
+        use crate::holder_profile::HolderBand;
+        let mut v = vec![HolderBand { above: gauge - self.front_face(), len: self.flange_t, r: self.flange_d * 0.5 }];
+        if self.standoff > 0.0 {
+            v.push(HolderBand { above: gauge - self.standoff, len: self.standoff, r: self.standoff_r() });
+        }
+        v
+    }
+}
+
+/// The library taper a machine file's `tooling.spindle_mount` names
+/// (#828's words: the taper's own name), `None` for a word the library
+/// draws no taper for.
+#[must_use]
+pub fn mount(name: &str) -> Option<Taper> {
+    static ALL: std::sync::OnceLock<Vec<Taper>> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| {
+        let mut v: Vec<Taper> = Vec::new();
+        for t in library().into_iter().filter_map(|e| e.taper) {
+            if !v.iter().any(|o| o.name == t.name) {
+                v.push(t);
+            }
+        }
+        v
+    })
+    .iter()
+    .copied()
+    .find(|t| t.name == name)
 }
 
 /// JIS B 6339 / MAS 403 BT30.
