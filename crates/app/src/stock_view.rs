@@ -54,7 +54,7 @@ pub fn field_view_with(world: &flecs_ecs::prelude::World, texels: f64) -> Result
                 .map_err(|e| format!("the field view could not cut the program: {}: {e}", p.name))?;
             continue;
         }
-        let op = SimOp { moves: &p.moves, radius: p.radius, ball: p.ball, cone: p.cone, corner: p.corner };
+        let op = SimOp { moves: &p.moves, radius: p.radius, ball: p.ball, cone: crate::stock_sim::Cone::of(p.cone, p.flat), corner: p.corner };
         // A rotary op turns the part: its moves are chorded about the
         // fitted axis (M13.1, `stock_sim::rotary`), never cut as the
         // un-chorded posed chords they are written as.

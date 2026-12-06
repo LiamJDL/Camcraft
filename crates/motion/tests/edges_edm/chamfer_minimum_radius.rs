@@ -28,6 +28,7 @@ fn params(minimum_cone_radius: f64, side: Side) -> ChamferParams {
         width: 1.0,
         angle_deg: 45.0,
         minimum_cone_radius,
+        tip_radius: 0.0,
         clearance_z: 25.0,
         retract_z: None,
         top_z: 20.0,
@@ -110,6 +111,7 @@ fn zero_radius_keeps_the_exact_legacy_closed_and_open_paths() {
     let p = ChamferParams {
         width: 2.0,
         minimum_cone_radius: 0.0,
+        tip_radius: 0.0,
         inside: false,
         ..params(0.0, Side::Auto)
     };

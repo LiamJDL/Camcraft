@@ -66,7 +66,7 @@ pub struct PlayOpPlan {
     pub moves: Vec<Move>,
     pub radius: f64,
     pub ball: bool,
-    pub cone: Option<f64>,
+    pub cone: Option<crate::stock_sim::Cone>,
     pub corner: Option<f64>,
     pub drill: bool,
     /// A rotary op's fitted axis: its slices are chorded about it

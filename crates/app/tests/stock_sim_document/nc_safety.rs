@@ -52,15 +52,18 @@ fn nc_unknown_start_refuses_straights_and_arcs_in_simulation_and_playback() {
     }
 }
 
+/// #3373: the NC simulation reads a square flat taper tip (the 2D
+/// Chamfer's flat-tip chamfer mill); a rounded flat or a ball tip is
+/// refused by name, from every tool source.
 #[test]
-fn nc_flat_and_ball_taper_tips_are_refused_from_every_tool_source() {
-    for form in [TaperTip::Flat, TaperTip::Ball] {
+fn nc_reads_a_square_flat_taper_tip_and_refuses_rounded_and_ball_tips_from_every_tool_source() {
+    for (form, corner_r, read) in [(TaperTip::Flat, 0.0, true), (TaperTip::Flat, 0.3, false), (TaperTip::Ball, 1.0, false)] {
         for source in [NcToolSource::Explicit, NcToolSource::Document, NcToolSource::Library] {
             let world = world();
             let mut cutter = tool("CM-0600-90");
             cutter.tip_form = form;
             cutter.tip_diameter = if form == TaperTip::Flat { 2.0 } else { 0.0 };
-            cutter.corner_r = if form == TaperTip::Ball { 1.0 } else { 0.0 };
+            cutter.corner_r = corner_r;
             assert!(cutter.is_sane(), "the {form} tool must be valid geometry");
             let mut opts = known_opts();
             let number = match source {
@@ -82,6 +85,12 @@ fn nc_flat_and_ball_taper_tips_are_refused_from_every_tool_source() {
             let text = format!("G21 G90 G54\nT{number} M6\nG0 X0 Y0 Z40\nM30");
             let parsed = parse_with(&text, &known_parse()).expect("parses");
             let map = unmapped_tools(&world, &parsed, &opts).expect("tool map");
+            if read {
+                assert!(map.unmapped.is_empty(), "a square flat tip from {source:?}: {:?}", map.reasons);
+                assert!(!matches!(simulate_nc(&world, &parsed, &opts), Err(NcSimError::UnmappedTools { .. })));
+                assert!(!matches!(play_seed(&world, &parsed, &opts, 2_000.0), Err(NcSimError::UnmappedTools { .. })));
+                continue;
+            }
             assert_eq!(map.unmapped, vec![number], "{form} from {source:?}");
             assert!(map.reasons.iter().any(|why| why.contains(&form.to_string()) && why.contains(&format!("T{number}"))), "{:?}", map.reasons);
             assert!(matches!(simulate_nc(&world, &parsed, &opts), Err(NcSimError::UnmappedTools { .. })));

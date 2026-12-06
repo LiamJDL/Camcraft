@@ -159,7 +159,7 @@ fn sweep(world: &World, chain: &Chain, min_r: f64, through_consumer: bool) -> Re
             .ops
             .iter()
             .filter(|a| a.cut)
-            .map(|a| (SimOp { moves: &a.moves, radius: a.radius, ball: a.ball, cone: a.cone, corner: a.corner }, a.drill))
+            .map(|a| (SimOp { moves: &a.moves, radius: a.radius, ball: a.ball, cone: crate::stock_sim::Cone::of(a.cone, a.flat), corner: a.corner }, a.drill))
             .collect();
         let mut idx = 0;
         while idx < ops.len() {

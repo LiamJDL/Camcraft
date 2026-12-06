@@ -171,7 +171,7 @@ fn a_small_tip_offset_keeps_the_open_run_end_caps_safe_on_a_fine_grid() {
             moves: &path.moves,
             radius: 5.0,
             ball: false,
-            cone: Some(1.0),
+            cone: Some(camcraft_sim::stock_sim::Cone::sharp(1.0)),
             corner: None,
         }])
         .expect("fine cone sweep");
@@ -205,7 +205,7 @@ fn raw_stock_has_no_ridge_through_both_caps_and_the_offset_band() {
             moves: &path.moves,
             radius: 5.0,
             ball: false,
-            cone: Some(1.0),
+            cone: Some(camcraft_sim::stock_sim::Cone::sharp(1.0)),
             corner: None,
         }])
         .expect("fine cone sweep");

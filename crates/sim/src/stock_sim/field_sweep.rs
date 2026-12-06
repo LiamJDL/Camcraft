@@ -54,7 +54,7 @@ impl Sweep {
             Sweep::Shanked { r, up, .. } => r + dot(*up, *up).sqrt(),
             Sweep::Revolve { kind, .. } => match kind {
                 RevKind::Flat { r, flank } => r.hypot(*flank),
-                RevKind::Taper { r, cot } => r.hypot(r * cot),
+                RevKind::Taper { r, cot, flat } => r.hypot((r - flat) * cot),
                 RevKind::Drill { r, cot, flank } => r.hypot(flank.max(r * cot)),
                 RevKind::Bull { r, flank, .. } | RevKind::Dove { r, flank, .. } => r.hypot(*flank),
             },
@@ -77,7 +77,7 @@ impl Sweep {
             Sweep::Shanked { r, up, .. } => (*r, dot(*up, *up).sqrt()),
             Sweep::Revolve { kind, .. } => match kind {
                 RevKind::Flat { r, flank } => (*r, *flank),
-                RevKind::Taper { r, cot } => (*r, r * cot),
+                RevKind::Taper { r, cot, flat } => (*r, (r - flat) * cot),
                 RevKind::Drill { r, cot, flank } => (*r, flank.max(r * cot)),
                 RevKind::Bull { r, flank, .. } | RevKind::Dove { r, flank, .. } => (*r, *flank),
             },

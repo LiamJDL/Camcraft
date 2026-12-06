@@ -34,7 +34,7 @@ fn replay(ball: bool, cone: Option<f64>, corner: Option<f64>, arc: bool, rise: f
             moves: &moves,
             radius: 2.0,
             ball,
-            cone,
+            cone: cone.map(camcraft_sim::stock_sim::Cone::sharp),
             corner,
         }])
         .expect("cut");
@@ -132,7 +132,7 @@ fn a_turned_cone_cut_has_no_material_skin_where_its_shank_starts() {
             moves: &moves,
             radius: 2.0,
             ball: false,
-            cone: Some(1.0),
+            cone: Some(camcraft_sim::stock_sim::Cone::sharp(1.0)),
             corner: None,
         }])
         .expect("cone cut");

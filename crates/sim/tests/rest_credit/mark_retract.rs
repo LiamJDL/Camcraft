@@ -28,6 +28,7 @@ fn cutter() -> Cutter {
         radius: 3.0,
         corner_r: 0.0,
         tip_angle: 0.0,
+        tip_flat: 0.0,
         flute_len: 20.0,
         shank_radius: 3.0,
         shank_len: 30.0,

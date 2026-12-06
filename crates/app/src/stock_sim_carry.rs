@@ -306,7 +306,7 @@ pub(crate) fn walk(
             burned.map_err(|why| format!("{}: {why}", p.name))?;
             continue;
         }
-        let sim_ops = [SimOp { moves: &p.moves, radius: p.radius, ball: p.ball, cone: p.cone, corner: p.corner }];
+        let sim_ops = [SimOp { moves: &p.moves, radius: p.radius, ball: p.ball, cone: crate::stock_sim::Cone::of(p.cone, p.flat), corner: p.corner }];
         if p.drill {
             held.simulate_drill(&sim_ops)?;
         } else {

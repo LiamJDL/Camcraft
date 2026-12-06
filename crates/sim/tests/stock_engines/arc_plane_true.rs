@@ -70,7 +70,7 @@ const FORMS: [Form; 4] = [(false, None, None), (true, None, None), (false, Some(
 
 fn cut_form(backend: Backend, moves: &[Move], (ball, cone, corner): Form) -> Stock {
     let mut s = Stock::block(backend, -5.0, -5.0, 5.0, 5.0, 5.0, 1.0).expect("block");
-    s.simulate(&[SimOp { moves, radius: 2.0, ball, cone, corner }]).expect("simulate");
+    s.simulate(&[SimOp { moves, radius: 2.0, ball, cone: cone.map(camcraft_sim::stock_sim::Cone::sharp), corner }]).expect("simulate");
     s
 }
 

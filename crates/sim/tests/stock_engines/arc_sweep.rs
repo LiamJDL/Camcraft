@@ -61,7 +61,7 @@ fn subtract(d: &mut Dexel, m: &Move, r: f64, k: Kind) {
     match k {
         Kind::Flat => d.subtract(m, r, tol),
         Kind::Ball => d.subtract_ball(m, r, tol),
-        Kind::Cone(cot) => d.subtract_cone(m, r, cot, tol),
+        Kind::Cone(cot) => d.subtract_cone(m, r, camcraft_sim::stock_sim::Cone::sharp(cot), tol),
         Kind::Bull(c) => d.subtract_bull(m, r, c, tol),
     }
 }

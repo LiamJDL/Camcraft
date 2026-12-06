@@ -40,6 +40,7 @@ fn params(minimum_cone_radius: f64) -> ChamferParams {
         width: 1.0,
         angle_deg: 45.0,
         minimum_cone_radius,
+        tip_radius: 0.0,
         clearance_z: 30.0,
         retract_z: None,
         top_z: 10.0,

@@ -15,6 +15,9 @@ pub(crate) struct Planned {
     pub radius: f64,
     pub ball: bool,
     pub cone: Option<f64>,
+    /// A flat-tip chamfer mill's face radius (#3373,
+    /// `taper::square_flat`): the cone stands on it. 0 for every other tool.
+    pub flat: f64,
     /// The bull nose's corner radius (M13.1), `bull_corner`'s law.
     pub corner: Option<f64>,
     pub setup: Option<String>,
@@ -183,6 +186,7 @@ fn plan_ops(world: &flecs_ecs::prelude::World, ops: &[(String, flecs_ecs::prelud
             }
             _ => (None, false),
         };
+        let flat = camcraft_tools::taper::square_flat(&tool).unwrap_or(0.0);
         let corner = bull_corner(&tool).map_err(|e| format!("{name}: {e}"))?;
         // The revolved clause (#19, was M5.2 G.2's refusal): a Turn-
         // family path lives in the half-plane of its fitted axis, so
@@ -245,6 +249,7 @@ fn plan_ops(world: &flecs_ecs::prelude::World, ops: &[(String, flecs_ecs::prelud
             radius,
             ball: tool.kind == crate::tools::ToolKind::BallNose,
             cone,
+            flat,
             corner,
             setup: op.setup,
             rotary,

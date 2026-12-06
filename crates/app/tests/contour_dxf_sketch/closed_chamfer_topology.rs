@@ -28,7 +28,7 @@ fn whole_region_result(world: &World) -> Result<camcraft_app::cl::Toolpath, camc
     let op = model::operation_of(world, &entity).expect("operation");
     let region = operation::region_of(world, &op).expect("unoffset selected region");
     let params = ChamferParams {
-        width: 0.5, angle_deg: 45.0, minimum_cone_radius: 0.6,
+        width: 0.5, angle_deg: 45.0, minimum_cone_radius: 0.6, tip_radius: 0.0,
         clearance_z: 20.0, retract_z: None, top_z: 10.0,
         feed: 800.0, plunge_feed: 200.0, climb: true, inside: false,
     };

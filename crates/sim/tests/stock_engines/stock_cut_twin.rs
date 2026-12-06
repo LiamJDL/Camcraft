@@ -280,7 +280,7 @@ fn degenerate_input_refuses_with_a_clean_error() {
 fn every_other_tool_refuses_by_name() {
     let ok = [feed(p(2.0, 2.0, 5.0), p(9.0, 2.0, 5.0))];
     refusal(&ok, &SdfTool::Shanked { r: 2.0, shank: 10.0 }, "shanked ball");
-    refusal(&ok, &SdfTool::Taper { r: 2.0, cot: 1.0 }, "taper");
+    refusal(&ok, &SdfTool::Taper { r: 2.0, cot: 1.0, flat: 0.0 }, "taper");
     refusal(&ok, &SdfTool::Drill { r: 2.0, cot: 0.6, flank: 10.0 }, "drill");
     refusal(&ok, &SdfTool::BullNose { r: 3.0, corner: 1.0, flank: 10.0 }, "bull nose");
 }

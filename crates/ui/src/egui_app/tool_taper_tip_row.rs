@@ -58,7 +58,7 @@ pub(super) fn tip_rows(ui: &mut Ui, state: &mut State) {
     let u = state.units();
     let before = state.tool_ui.tip_form;
     let mut sel = TaperTip::ALL.iter().position(|f| *f == before).unwrap_or(0);
-    prop_row_hint(ui, "Tip form", "sharp is the cone's point; a flat or ball tip is not cut by any operation yet", |ui| {
+    prop_row_hint(ui, "Tip form", "sharp is the cone's point; a square flat tip is cut by the 2D Chamfer only, a ball tip by no operation yet", |ui| {
         combo(ui, "tool_tip_form", &mut sel, &FORMS)
     });
     state.tool_ui.tip_form = TaperTip::ALL.get(sel).copied().unwrap_or_default();

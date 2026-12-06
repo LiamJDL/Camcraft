@@ -198,7 +198,9 @@ fn undercut_cutters_mount_only_the_slot_undercut() {
 /// #3368: until a generator reads a taper's tip, every operation that
 /// mounts a chamfer mill refuses a flat or ball tip by name - the tool
 /// door at creation, edit and re-tool. A sharp tip passes the same door,
-/// and the catalog hint never offers a flat or ball tip.
+/// and the catalog hint never offers a flat or ball tip. #3373: the 2D
+/// Chamfer reads a square flat tip, so it takes and offers one; it still
+/// refuses the ball.
 #[test]
 fn every_operation_refuses_a_non_sharp_taper_by_name() {
     let world = camcraft_app::world::new_world();
@@ -215,13 +217,20 @@ fn every_operation_refuses_a_non_sharp_taper_by_name() {
     let rows: Vec<&KindInfo> = KindInfo::ALL.iter().filter(|r| r.accepts(ToolKind::Taper)).collect();
     assert!(rows.len() >= 4, "the chamfer mill's operations: {:?}", rows.iter().map(|r| r.ty).collect::<Vec<_>>());
     for row in rows {
+        let reads_flat = row.ty == OpType::Chamfer2D;
         assert_eq!(tool_gate::tool_refusal(&world, row, "SHARP", false), None, "{:?} takes a sharp tip", row.ty);
         for (name, form) in [("FLAT", "flat"), ("BALL", "ball")] {
+            if reads_flat && name == "FLAT" {
+                assert_eq!(tool_gate::tool_refusal(&world, row, name, false), None, "{:?} reads a square flat tip", row.ty);
+                continue;
+            }
             let why = tool_gate::tool_refusal(&world, row, name, false).unwrap_or_else(|| panic!("{:?} took {name}", row.ty));
             assert!(why.contains(&format!("'{name}' has a {form} tip")), "{:?}: {why}", row.ty);
             assert!(why.contains(row.label), "{:?} names itself: {why}", row.ty);
         }
-        assert!(!tool_gate::fitting_tools(&world, row).iter().any(|n| n != "SHARP"), "{:?} offers only the sharp tip", row.ty);
+        let offered = tool_gate::fitting_tools(&world, row);
+        assert!(offered.iter().all(|n| n == "SHARP" || (reads_flat && n == "FLAT")), "{:?} offers {offered:?}", row.ty);
+        assert_eq!(offered.iter().any(|n| n == "FLAT"), reads_flat, "{:?} offers {offered:?}", row.ty);
         let hint = tool_gate::catalog_suggestion(&catalog(), &[ToolKind::Taper]).unwrap_or_default();
         assert!(!hint.contains("-F10") && !hint.contains("-R05"), "{hint}");
     }

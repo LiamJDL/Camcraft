@@ -2,7 +2,7 @@
 //! rules by name, and the drawn profile and meridian of a flat and a ball
 //! tip.
 
-use super::{TaperTip, is_unread_tip, refusal, tip};
+use super::{TaperTip, is_unread_tip, refusal, square_flat, tip};
 use crate::tools::{Tool, ToolKind, catalog};
 use crate::undercut::cutter;
 
@@ -23,6 +23,16 @@ fn a_square_flat_tip_starts_the_cone_at_its_own_radius() {
     // The cone reaches the 3 mm radius 2.5 mm up a 90-degree cone.
     assert!(near(g.cone_z(3.0), 2.5), "{g:?}");
     assert_eq!(t.why_not_sane(), None);
+}
+
+#[test]
+fn square_flat_reads_only_a_square_flat_tip_narrower_than_the_tool() {
+    // #3373: the face radius of a D2.05 flat tip on a 90-degree cone.
+    assert_eq!(square_flat(&taper(6.0, 90.0, 6.0, TaperTip::Flat, 2.05, 0.0)), Some(1.025));
+    assert_eq!(square_flat(&taper(6.0, 90.0, 6.0, TaperTip::Flat, 2.05, 0.3)), None, "a rounded flat");
+    assert_eq!(square_flat(&taper(6.0, 90.0, 6.0, TaperTip::Ball, 0.0, 0.5)), None, "a ball");
+    assert_eq!(square_flat(&taper(6.0, 90.0, 6.0, TaperTip::Sharp, 0.0, 0.0)), None, "a sharp tip");
+    assert_eq!(square_flat(&taper(6.0, 90.0, 6.0, TaperTip::Flat, 6.0, 0.0)), None, "a face as wide as the tool");
 }
 
 #[test]

@@ -10,6 +10,43 @@ fn p3(x: f64, y: f64, z: f64) -> Point3 {
     Point3::new(x, y, z)
 }
 
+/// #3373: the program plan carries a flat-tip chamfer mill's face, so
+/// every sim reader (the verdict, the field eye, playback, the carried
+/// stock) stands its cone on the face, not on a point.
+#[test]
+fn the_plan_carries_a_flat_tip_chamfer_mills_face() {
+    use crate::commands::{AddTool, CreateOperation, GenerateOperation, History, SetStock};
+    use crate::operation::{Height, OpParams, SrcRef};
+    let world = crate::world::new_world();
+    let mut h = History::default();
+    let stock = crate::stock::StockShape::Box { dx: 60.0, dy: 60.0, dz: 20.0 };
+    h.execute(&world, SetStock::new(&world, stock, crate::schema::Location::default()).expect("stock"));
+    let (_, sharp) = crate::tools::catalog().into_iter().find(|(n, _)| *n == "CM-0600-90").expect("catalog chamfer mill");
+    let flat = crate::tools::Tool { tip_form: crate::tools::TaperTip::Flat, tip_diameter: 2.05, ..sharp };
+    h.execute(&world, AddTool::new(&world, "FLAT", flat).expect("tool"));
+    let params = OpParams::Chamfer2D {
+        width: 1.0,
+        angle_deg: 45.0,
+        minimum_cone_radius: 1.5,
+        clearance_z: Height::fixed(25.0),
+        retract_z: None,
+        top_z: Height::fixed(20.0),
+        feed: 800.0,
+        plunge_feed: 200.0,
+        climb: true,
+        side: crate::machining2d::Side::Outside,
+        tolerance: 0.01,
+        tilt: None,
+        picks: Default::default(),
+    };
+    h.execute(&world, CreateOperation::new(&world, "CHM", "FLAT", SrcRef::Stock, params).expect("create"));
+    h.execute(&world, GenerateOperation::new(&world, "CHM").expect("generate"));
+    let plan = plan_program(&world).expect("plan");
+    let op = plan.iter().find(|p| p.name == "CHM").expect("planned chamfer");
+    assert!((op.flat - 1.025).abs() < 1e-12, "{}", op.flat);
+    assert!(op.cone.is_some_and(|c| (c - 1.0).abs() < 1e-9), "{:?}", op.cone);
+}
+
 #[test]
 fn static_ball_is_the_sphere_section() {
     // A motionless ball is the exact circle of its section: bottom

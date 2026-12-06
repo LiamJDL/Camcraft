@@ -85,7 +85,7 @@ pub(crate) fn left_findings(world: &World) -> Result<Vec<GateWarning>, String> {
                 .iter()
                 .zip(&steps[start..])
                 .filter(|(_, e)| *e == s)
-                .map(|(p, _)| SimOp { moves: &p.moves, radius: p.radius, ball: p.ball, cone: p.cone, corner: p.corner })
+                .map(|(p, _)| SimOp { moves: &p.moves, radius: p.radius, ball: p.ball, cone: crate::stock_sim::Cone::of(p.cone, p.flat), corner: p.corner })
                 .collect()
         })
         .collect();

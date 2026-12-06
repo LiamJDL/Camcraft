@@ -56,6 +56,13 @@ fn open_runs(
     body: Option<&ChamferBody>,
 ) -> Result<Toolpath, GenError> {
     p.validate()?;
+    if p.tip_radius > 0.0 {
+        // #3373: the end caps ride the wall at zero offset, where a flat
+        // face would cut under the chamfer.
+        return Err(GenError::Invalid(
+            "a flat-tip chamfer mill chamfers closed loops only - its face would cut under an open run's end caps".into(),
+        ));
+    }
     if runs.is_empty() {
         return Err(GenError::Empty(
             "a 2D Chamfer needs a selected edge chain".into(),

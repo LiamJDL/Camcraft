@@ -256,11 +256,11 @@ pub(crate) fn op_sdf_tool(op: &SimOp, flank: f64, shanked_ball: bool, drill: boo
         } else {
             SdfTool::Ball { r: op.radius }
         }
-    } else if let Some(cot) = op.cone {
+    } else if let Some(c) = op.cone {
         if drill {
-            SdfTool::Drill { r: op.radius, cot, flank: flank.max(op.radius * cot) }
+            SdfTool::Drill { r: op.radius, cot: c.cot, flank: flank.max(op.radius * c.cot) }
         } else {
-            SdfTool::Taper { r: op.radius, cot }
+            SdfTool::Taper { r: op.radius, cot: c.cot, flat: c.flat }
         }
     } else if let Some(corner) = op.corner {
         SdfTool::BullNose { r: op.radius, corner, flank: flank.max(corner) }

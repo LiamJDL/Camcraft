@@ -3,6 +3,7 @@
 //! header and coverage paragraph, which the gate reads through this file.
 
 mod chamfer_circular;
+mod chamfer_flat_tip;
 mod chamfer_minimum_radius;
 mod chamfer_open_body;
 mod chamfer_open_refusals;

@@ -65,7 +65,7 @@ fn op_plan(p: Planned) -> PlayOpPlan {
         moves,
         radius: p.radius,
         ball: p.ball,
-        cone: p.cone,
+        cone: crate::stock_sim::Cone::of(p.cone, p.flat),
         corner: p.corner,
         drill: p.drill,
         rotary: p.rotary,

@@ -12,6 +12,7 @@ mod stock_bull_nose;
 mod stock_columns;
 mod stock_cut_twin;
 mod stock_dual;
+mod stock_flat_cone;
 mod stock_eikonal;
 mod stock_field_cost;
 mod stock_lathe;

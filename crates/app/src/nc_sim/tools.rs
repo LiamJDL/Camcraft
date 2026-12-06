@@ -103,7 +103,7 @@ fn geometry_problem(t: &NcTool) -> Option<String> {
             t.number, t.name, t.tool.kind
         ));
     }
-    if camcraft_tools::taper::is_unread_tip(&t.tool) {
+    if camcraft_tools::taper::is_unread_tip(&t.tool) && camcraft_tools::taper::square_flat(&t.tool).is_none() {
         return Some(format!(
             "T{}: '{}' has a {} taper tip - the NC simulation cannot verify this tip geometry",
             t.number, t.name, t.tool.tip_form
@@ -150,6 +150,8 @@ pub(super) struct Atom {
     pub ball: bool,
     /// The cone's cotangent of its half-angle (chamfer mill, pointed drill).
     pub cone: Option<f64>,
+    /// A flat-tip chamfer mill's face radius (#3373); 0 for every other cutter.
+    pub flat: f64,
     /// The bull nose's corner radius.
     pub corner: Option<f64>,
     /// A twist drill's point.
@@ -184,5 +186,6 @@ pub(super) fn atom(t: &NcTool) -> Result<Atom, String> {
     };
     let corner = crate::stock_sim::bull_corner(tool).map_err(|e| format!("T{}: {e}", t.number))?;
     let radius = crate::operation::tool_law::cutting_radius(tool).map_err(|e| format!("T{}: {e}", t.number))?;
-    Ok(Atom { radius, ball: tool.kind == ToolKind::BallNose, cone, corner, drill })
+    let flat = camcraft_tools::taper::square_flat(tool).unwrap_or(0.0);
+    Ok(Atom { radius, ball: tool.kind == ToolKind::BallNose, cone, flat, corner, drill })
 }

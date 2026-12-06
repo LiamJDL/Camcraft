@@ -24,6 +24,9 @@ pub struct Cutter {
     pub corner_r: f64,
     /// Included point angle in degrees (drill, taper); 0 for none.
     pub tip_angle: f64,
+    /// A flat-tip chamfer mill's face radius (#3373): its cone stands
+    /// on that face, not on a point. 0 for every other tool.
+    pub tip_flat: f64,
     pub flute_len: f64,
     pub shank_radius: f64,
     pub shank_len: f64,
@@ -53,6 +56,7 @@ impl Cutter {
             radius: g.radius,
             corner_r: 0.0,
             tip_angle: 0.0,
+            tip_flat: 0.0,
             flute_len: g.flute_len,
             shank_radius: g.shank_radius,
             shank_len: g.shank_len,
@@ -102,7 +106,11 @@ impl Cutter {
         match t.kind {
             ToolKind::BallNose => c.corner_r = c.radius,
             ToolKind::BullNose => c.corner_r = t.corner_r,
-            ToolKind::Drill | ToolKind::Taper => c.tip_angle = t.tip_angle,
+            ToolKind::Drill => c.tip_angle = t.tip_angle,
+            ToolKind::Taper => {
+                c.tip_angle = t.tip_angle;
+                c.tip_flat = camcraft_tools::taper::square_flat(t).unwrap_or(0.0);
+            }
             _ => {}
         }
         c.undercut = Undercut::of(t);
@@ -121,7 +129,7 @@ impl Cutter {
     pub fn judged(g: &ToolGeom, real: Option<Self>) -> Self {
         let flat = Self::flat(g);
         match real {
-            Some(c) if Self { corner_r: 0.0, tip_angle: 0.0, body: None, neck: None, undercut: None, ..c } == flat => {
+            Some(c) if Self { corner_r: 0.0, tip_angle: 0.0, tip_flat: 0.0, body: None, neck: None, undercut: None, ..c } == flat => {
                 // #1444: a head rides only while it is this geometry's.
                 let fits = |u: &Undercut| {
                     (u.r - g.radius).abs() <= 1e-9 && (u.height - g.flute_len).abs() <= 1e-9 && (u.neck_r - g.shank_radius).abs() <= 1e-9
@@ -151,8 +159,9 @@ impl Cutter {
     /// Height above the tip at which the cutting surface stands at
     /// radial distance `rho` from the axis (#106): 0 inside a square
     /// end or a bull's flat, the corner arc's rise outside it (a ball
-    /// is a bull with no flat), `rho / tan(half angle)` up a point
-    /// cone. A `rho` past the tip atom, or a stack that describes no
+    /// is a bull with no flat), `(rho - r0) / tan(half angle)` up a
+    /// cone on a flat tip's face of radius `r0` (#3373; 0 on a point,
+    /// and under the face). A `rho` past the tip atom, or a stack that describes no
     /// tool, reads 0 - the tip plane, which can only over-report.
     #[must_use]
     pub fn lift_at(&self, rho: f64) -> f64 {
@@ -166,7 +175,7 @@ impl Cutter {
                 let e = rho - flat;
                 if e <= 0.0 { 0.0 } else if e >= cr { a.z1 } else { cr - (cr * cr - e * e).max(0.0).sqrt() }
             }
-            Prof::Cone { k, .. } => rho / k,
+            Prof::Cone { k, r0, .. } => (rho - r0).max(0.0) / k,
             // A dovetail's bottom is flat; a ball rises as a sphere.
             Prof::Dove { .. } => 0.0,
             Prof::Zone { rc, sc, rad } => {
@@ -208,9 +217,10 @@ impl Cutter {
             }
             z = fl;
         } else if self.tip_angle > 0.0 && tan_half.is_finite() && tan_half > 0.0 {
-            let top = (r / tan_half).min(fl);
+            let r0 = if self.tip_flat.is_finite() { self.tip_flat.clamp(0.0, r) } else { 0.0 };
+            let top = ((r - r0) / tan_half).min(fl);
             if top > 0.0 {
-                v.push(Atom { z0: 0.0, z1: top, prof: Prof::Cone { k: tan_half, r }, cap: false });
+                v.push(Atom { z0: 0.0, z1: top, prof: Prof::Cone { k: tan_half, r, r0 }, cap: false });
                 z = top;
             }
         } else if cr > 0.0 {
@@ -251,8 +261,9 @@ pub(super) enum Prof {
     /// Toroidal corner: rho = flat + sqrt(cr^2 - (cr - s)^2); a ball is
     /// `flat = 0`.
     Bull { flat: f64, cr: f64 },
-    /// Point cone, capped at the flute radius.
-    Cone { k: f64, r: f64 },
+    /// Point cone, capped at the flute radius: rho = r0 + k s, a flat
+    /// tip's face radius `r0` at its bottom (#3373; 0 on a point).
+    Cone { k: f64, r: f64, r0: f64 },
     /// Dovetail head (#1444): rho = r - k s, widest at its bottom.
     Dove { r: f64, k: f64 },
     /// Torus zone (#4004): rho = rc + sqrt(rad^2 - (s - sc)^2), a
@@ -306,7 +317,7 @@ impl Atom {
                 let t = (cr - s).clamp(0.0, cr);
                 flat + (cr * cr - t * t).max(0.0).sqrt()
             }
-            Prof::Cone { k, r } => (k * s).min(r),
+            Prof::Cone { k, r, r0 } => (r0 + k * s).min(r),
             Prof::Dove { r, k } => (r - k * s).max(0.0),
             Prof::Zone { rc, sc, rad } => {
                 let e = s - sc;

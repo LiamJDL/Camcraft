@@ -28,6 +28,8 @@ pub(super) struct Ahead {
     /// a predecessor's chamfer would evaporate a full disc of
     /// material that is really still standing.
     pub(super) cone: Option<f64>,
+    /// A flat-tip chamfer mill's face radius (#3373): the cone stands on it.
+    pub(super) flat: f64,
     /// #2441: true when `cone` is a twist drill with a cylindrical flute above it.
     pub(super) drill: bool,
     /// The bull nose's corner radius (M13.1, `stock_sim::bull_corner`):
@@ -142,6 +144,7 @@ fn collect(world: &World, name: &str, with_moves: bool, keep: impl Fn(&Option<St
                 .as_ref()
                 .is_some_and(|t| t.kind == crate::tools::ToolKind::BallNose),
             cone,
+            flat: tool.as_ref().and_then(camcraft_tools::taper::square_flat).unwrap_or(0.0),
             drill,
             // A nonsense corner falls back to the disc: over-reported
             // removal, the side `Tool::is_sane` keeps unreachable.
@@ -194,6 +197,10 @@ pub(super) fn digest_of(ahead: &[Ahead]) -> u64 {
                 Some(c) => {
                     h.write_u8(1);
                     h.write(&c.to_bits().to_le_bytes());
+                    // #3373: a flat tip is atom too (a point's stamp is unchanged).
+                    if a.flat > 0.0 {
+                        h.write(&a.flat.to_bits().to_le_bytes());
+                    }
                 }
                 None => h.write_u8(0),
             }

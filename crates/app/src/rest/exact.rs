@@ -66,7 +66,7 @@ impl ExactAhead {
         let ops: Vec<Vec<SimOp>> = self
             .ops
             .iter()
-            .map(|s| s.iter().map(|a| SimOp { moves: &a.moves, radius: a.radius, ball: a.ball, cone: a.cone, corner: a.corner }).collect())
+            .map(|s| s.iter().map(|a| SimOp { moves: &a.moves, radius: a.radius, ball: a.ball, cone: crate::stock_sim::Cone::of(a.cone, a.flat), corner: a.corner }).collect())
             .collect();
         let setups: Vec<SetupCut> = f.frames.iter().zip(&ops).map(|(r, o)| SetupCut { to_setup: back.then(r), ops: o }).collect();
         let within = [Within { body: &f.body, to_setup: back, facets: &f.stock }];

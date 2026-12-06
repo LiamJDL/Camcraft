@@ -384,7 +384,7 @@ fn cut_with(stock: &mut CarriedStock, moves: &[Move], radius: f64, ball: bool, c
             moves,
             radius,
             ball,
-            cone,
+            cone: cone.map(crate::stock_sim::Cone::sharp),
             corner: None,
         }])
         .expect("cut");

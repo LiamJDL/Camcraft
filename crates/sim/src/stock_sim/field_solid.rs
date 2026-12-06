@@ -34,7 +34,7 @@ pub(crate) enum ToolKind {
     Ball(f64),
     Shanked { r: f64, shank: f64 },
     Flat { r: f64, flank: f64 },
-    Taper { r: f64, cot: f64 },
+    Taper { r: f64, cot: f64, flat: f64 },
     Drill { r: f64, cot: f64, flank: f64 },
     Bull { r: f64, corner: f64, flank: f64 },
     /// The dovetail head (#1444, #4004), widest at `corner` above tip.
@@ -78,10 +78,15 @@ pub(crate) fn tool_kind(tool: &SdfTool) -> Result<ToolKind, StockError> {
             length("flank length", flank)?;
             ToolKind::Flat { r: *r, flank: *flank }
         }
-        SdfTool::Taper { r, cot } => {
+        SdfTool::Taper { r, cot, flat } => {
             radius(r)?;
             length("cone slope", cot)?;
-            ToolKind::Taper { r: *r, cot: *cot }
+            if !(flat.is_finite() && *flat >= 0.0 && *flat < *r) {
+                return Err(StockError::Invalid(format!(
+                    "field subtract: cone flat tip radius {flat} is not within [0, the radius {r})"
+                )));
+            }
+            ToolKind::Taper { r: *r, cot: *cot, flat: *flat }
         }
         SdfTool::Drill { r, cot, flank } => {
             radius(r)?;
@@ -205,8 +210,10 @@ pub(crate) fn upright_flat_foot(ax: [f64; 3], a: Point3, d: [f64; 3], q: Point3,
 pub(crate) enum RevKind {
     /// cylinder: radius `r`, from 0 to `flank` along the axis
     Flat { r: f64, flank: f64 },
-    /// truncated cone: apex at the anchor, up to radius `r`
-    Taper { r: f64, cot: f64 },
+    /// truncated cone: apex at the anchor, up to radius `r`; a flat tip
+    /// (#3373) is the face of radius `flat` at the anchor, the flank
+    /// from its edge: the trapezoid (0, 0) (flat, 0) (r, h) (0, h)
+    Taper { r: f64, cot: f64, flat: f64 },
     /// twist drill (#2441): cone up to `r * cot`, then cylinder of `r` up to `flank`
     Drill { r: f64, cot: f64, flank: f64 },
     /// bull nose (M13.1): cylinder of `r` to `flank`, its bottom edge
@@ -233,17 +240,19 @@ pub(crate) fn pose_dist(ax: [f64; 3], t: Point3, q: Point3, kind: &RevKind) -> f
                 e1.max(e2).max(e3)
             }
         }
-        RevKind::Taper { r, cot } => {
-            let h = r * cot;
-            let g1 = (rho * cot - zl) / (cot * cot + 1.0).sqrt();
-            if g1 <= 0.0 && zl <= h {
-                -g1.abs().min(h - zl) // inside: nearest face, flank or top
+        RevKind::Taper { r, cot, flat } => {
+            let h = (r - flat) * cot;
+            let g1 = ((rho - flat) * cot - zl) / (cot * cot + 1.0).sqrt();
+            if g1 <= 0.0 && zl <= h && zl >= 0.0 {
+                let d = -g1.abs().min(h - zl); // inside: nearest face, flank or top
+                if *flat > 0.0 { d.max(-zl) } else { d } // or the flat tip's face
             } else {
-                min3(
-                    dist_pt_seg2(rho, zl, 0.0, 0.0, *r, h), // the flank segment
-                    dist_pt_seg2(rho, zl, 0.0, h, *r, h),   // the top face
-                    rho.hypot(zl - zl.clamp(0.0, h)),       // the axis, revolved to points
-                )
+                let d = min3(
+                    dist_pt_seg2(rho, zl, *flat, 0.0, *r, h), // the flank segment
+                    dist_pt_seg2(rho, zl, 0.0, h, *r, h),     // the top face
+                    rho.hypot(zl - zl.clamp(0.0, h)),         // the axis, revolved to points
+                );
+                if *flat > 0.0 { d.min(dist_pt_seg2(rho, zl, 0.0, 0.0, *flat, 0.0)) } else { d }
             }
         }
         RevKind::Drill { r, cot, flank } => drill_dist(rho, zl, *r, *cot, *flank),
@@ -339,8 +348,17 @@ mod tests {
         let e = pose_dist(ax, p(0.0, 0.0, 0.0), p(0.0, 0.0, -2.0), &RevKind::Flat { r: 1.0, flank: 5.0 });
         assert_eq!(e, 2.0, "below the disc face it is the vertical excess");
         // The 45-degree cone, a point on its flank line: distance 0.
-        let f = pose_dist(ax, p(0.0, 0.0, 0.0), p(2.0, 0.0, 2.0), &RevKind::Taper { r: 4.0, cot: 1.0 });
+        let f = pose_dist(ax, p(0.0, 0.0, 0.0), p(2.0, 0.0, 2.0), &RevKind::Taper { r: 4.0, cot: 1.0, flat: 0.0 });
         assert!(f.abs() < 1e-12, "on the flank: {f}");
+        // #3373: the same cone with a flat tip of radius 1 - its flank
+        // one along, its face at the anchor, the steel under it air.
+        let flat = RevKind::Taper { r: 4.0, cot: 1.0, flat: 1.0 };
+        let at = |x: f64, z: f64| pose_dist(ax, p(0.0, 0.0, 0.0), p(x, 0.0, z), &flat);
+        assert!(at(3.0, 2.0).abs() < 1e-12, "on the flat-tip flank: {}", at(3.0, 2.0));
+        assert!(at(0.5, 0.0).abs() < 1e-12, "on the flat face: {}", at(0.5, 0.0));
+        assert!((at(0.5, -0.25) - 0.25).abs() < 1e-12, "under the face it is the drop: {}", at(0.5, -0.25));
+        assert!((at(0.5, 0.25) + 0.25).abs() < 1e-12, "just over the face it is inside by the rise: {}", at(0.5, 0.25));
+        assert!((at(2.0, 0.0) - 0.5f64.sqrt()).abs() < 1e-12, "beside the face, square off the flank: {}", at(2.0, 0.0));
         // Twist drill (45-degree half angle, cone height 3, shank to z 10).
         let drill = RevKind::Drill { r: 3.0, cot: 1.0, flank: 10.0 };
         assert!(pose_dist(ax, p(0.0, 0.0, 0.0), p(2.0, 0.0, 2.0), &drill).abs() < 1e-12, "on drill cone");

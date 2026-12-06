@@ -66,7 +66,7 @@ impl ArcKind {
             ArcKind::Ball { r } => ArcKind::Ball { r: *r },
             ArcKind::Shanked { r, shank } => ArcKind::Shanked { r: *r, shank: *shank },
             ArcKind::Rev(RevKind::Flat { r, flank }) => ArcKind::Rev(RevKind::Flat { r: *r, flank: *flank }),
-            ArcKind::Rev(RevKind::Taper { r, cot }) => ArcKind::Rev(RevKind::Taper { r: *r, cot: *cot }),
+            ArcKind::Rev(RevKind::Taper { r, cot, flat }) => ArcKind::Rev(RevKind::Taper { r: *r, cot: *cot, flat: *flat }),
             ArcKind::Rev(RevKind::Drill { r, cot, flank }) => {
                 ArcKind::Rev(RevKind::Drill { r: *r, cot: *cot, flank: *flank })
             }
@@ -220,7 +220,7 @@ impl ArcPiece {
             | ArcKind::Rev(RevKind::Bull { r, flank, .. })
             | ArcKind::Rev(RevKind::Dove { r, flank, .. }) => (*r, *flank),
             ArcKind::Rev(RevKind::Drill { r, cot, flank }) => (*r, flank.max(r * cot)),
-            ArcKind::Rev(RevKind::Taper { r, cot }) => (*r, r * cot),
+            ArcKind::Rev(RevKind::Taper { r, cot, flat }) => (*r, (r - flat) * cot),
         }
     }
 
@@ -330,7 +330,7 @@ fn arc_kind(kind: &ToolKind) -> Option<(f64, ArcKind)> {
         ToolKind::Ball(r) => (*r, ArcKind::Ball { r: *r }),
         ToolKind::Shanked { r, shank } => (*r, ArcKind::Shanked { r: *r, shank: *shank }),
         ToolKind::Flat { r, flank } => (0.0, ArcKind::Rev(RevKind::Flat { r: *r, flank: *flank })),
-        ToolKind::Taper { r, cot } => (0.0, ArcKind::Rev(RevKind::Taper { r: *r, cot: *cot })),
+        ToolKind::Taper { r, cot, flat } => (0.0, ArcKind::Rev(RevKind::Taper { r: *r, cot: *cot, flat: *flat })),
         ToolKind::Drill { r, cot, flank } => (0.0, ArcKind::Rev(RevKind::Drill { r: *r, cot: *cot, flank: *flank })),
         ToolKind::Bull { r, corner, flank } => (0.0, ArcKind::Rev(RevKind::Bull { r: *r, corner: *corner, flank: *flank })),
         ToolKind::Dove { r, cot, corner, flank } => {

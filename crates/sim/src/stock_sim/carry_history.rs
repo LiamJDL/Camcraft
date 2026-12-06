@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use super::carry_exact::{Frame, box_span};
 use super::carry_profile::Profile;
-use super::cut::SimOp;
+use super::cut::{Cone, SimOp};
 use super::dexel::Dexel;
 use super::field_arc::arc_sweeps;
 use super::field_cut::{SdfTool, chord_sweep, chords};
@@ -36,7 +36,7 @@ mod tests;
 #[derive(Clone)]
 pub(super) enum Shape {
     Sweep(Arc<Sweep>),
-    Cone(f64),
+    Cone(Cone),
 }
 
 #[derive(Clone)]
@@ -113,7 +113,7 @@ impl History {
                 return Err("exact side-on carry tool span is not finite".into());
             }
             let tool = match (op.cone, op.corner) {
-                (Some(cot), _) => SdfTool::Taper { r: op.radius, cot },
+                (Some(c), _) => SdfTool::Taper { r: op.radius, cot: c.cot, flat: c.flat },
                 (None, Some(corner)) => SdfTool::BullNose { r: op.radius, corner, flank },
                 (None, None) if op.ball => SdfTool::Shanked { r: op.radius, shank: flank },
                 _ => SdfTool::Flat { r: op.radius, flank },
@@ -125,8 +125,8 @@ impl History {
                     return Err("exact side-on carry tool coordinates exceed finite geometric arithmetic".into());
                 }
                 let profile = Arc::new(Profile::new(op, *m, chord_tol));
-                if let Some(cot) = op.cone {
-                    self.cuts.push(Cut { frame: Frame::IDENTITY, shape: Shape::Cone(cot), profile });
+                if let Some(c) = op.cone {
+                    self.cuts.push(Cut { frame: Frame::IDENTITY, shape: Shape::Cone(c), profile });
                     continue;
                 }
                 let pieces = match m.arc {
@@ -316,7 +316,7 @@ impl Cut {
     fn distance(&self, p: Point3) -> (f64, f64) {
         match &self.shape {
             Shape::Sweep(s) => (s.dist([0.0, 0.0, 1.0], p), s.residual()),
-            Shape::Cone(cot) => self.profile.cone_distance(p, *cot),
+            Shape::Cone(c) => self.profile.cone_distance(p, *c),
         }
     }
 

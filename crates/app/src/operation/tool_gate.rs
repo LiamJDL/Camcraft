@@ -53,16 +53,15 @@ fn setup_words(world: &World) -> String {
     }
 }
 
-/// The tool library, name-sorted, with each tool's kind. #3368: a flat
-/// or ball taper tip fits no operation yet, so it is not offered; nor
-/// is a form mill (#3369) or a held dovetail (#4691).
-fn library(world: &World) -> Vec<(String, ToolKind)> {
+/// The tool library, name-sorted, with each tool's kind. A tool the
+/// kind does not read is not offered: a flat or ball taper tip (#3368;
+/// 2D Chamfer reads a square flat one, #3373), a form mill (#3369), a
+/// held dovetail (#4691).
+fn library(world: &World, info: &KindInfo) -> Vec<(String, ToolKind)> {
     model::named_entities(world)
         .into_iter()
         .filter_map(|(name, e)| model::tool_of(world, &e).map(|t| (name, t)))
-        .filter(|(_, t)| {
-            !camcraft_tools::taper::is_unread_tip(t) && t.kind != ToolKind::FormMill && dovetail_hold(t).is_none()
-        })
+        .filter(|(_, t)| unread_tip_refusal(t, "", info).is_none() && dovetail_hold(t).is_none())
         .map(|(name, t)| (name, t.kind))
         .collect()
 }
@@ -72,7 +71,7 @@ fn library(world: &World) -> Vec<(String, ToolKind)> {
 /// inside each group).
 #[must_use]
 pub fn fitting_tools(world: &World, info: &KindInfo) -> Vec<String> {
-    let mut fit: Vec<(String, ToolKind)> = library(world).into_iter().filter(|(_, k)| info.accepts(*k)).collect();
+    let mut fit: Vec<(String, ToolKind)> = library(world, info).into_iter().filter(|(_, k)| info.accepts(*k)).collect();
     // #4741: a new Slot has a flat floor, and the quick-add mounts the
     // last name here. A ball (the round floor's tool) is listed before
     // the flat tools, so that pick is a flat tool when the library has one.
@@ -87,7 +86,7 @@ pub fn fitting_tools(world: &World, info: &KindInfo) -> Vec<String> {
 #[must_use]
 pub fn create_refusal(world: &World, info: &KindInfo) -> Option<String> {
     // #532: a kind that mounts no library tool needs none to exist.
-    if !info.mounts_tool() || library(world).iter().any(|(_, k)| info.accepts(*k)) {
+    if !info.mounts_tool() || library(world, info).iter().any(|(_, k)| info.accepts(*k)) {
         return None;
     }
     let hint = catalog_suggestion(&crate::tools::catalog(), info.tool_kinds)
@@ -255,7 +254,9 @@ pub fn tool_refusal(world: &World, info: &KindInfo, tool: &str, asks_reverse: bo
 /// it is a smaller tool than the real one, and its toolpath can gouge.
 /// The creation door ([`tool_refusal`]) and the generation and post door
 /// ([`tool_problem`]) both say it, so a tool edited to such a tip after
-/// its operations exist is refused too.
+/// its operations exist is refused too. #3373: 2D Chamfer reads a square
+/// flat tip (no corner radius) - its generator, the stock simulation
+/// and the gouge laws - so that tip is refused for every other kind.
 fn unread_tip_refusal(def: &Tool, tool: &str, info: &KindInfo) -> Option<String> {
     // #3369: no generator reads a form mill's outline yet. The 2D
     // Chamfer names the edge form work that opens it (#896).
@@ -269,6 +270,9 @@ fn unread_tip_refusal(def: &Tool, tool: &str, info: &KindInfo) -> Option<String>
             "'{tool}' is a form mill: a {} operation does not read its form outline yet{opens}",
             info.label
         ));
+    }
+    if info.ty == super::OpType::Chamfer2D && camcraft_tools::taper::square_flat(def).is_some() {
+        return None;
     }
     camcraft_tools::taper::is_unread_tip(def).then(|| {
         format!(

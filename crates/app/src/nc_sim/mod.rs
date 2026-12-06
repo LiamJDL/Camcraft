@@ -225,13 +225,14 @@ fn planned(sections: &[Section<'_>], setup: Option<&str>) -> Result<Vec<Planned>
     sections
         .iter()
         .map(|s| {
-            let tools::Atom { radius, ball, cone, corner, drill } = tools::atom(s.tool).map_err(NcSimError::Refused)?;
+            let tools::Atom { radius, ball, cone, flat, corner, drill } = tools::atom(s.tool).map_err(NcSimError::Refused)?;
             Ok(Planned {
                 name: format!("T{} (line {})", s.tool.number, first_line(s.src)),
                 moves: s.moves.clone(),
                 radius,
                 ball,
                 cone,
+                flat,
                 corner,
                 setup: setup.map(str::to_owned),
                 rotary: None,
@@ -314,7 +315,7 @@ pub fn simulate_nc(world: &World, program: &ParsedProgram, opts: &NcSimOptions) 
     let ops: Vec<SimOp<'_>> = prep
         .planned
         .iter()
-        .map(|p| SimOp { moves: &p.moves, radius: p.radius, ball: p.ball, cone: p.cone, corner: p.corner })
+        .map(|p| SimOp { moves: &p.moves, radius: p.radius, ball: p.ball, cone: crate::stock_sim::Cone::of(p.cone, p.flat), corner: p.corner })
         .collect();
     crate::stock_sim::simulate(&mut dex, &ops).map_err(|e| refused(e.to_string()))?;
 

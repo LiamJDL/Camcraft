@@ -102,10 +102,11 @@ pub enum SdfTool {
     Shanked { r: f64, shank: f64 },
     /// Flat endmill: disc of `r`, flank of `flank` along the axis.
     Flat { r: f64, flank: f64 },
-    /// Taper: cone of maximum cutting radius `r`, apex at the tip
-    /// (virtual sharp), side slope `cot` = cotangent of the half
-    /// angle from the axis, as the dexel's cone atom reads it.
-    Taper { r: f64, cot: f64 },
+    /// Taper: cone of maximum cutting radius `r`, its tip at the anchor
+    /// (a virtual sharp, or the face of a flat tip of radius `flat`,
+    /// #3373), side slope `cot` = cotangent of the half angle from the
+    /// axis, as the dexel's cone atom reads it.
+    Taper { r: f64, cot: f64, flat: f64 },
     /// Twist drill (#2441): cone of maximum radius `r` and side slope
     /// `cot` from the apex up to `r * cot`, transitioning into a
     /// cylindrical flute of radius `r` up to `flank` (`flank >= r * cot`).
@@ -338,7 +339,7 @@ pub(super) fn chord_sweep(kind: &ToolKind, ax: [f64; 3], a: Point3, b: Point3) -
             Sweep::Shanked { c0: add(a, off), c1: add(b, off), up: scale(ax, *shank), r: *r }
         }
         ToolKind::Flat { r, flank } => Sweep::Revolve { a, b, kind: RevKind::Flat { r: *r, flank: *flank } },
-        ToolKind::Taper { r, cot } => Sweep::Revolve { a, b, kind: RevKind::Taper { r: *r, cot: *cot } },
+        ToolKind::Taper { r, cot, flat } => Sweep::Revolve { a, b, kind: RevKind::Taper { r: *r, cot: *cot, flat: *flat } },
         ToolKind::Drill { r, cot, flank } => {
             Sweep::Revolve { a, b, kind: RevKind::Drill { r: *r, cot: *cot, flank: *flank } }
         }

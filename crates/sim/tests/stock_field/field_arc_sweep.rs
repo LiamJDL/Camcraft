@@ -20,7 +20,7 @@
 use camcraft_sim::cl::{ArcMove, Move, MoveKind};
 use camcraft_sim::geo2d::Point2;
 use camcraft_sim::geometry::{cube, Point3, Triangle};
-use camcraft_sim::stock_sim::{Backend, SimOp, Stock, DEV_TOL, FIELD_BAND};
+use camcraft_sim::stock_sim::{Backend, Cone, SimOp, Stock, DEV_TOL, FIELD_BAND};
 use std::f64::consts::PI;
 
 const FIELD: Backend = Backend::Field { band: FIELD_BAND };
@@ -55,6 +55,8 @@ enum Tool {
     Flat,
     Ball,
     Cone(f64),
+    /// #3373: a flat-tip cone, its slope and face radius.
+    FlatCone(f64, f64),
     Bull(f64),
 }
 
@@ -62,7 +64,8 @@ fn op(moves: &[Move], r: f64, t: Tool) -> SimOp<'_> {
     let (ball, cone, corner) = match t {
         Tool::Flat => (false, None, None),
         Tool::Ball => (true, None, None),
-        Tool::Cone(cot) => (false, Some(cot), None),
+        Tool::Cone(cot) => (false, Some(Cone::sharp(cot)), None),
+        Tool::FlatCone(cot, flat) => (false, Some(Cone { cot, flat }), None),
         Tool::Bull(c) => (false, None, Some(c)),
     };
     SimOp { moves, radius: r, ball, cone, corner }
@@ -86,8 +89,9 @@ fn the_field_cuts_every_tool_on_the_true_arc_like_the_column() {
     let base = |b| Stock::block(b, -6.0, -6.0, 6.0, 6.0, top, cell).expect("test block");
     let (col0, fld0) = (base(Backend::Column), base(FIELD));
     // The cone is steep enough to stand over the stock top from every
-    // tip (the field's cone has no shank above its widest radius).
-    let tools = [Tool::Flat, Tool::Ball, Tool::Cone(2.5), Tool::Bull(1.0)];
+    // tip (the field's cone has no shank above its widest radius); the
+    // flat-tip cone's 1.4 of flank at 3.5 stands 4.9 (#3373).
+    let tools = [Tool::Flat, Tool::Ball, Tool::Cone(2.5), Tool::FlatCone(3.5, 0.6), Tool::Bull(1.0)];
     let arcs = [(3.5, 0.4, 2.3, 2.0, 2.0), (3.5, 0.4, 2.3, 2.5, 1.0), (3.0, 2.5, -3.6, 0.5, 2.5), (1.5, -1.0, 5.0, 2.0, 0.5)];
     let r = 2.0;
     for t in tools {

@@ -17,7 +17,10 @@
 //!
 //! The path is one closed circuit per picked loop at one constant Z -
 //! `top_z - (minimum_cone_radius + width) * tan(angle_deg)`, the virtual
-//! tip the moves carry. The authored edge-break depth remains
+//! tip the moves carry. A flat-tip chamfer mill (#3373) carries its
+//! face instead, `tip_radius * tan(angle_deg)` higher, its flank on the
+//! same chamfer face; the cone band must start on that flank, so the
+//! minimum cone radius is at least the tip radius. The authored edge-break depth remains
 //! `width * tan(angle_deg)`. The zero-radius ride keeps its old path.
 //! The congruence doors (the tool's cone, its reach) stand in the
 //! app's dispatch where the Tool is visible; here the law is stated
@@ -45,6 +48,9 @@ pub struct ChamferParams {
     pub angle_deg: f64,
     /// Inner radius of the selected cone band, measured from its axis.
     pub minimum_cone_radius: f64,
+    /// A flat-tip chamfer mill's face radius (#3373), 0 for a point:
+    /// the moves carry the face, not the virtual sharp.
+    pub tip_radius: f64,
     pub clearance_z: f64,
     /// Hop plane; validated at or above `top_z`, never the corner -
     /// between the corner and the top the wall still stands.
@@ -91,6 +97,15 @@ impl ChamferParams {
                 "tip offset must be non-negative".into(),
             ));
         }
+        if !(self.tip_radius.is_finite() && self.tip_radius >= 0.0) {
+            return Err(GenError::Invalid("flat tip radius must be finite and non-negative".into()));
+        }
+        if self.minimum_cone_radius < self.tip_radius {
+            return Err(GenError::Invalid(format!(
+                "the cone band must start on the flank: minimum cone radius {} is inside the flat tip's radius {}",
+                self.minimum_cone_radius, self.tip_radius
+            )));
+        }
         if !(0.0..90.0).contains(&self.angle_deg) {
             return Err(GenError::Invalid(
                 "chamfer angle must be between 0 and 90 degrees".into(),
@@ -130,11 +145,12 @@ impl ChamferParams {
         }
     }
 
-    /// The virtual cone tip that the CL move carries.
+    /// The tip that the CL move carries: the virtual cone tip, or a flat
+    /// tip's face (#3373).
     #[must_use]
     pub fn tip_z(&self) -> f64 {
         self.top_z
-            - (self.minimum_cone_radius + self.width)
+            - (self.minimum_cone_radius + self.width - self.tip_radius)
                 * self.angle_deg.to_radians().tan()
     }
 }

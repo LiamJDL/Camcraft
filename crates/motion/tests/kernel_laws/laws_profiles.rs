@@ -191,6 +191,7 @@ fn chamfer_2d_readings_of_the_old_planner() {
             width: 1.0,
             angle_deg: 45.0,
             minimum_cone_radius: 0.0,
+            tip_radius: 0.0,
             clearance_z: 10.0,
             retract_z: None,
             top_z: TOP,

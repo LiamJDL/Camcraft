@@ -3081,7 +3081,8 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
         // 90-degree tool), and its cone must reach the selected band's
         // outer radius. The ideal cone has to stand
         // `(minimum_cone_radius + width) * tan(angle)` above its virtual
-        // tip. `side` names the air side for loops and open runs.
+        // tip - a flat tip's radius less above its face (#3373). `side`
+        // names the air side for loops and open runs.
         OpParams::Chamfer2D {
             width,
             angle_deg,
@@ -3122,7 +3123,8 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
                     tool.diameter * 0.5
                 )));
             }
-            let reach = outer_radius * angle_deg.to_radians().tan();
+            let flat = camcraft_tools::taper::square_flat(&tool).unwrap_or(0.0);
+            let reach = (outer_radius - flat) * angle_deg.to_radians().tan();
             if tool.flute_len < reach - 1e-9 {
                 // The depth is DERIVED, and a derived float must not
                 // reach the user as its bits: tan(45 degrees) is
@@ -3145,6 +3147,7 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
                 width: *width,
                 angle_deg: *angle_deg,
                 minimum_cone_radius: *minimum_cone_radius,
+                tip_radius: flat,
                 clearance_z: hl.clearance,
                 retract_z: hl.retract,
                 top_z: req_z(hl.top, "Top of Part Z")?,

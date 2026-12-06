@@ -230,7 +230,7 @@ fn the_flat_sweep_says_cylinder_not_column() {
 fn the_cone_sweep_reads_its_profile_in_the_axis_frame() {
     let mut f = field();
     let m = feed_mv(p(5.5, 5.5, 7.5), p(5.5, 5.5, 8.5));
-    let t = SdfTool::Taper { r: 2.0, cot: 1.0 };
+    let t = SdfTool::Taper { r: 2.0, cot: 1.0, flat: 0.0 };
     let ax = [0.0, 0.0, 1.0];
     check(
         &mut f,
@@ -251,7 +251,7 @@ fn tilted_poses_ride_their_stated_axis() {
     let mut f = field();
     let m1 = mv(MoveKind::Feed, p(5.0, 5.0, 6.0), p(5.0, 5.0, 6.5), Some(ax));
     let m2 = mv(MoveKind::Plunge, p(5.0, 5.0, 9.0), p(5.0, 5.0, 9.0), Some(ax));
-    let t1 = SdfTool::Taper { r: 2.0, cot: 1.0 };
+    let t1 = SdfTool::Taper { r: 2.0, cot: 1.0, flat: 0.0 };
     let t2 = SdfTool::Ball { r: 1.0 };
     let bc = addv(m2.from, scale(ax, 1.0)); // the lifted center
     // The moves' claims combine by max, which for the distances is
@@ -382,7 +382,7 @@ fn nonsense_inputs_refuse_by_name() {
     assert!(s(&refuse(&m, &SdfTool::Ball { r: f64::NAN })).contains("radius"));
     assert!(s(&refuse(&m, &SdfTool::Flat { r: -1.0, flank: 5.0 })).contains("radius"));
     assert!(s(&refuse(&m, &SdfTool::Flat { r: 1.0, flank: f64::INFINITY })).contains("flank"));
-    assert!(s(&refuse(&m, &SdfTool::Taper { r: 1.0, cot: 0.0 })).contains("slope"));
+    assert!(s(&refuse(&m, &SdfTool::Taper { r: 1.0, cot: 0.0, flat: 0.0 })).contains("slope"));
     let mut f = field();
     assert!(s(&f.subtract(&m, &SdfTool::Ball { r: 1.0 }, -1.0).unwrap_err()).contains("tolerance"));
     assert!(s(&f.subtract(&m, &SdfTool::Ball { r: 1.0 }, f64::NAN).unwrap_err()).contains("tolerance"));

@@ -1,4 +1,5 @@
-//! #3153 operation-layer pins for the 2D Chamfer cone band.
+//! #3153 operation-layer pins for the 2D Chamfer cone band, and #3373's
+//! flat-tip chamfer mill on it.
 //!
 //! Gate map (#3153): covers app::operation (generate, params, staleness),
 //! app::project (ParamsDto and v80 migration), app::posting, and
@@ -52,6 +53,11 @@ fn taper(diameter: f64, flute_len: f64) -> Tool {
         form: None,
         tip_form: Default::default(),
     }
+}
+
+/// #3373: a flat-tip chamfer mill, its face `tip_diameter` across.
+fn flat_taper(diameter: f64, flute_len: f64, tip_diameter: f64) -> Tool {
+    Tool { tip_form: camcraft_app::tools::TaperTip::Flat, tip_diameter, ..taper(diameter, flute_len) }
 }
 
 fn params(minimum_cone_radius: f64) -> OpParams {
@@ -144,6 +150,31 @@ fn six_mm_tool_posts_the_two_to_three_band_and_one_mm_break() {
         posting::verification_gate(&world).is_empty(),
         "the stock simulation credits only the authored 1 mm break"
     );
+}
+
+#[test]
+fn a_flat_tip_rides_its_face_and_the_simulation_credits_only_the_break() {
+    // A D2.05 face on the 90-degree cone: the band from 1.5 to 2.5
+    // stands 1.475 over the face, so the face rides at Z 18.525.
+    let (world, mut history) = world(flat_taper(6.0, 3.0, 2.05));
+    generate(&world, &mut history, "CHM", params(1.5));
+    let e = model::find_by_name(&world, "CHM").expect("operation");
+    let cached = model::toolpath_of(&world, &e).expect("cached path");
+    let feeds: Vec<_> = cached.path.moves.iter().filter(|m| m.kind == MoveKind::Feed).collect();
+    assert!(!feeds.is_empty());
+    assert!(feeds.iter().all(|m| (m.to.z - 18.525).abs() < 1e-12), "{feeds:?}");
+    let b = cached.path.breaks.first().expect("declared break");
+    assert!((b.depth - 1.0).abs() < 1e-12 && (b.width() - 1.0).abs() < 1e-12, "{b:?}");
+    assert!(cached.warnings.is_empty(), "{:?}", cached.warnings);
+    assert_eq!(camcraft_app::operation::status_of(&world, &e), OpStatus::Ok);
+    assert!(
+        posting::verification_gate(&world).is_empty(),
+        "the stock simulation reads the flat tip and credits only the authored 1 mm break"
+    );
+    let why = camcraft_app::operation::generate(&world, &op(TOOL, params(1.0)), "")
+        .expect_err("the band must start on the flank")
+        .to_string();
+    assert!(why.contains("inside the flat tip's radius"), "{why}");
 }
 
 #[test]

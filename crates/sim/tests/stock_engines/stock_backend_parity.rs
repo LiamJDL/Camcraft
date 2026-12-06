@@ -51,7 +51,7 @@ fn block(b: Backend) -> Stock {
 
 fn sim(moves: &[Move], r: f64, ball: bool, cone: Option<f64>) -> (Stock, Stock) {
     let (mut c, mut f) = (block(Backend::Column), block(Backend::Field { band: FIELD_BAND }));
-    let ops = [SimOp { moves, radius: r, ball, cone, corner: None }];
+    let ops = [SimOp { moves, radius: r, ball, cone: cone.map(camcraft_sim::stock_sim::Cone::sharp), corner: None }];
     c.simulate(&ops).expect("column program must run");
     f.simulate(&ops).expect("field program must run");
     (c, f)
@@ -316,7 +316,7 @@ fn cylinder_stock_agrees_where_both_own_the_column() {
 fn refusals_say_the_same_words_either_way() {
     fn sim_err(b: Backend, moves: &[Move], r: f64, ball: bool, cone: Option<f64>) -> String {
         let mut s = block(b);
-        let ops = [SimOp { moves, radius: r, ball, cone, corner: None }];
+        let ops = [SimOp { moves, radius: r, ball, cone: cone.map(camcraft_sim::stock_sim::Cone::sharp), corner: None }];
         s.simulate(&ops).err().map(|e| e.to_string()).expect("must refuse")
     }
     let m = [feed(p(5.0, 5.0, 2.0), p(5.0, 5.0, 2.0))];

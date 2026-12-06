@@ -122,6 +122,11 @@ fn key(world: &World, chain: &Chain, min_r: f64, through_consumer: bool) -> Opti
                     None => h.write_u8(0),
                 }
             }
+            // #3373: a flat tip is atom too (a point's digest is unchanged).
+            if a.flat > 0.0 {
+                h.write_u8(0xf1);
+                f(&mut h, a.flat);
+            }
             h.write_usize(a.moves.len());
             a.moves.iter().for_each(|m| write_move(&mut h, m));
         }

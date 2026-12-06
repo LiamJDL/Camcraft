@@ -5,7 +5,7 @@ use camcraft_tools::meridian::{Bound, MeridianAtom};
 use camcraft_tools::undercut::cutter;
 
 use super::probe::{Atom, Cutter};
-use crate::tools::{Tool, ToolKind};
+use crate::tools::{TaperTip, Tool, ToolKind};
 
 const TOL: f64 = 1e-9;
 
@@ -23,6 +23,9 @@ fn cases() -> Vec<(&'static str, Tool)> {
         ("drill", mill(ToolKind::Drill, 8.0, 0.0, 118.0, 30.0)),
         ("chamfer", mill(ToolKind::Taper, 10.0, 0.0, 90.0, 20.0)),
         ("tall cone", mill(ToolKind::Taper, 10.0, 0.0, 30.0, 5.0)),
+        // #3373: a square flat tip's cone stands on its face.
+        ("flat-tip chamfer", Tool { tip_form: TaperTip::Flat, tip_diameter: 2.05, ..mill(ToolKind::Taper, 10.0, 0.0, 90.0, 20.0) }),
+        ("tall flat-tip cone", Tool { tip_form: TaperTip::Flat, tip_diameter: 2.05, ..mill(ToolKind::Taper, 10.0, 0.0, 30.0, 5.0) }),
         ("t-slot", cutter(ToolKind::TSlot, 20.0, 5.0, 10.0, 10.0, 0.0)),
         ("keyseat", cutter(ToolKind::Keyseat, 25.0, 3.0, 10.0, 15.0, 0.0)),
         ("dovetail", cutter(ToolKind::Dovetail, 20.0, 5.0, 8.0, 10.0, 60.0)),
@@ -41,6 +44,18 @@ fn same_solid(name: &str, m: &MeridianAtom, c: &Atom) {
         let (a, b) = (m.rho(z), c.rho(z));
         assert!((a - b).abs() <= TOL, "{name}: rho({z}) {a} vs {b}");
     }
+}
+
+#[test]
+fn a_square_flat_tip_lifts_nothing_under_its_face_and_rises_on_its_flank() {
+    let flat = Tool { tip_form: TaperTip::Flat, tip_diameter: 2.05, ..mill(ToolKind::Taper, 10.0, 0.0, 90.0, 20.0) };
+    let c = Cutter::of(&flat);
+    assert!((c.tip_flat - 1.025).abs() <= TOL, "{}", c.tip_flat);
+    for (rho, lift) in [(0.0, 0.0), (1.0, 0.0), (1.025, 0.0), (2.025, 1.0), (5.0, 3.975)] {
+        assert!((c.lift_at(rho) - lift).abs() <= TOL, "lift at {rho}: {} vs {lift}", c.lift_at(rho));
+    }
+    let rounded = Tool { corner_r: 0.3, ..flat };
+    assert_eq!(Cutter::of(&rounded).tip_flat, 0.0, "a rounded flat is not read as a square one");
 }
 
 #[test]

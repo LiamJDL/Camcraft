@@ -13,8 +13,9 @@
 //! (the default) is the cone's point: it states no tip diameter, and its
 //! `corner_r` stays inert, as before this module.
 //!
-//! No generator, simulation or collision law reads a flat or ball tip
-//! yet: the operation doors refuse such a tool by name
+//! The 2D Chamfer, the stock simulation and the gouge laws read a square
+//! flat tip ([`square_flat`], #3373). No other generator reads a flat or
+//! ball tip yet: the operation doors refuse such a tool by name
 //! ([`is_unread_tip`]), so no toolpath reads it as a sharp cone.
 
 use serde::{Deserialize, Serialize};
@@ -97,11 +98,22 @@ impl Tip {
     }
 }
 
-/// Is this a tapered mill whose tip no generator reads yet (a flat or
-/// ball tip)? The operation doors refuse it by name.
+/// Is this a tapered mill with a flat or ball tip? Every operation door
+/// refuses it by name, except the 2D Chamfer for a [`square_flat`] tip.
 #[must_use]
 pub fn is_unread_tip(t: &Tool) -> bool {
     t.kind == ToolKind::Taper && !t.tip_form.is_sharp()
+}
+
+/// The face radius of a square flat-tip chamfer mill (#3373): a flat
+/// tip with no corner radius, narrower than the tool - the one
+/// non-sharp tip 2D Chamfer, the stock simulation and the gouge laws
+/// read. `None` for every other tool or tip.
+#[must_use]
+pub fn square_flat(t: &Tool) -> Option<f64> {
+    tip(t)
+        .filter(|g| t.tip_form == TaperTip::Flat && g.corner_r == 0.0 && g.r_flat > 0.0 && g.r_flat < t.diameter * 0.5)
+        .map(|g| g.r_flat)
 }
 
 /// The tip of a flat or ball taper, from its numbers. `None` for a sharp

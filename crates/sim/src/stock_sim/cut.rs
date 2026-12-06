@@ -13,9 +13,10 @@ use crate::geometry::Triangle;
 /// torus-cornered end mill, `0 < corner <= radius`. Before it the
 /// bull nose swept the flat disc, over-reporting removal beside every
 /// fillet wall; now the corner leaves what the real tool leaves.
-/// `cone` picks the exact cone atom for a chamfer mill (M2.4 B): the
-/// cotangent of the cone's half-angle from the axis, moves read as the
-/// path of the virtual sharp on the axis. `ball`, `cone` and `corner`
+/// `cone` picks the exact cone atom for a chamfer mill (M2.4 B,
+/// [`Cone`]), moves read as the path of its tip on the axis: the
+/// virtual sharp of a pointed cone, the face centre of a flat-tip one
+/// (#3373). `ball`, `cone` and `corner`
 /// are the kind's exclusive choice upstream, and `simulate` refuses
 /// any contradictory pair rather than silently preferring one atom.
 #[derive(Clone, Copy, Debug)]
@@ -23,8 +24,33 @@ pub struct SimOp<'a> {
     pub moves: &'a [Move],
     pub radius: f64,
     pub ball: bool,
-    pub cone: Option<f64>,
+    pub cone: Option<Cone>,
     pub corner: Option<f64>,
+}
+
+/// A chamfer mill's cone: `cot`, the cotangent of its half-angle from
+/// the axis, and `flat`, the radius of its flat tip (#3373), 0 for a
+/// point. Its steel stands `cot * max(0, rho - flat)` above the tip at
+/// `rho` from the axis, out to the tool radius.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cone {
+    pub cot: f64,
+    pub flat: f64,
+}
+
+impl Cone {
+    /// A pointed cone of slope `cot`.
+    #[must_use]
+    pub const fn sharp(cot: f64) -> Self {
+        Self { cot, flat: 0.0 }
+    }
+
+    /// The cone of slope `cot`, if there is one, on a flat tip of
+    /// radius `flat` (0 for a point).
+    #[must_use]
+    pub fn of(cot: Option<f64>, flat: f64) -> Option<Self> {
+        cot.map(|cot| Self { cot, flat })
+    }
 }
 
 /// The lattice law, stated once (and the same numbers `envelope_scan`
@@ -185,7 +211,7 @@ pub fn simulate(dex: &mut Dexel, ops: &[SimOp]) -> Result<(), StockError> {
     for op in ops {
         for m in op.moves {
             match (op.cone, op.corner) {
-                (Some(cot), _) => dex.subtract_cone(m, op.radius, cot, chord_tol),
+                (Some(c), _) => dex.subtract_cone(m, op.radius, c, chord_tol),
                 (None, Some(c)) => dex.subtract_bull(m, op.radius, c, chord_tol),
                 (None, None) if op.ball => dex.subtract_ball(m, op.radius, chord_tol),
                 (None, None) => dex.subtract(m, op.radius, chord_tol),
@@ -252,11 +278,16 @@ pub(crate) fn check_ops(ops: &[SimOp]) -> Result<(), StockError> {
                 )));
             }
         }
-        if op.cone.is_some_and(|c| !(c.is_finite() && c > 0.0)) {
-            return Err(StockError::Invalid(format!(
-                "op {i} cone slope {:?} is not finite-positive",
-                op.cone
-            )));
+        if let Some(c) = op.cone {
+            if !(c.cot.is_finite() && c.cot > 0.0) {
+                return Err(StockError::Invalid(format!("op {i} cone slope {} is not finite-positive", c.cot)));
+            }
+            if !(c.flat.is_finite() && c.flat >= 0.0 && c.flat < op.radius) {
+                return Err(StockError::Invalid(format!(
+                    "op {i} cone flat tip radius {} is not within [0, the tool radius {})",
+                    c.flat, op.radius
+                )));
+            }
         }
     }
     Ok(())

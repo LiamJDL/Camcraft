@@ -1,7 +1,7 @@
 //! The retained column tool profile, including its continuous shank.
 //! Provenance: the existing dexel atoms and a convex cone/cylinder intersection.
 
-use super::cut::SimOp;
+use super::cut::{Cone, SimOp};
 use super::dexel::{Dexel, reach};
 use super::dexel_arc::{ArcSweep, piece_min};
 use crate::cl::{Move, MoveKind};
@@ -11,7 +11,7 @@ use crate::geometry::Point3;
 pub(super) struct Profile {
     pub(super) motion: Move,
     pub(super) radius: f64,
-    pub(super) cone: Option<f64>,
+    pub(super) cone: Option<Cone>,
     pub(super) ball: bool,
     corner: Option<f64>,
     pub(super) chord_tol: f64,
@@ -79,7 +79,7 @@ impl Profile {
         }
         let mut d = Dexel::from_grid(x - 0.5, y - 0.5, 1.0, 1, 1, f64::INFINITY, vec![f64::INFINITY]);
         match (self.cone, self.corner) {
-            (Some(cot), _) => d.subtract_cone(&self.motion, self.radius, cot, self.chord_tol),
+            (Some(c), _) => d.subtract_cone(&self.motion, self.radius, c, self.chord_tol),
             (None, Some(c)) => d.subtract_bull(&self.motion, self.radius, c, self.chord_tol),
             _ if self.ball => d.subtract_ball(&self.motion, self.radius, self.chord_tol),
             _ => d.subtract(&self.motion, self.radius, self.chord_tol),
@@ -89,11 +89,15 @@ impl Profile {
 
     /// A 1-Lipschitz implicit cone with an unlimited cylindrical shank.
     /// No internal cap exists where the cone reaches its full radius.
-    pub(super) fn cone_distance(&self, p: Point3, cot: f64) -> (f64, f64) {
+    /// A flat tip (#3373) moves the flank out by `flat` and adds the
+    /// face's plane, which the flank's line alone runs under.
+    pub(super) fn cone_distance(&self, p: Point3, cone: Cone) -> (f64, f64) {
+        let Cone { cot, flat } = cone;
         let pose = |a: Point3| {
             let rho = (p.x - a.x).hypot(p.y - a.y);
             let norm = cot.hypot(1.0);
-            (rho - self.radius).max(rho * (cot / norm) - (p.z - a.z) / norm)
+            let d = (rho - self.radius).max((rho - flat) * (cot / norm) - (p.z - a.z) / norm);
+            if flat > 0.0 { d.max(a.z - p.z) } else { d }
         };
         let m = &self.motion;
         if let Some(sw) = m.arc.filter(|a| a.plane.is_xy()).and_then(|a| ArcSweep::of(m, a)) {

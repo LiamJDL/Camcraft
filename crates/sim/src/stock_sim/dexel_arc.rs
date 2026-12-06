@@ -41,6 +41,7 @@
 //!   real evaluation, so a search can only stop at or ABOVE the true
 //!   minimum: the column is never lowered past where the tool went.
 
+use super::cut::Cone;
 use super::dexel::Dexel;
 use super::dexel_bull::golden;
 
@@ -61,8 +62,8 @@ pub(super) enum Atom {
     Flat,
     /// The ball nose: a sphere of the tool radius, centre `r` above the tip.
     Ball,
-    /// The chamfer cone: `cot` of its half-angle from the axis.
-    Cone(f64),
+    /// The chamfer cone: its slope and its flat tip ([`Cone`], #3373).
+    Cone(Cone),
     /// The bull nose: its corner radius `c`, `0 < c <= r`.
     Bull(f64),
 }
@@ -74,7 +75,7 @@ impl Atom {
         match self {
             Atom::Flat => 0.0,
             Atom::Ball => r - (r * r - d * d).max(0.0).sqrt(),
-            Atom::Cone(cot) => cot * d,
+            Atom::Cone(c) => c.cot * (d - c.flat).max(0.0),
             Atom::Bull(c) => {
                 let e = (d - (r - c)).max(0.0);
                 c - (c * c - e * e).max(0.0).sqrt()
@@ -92,7 +93,7 @@ impl Atom {
         let dist_bend = (hi > 0.0).then(|| (lo / hi).clamp(-1.0, 1.0).acos());
         match self {
             Atom::Flat => [None, None],
-            Atom::Cone(_) => [dist_bend, None],
+            Atom::Cone(c) => [dist_bend, flat_edge(c.flat, rad, rho)],
             Atom::Ball => {
                 // z - sqrt(C + B cos u): convex wherever
                 // B cos^2 u + 2 C cos u + B >= 0, which only fails
@@ -101,14 +102,18 @@ impl Atom {
                 let root = (b > 0.0 && c > b).then(|| ((-c + (c * c - b * b).sqrt()) / b).clamp(-1.0, 1.0).acos());
                 [root, None]
             }
-            Atom::Bull(c) => {
-                let flat = r - c;
-                let s = (flat * flat - (rad - rho).powi(2)) / (4.0 * rad * rho);
-                let edge = (s > 0.0 && s < 1.0 && s.is_finite()).then(|| 2.0 * s.sqrt().asin());
-                [dist_bend, edge]
-            }
+            Atom::Bull(c) => [dist_bend, flat_edge(r - c, rad, rho)],
         }
     }
+}
+
+/// The `|u|` at which a column at `rho` from the arc's centre stands
+/// `flat` from the arc point (radius `rad`): the edge of a flat face -
+/// the bull's disc, a flat-tip cone's face (#3373) - where the bottom
+/// bends; `None` when the window holds no such angle (a sharp cone).
+fn flat_edge(flat: f64, rad: f64, rho: f64) -> Option<f64> {
+    let s = (flat * flat - (rad - rho).powi(2)) / (4.0 * rad * rho);
+    (s > 0.0 && s < 1.0 && s.is_finite()).then(|| 2.0 * s.sqrt().asin())
 }
 
 /// One XY arc read as a circle: centre, radius, start bearing, travel
@@ -192,7 +197,7 @@ impl Dexel {
                     Point3::new(m.to.x, m.to.y, m.to.z + r),
                     r,
                 ),
-                Atom::Cone(cot) => self.cut_cone(m.from, m.to, r, cot),
+                Atom::Cone(c) => self.cut_cone(m.from, m.to, r, c),
                 Atom::Bull(c) => self.cut_bull(m.from, m.to, r, c),
             }
             return;

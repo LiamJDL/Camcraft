@@ -1,5 +1,6 @@
 //! Split from `stock_sim.rs` by M5.0.1; structure only.
 
+use super::cut::Cone;
 use super::dexel_arc::Atom;
 use super::kernel::{cells_across, MAX_CELLS_PER_AXIS, StockError};
 use super::tiles::{Tile, TILE};
@@ -145,10 +146,14 @@ impl Dexel {
     /// The `min` with the column's own top makes the atom
     /// self-limiting: a column beyond the surface's reach simply
     /// keeps its stock, which is why no footprint cap is needed here.
-    pub fn cut_cone(&mut self, a: Point3, b: Point3, r: f64, cot: f64) {
+    /// A flat tip (#3373) reads `cot * max(0, d(t) - flat)`: still
+    /// convex, its one new bend where `d(t) = flat` - the flat face's
+    /// edge, `reach` at the flat's radius - evaluated too.
+    pub fn cut_cone(&mut self, a: Point3, b: Point3, r: f64, cone: Cone) {
         if !(a.is_finite() && b.is_finite()) || !(r.is_finite() && r >= 0.0) {
             return; // the cut_chord gate: validation lives upstream
         }
+        let Cone { cot, flat } = cone;
         let (dx, dy) = (b.x - a.x, b.y - a.y);
         let dd = dx * dx + dy * dy;
         let k = b.z - a.z;
@@ -171,7 +176,7 @@ impl Dexel {
                 let f = |t: f64| {
                     let ex = wx - dx * t;
                     let ey = wy - dy * t;
-                    a.z + k * t + cot * (ex * ex + ey * ey).sqrt()
+                    a.z + k * t + cot * ((ex * ex + ey * ey).sqrt() - flat).max(0.0)
                 };
                 let t_c = if dd > f64::EPSILON {
                     (wx * dx + wy * dy) / dd
@@ -179,6 +184,11 @@ impl Dexel {
                     0.0
                 };
                 let mut cut = f(t0).min(f(t1)).min(f(t_c.clamp(t0, t1)));
+                if flat > 0.0
+                    && let Some((u0, u1)) = reach(wx, wy, dx, dy, flat)
+                {
+                    cut = cut.min(f(u0)).min(f(u1));
+                }
                 if dd > f64::EPSILON {
                     // (t*dd - wd)^2 = (k*tan a)^2 * rho(t)^2, tan a = 1/cot.
                     let wd = wx * dx + wy * dy;
@@ -222,20 +232,20 @@ impl Dexel {
     /// and no center lift applies (a ball's center is above its tip;
     /// a cone's apex is its tip). XY arcs sweep the true arc under the
     /// same helix law as `subtract` (`dexel_arc`).
-    pub fn subtract_cone(&mut self, m: &Move, r: f64, cot: f64, chord_tol: f64) {
+    pub fn subtract_cone(&mut self, m: &Move, r: f64, cone: Cone, chord_tol: f64) {
         if m.kind == MoveKind::Rapid || !m.is_finite() {
             return;
         }
         match m.arc {
-            None => self.cut_cone(m.from, m.to, r, cot),
+            None => self.cut_cone(m.from, m.to, r, cone),
             // XZ / YZ arcs (M11.2 A): their own 3-D chords.
             Some(arc) if !arc.plane.is_xy() => {
                 for (a, b) in super::arc_true::arc_chords3(m, chord_tol) {
-                    self.cut_cone(a, b, r, cot);
+                    self.cut_cone(a, b, r, cone);
                 }
             }
             // XY arcs sweep the true arc (#402), not chords.
-            Some(arc) => self.cut_xy_arc(m, arc, r, Atom::Cone(cot)),
+            Some(arc) => self.cut_xy_arc(m, arc, r, Atom::Cone(cone)),
         }
     }
 

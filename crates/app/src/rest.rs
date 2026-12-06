@@ -241,7 +241,7 @@ fn sweep(held: &mut Held, ahead: &[Ahead]) -> Result<(), String> {
             .zip(&tips)
             .map(|(a, tip)| match a.nose {
                 Some(n) => (SimOp { moves: tip, radius: n, ball: true, cone: None, corner: None }, false),
-                None => (SimOp { moves: &a.moves, radius: a.radius, ball: a.ball, cone: a.cone, corner: a.corner }, a.drill),
+                None => (SimOp { moves: &a.moves, radius: a.radius, ball: a.ball, cone: crate::stock_sim::Cone::of(a.cone, a.flat), corner: a.corner }, a.drill),
             })
             .collect();
         simulate_ahead(held, &ops)

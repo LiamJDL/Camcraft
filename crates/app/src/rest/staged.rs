@@ -53,7 +53,7 @@ impl StagedPrior {
                 let runs: Vec<(SimOp, bool)> = ahead
                     .iter()
                     .filter(|a| a.cut)
-                    .map(|a| (SimOp { moves: &a.moves, radius: a.radius, ball: a.ball, cone: a.cone, corner: a.corner }, a.drill))
+                    .map(|a| (SimOp { moves: &a.moves, radius: a.radius, ball: a.ball, cone: crate::stock_sim::Cone::of(a.cone, a.flat), corner: a.corner }, a.drill))
                     .collect();
                 simulate_ahead(&mut held, &runs).map_err(refused)?;
                 PriorState { grid: Some(held.into_tops().map_err(refused)?), digest: Some(digest) }
