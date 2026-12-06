@@ -77,7 +77,12 @@ fn document(stock: StockShape, at: Location, cut1: f64, deg: f64) -> (World, His
 
 /// The top of the part as Setup2 holds it.
 fn part_top(world: &World) -> f64 {
-    let tris = parts_facets_in(world, Some("Setup2"));
+    top_in(world, "Setup2")
+}
+
+/// The top of the part as `setup` holds it.
+fn top_in(world: &World, setup: &str) -> f64 {
+    let tris = parts_facets_in(world, Some(setup));
     tris.iter().flat_map(|t| [t.a.z, t.b.z, t.c.z]).fold(f64::NEG_INFINITY, f64::max)
 }
 
@@ -183,6 +188,40 @@ fn seated_riser_reads_no_penetration() {
         add_face(&world, &mut h, "Face2", SrcRef::Entity("part".into()), part_top(&world));
         let problems = carried_fixture_problems(&world);
         assert_eq!(!problems.is_empty(), clash, "riser top at {top}: {problems:?}");
+    }
+}
+
+/// The same riser under a part the machine turns twice on one hold: Setup2
+/// and Setup3 both hold on Setup1. The body Setup3 is entered with has been
+/// read through two turns, and a turned read is never smaller than the stock:
+/// a seat that is a wall (after a side-on turn of a from-model stock) or a
+/// slope (after a tilt) in the frame before reads cells proud of itself.
+/// The riser does not move against the part and cuts only remove material,
+/// so it is judged where it is fitted: seated is contact in every setup, and
+/// the same riser 1 into the part is refused.
+#[test]
+fn a_riser_seated_through_two_turns_reads_no_penetration() {
+    let block = || StockShape::Box { dx: 60.0, dy: 60.0, dz: 16.0 };
+    let from_model = || StockShape::FromModel { source: "part".into() };
+    for (stock, first, second) in [(block(), 40.0, 70.0), (from_model(), 90.0, 30.0), (from_model(), 40.0, 70.0)] {
+        for (top, clash) in [(0.0, false), (1.0, true)] {
+            let (world, mut h) = document(stock.clone(), Location::default(), 16.0, first);
+            let e = model::spawn(&world, "Riser");
+            model::set_facets(&world, &e, slab(Point3::new(-50.0, -50.0, top - 10.0), Point3::new(50.0, 50.0, top)).into());
+            model::set_rev(&world, &e, 1);
+            h.execute(&world, TagFixture::new(&world, "Riser", Some("Setup1")).expect("tagged"));
+            h.execute(&world, SetSetupHoldsOn::new(&world, "Setup2", Some("Setup1".into())).expect("holds on Setup1"));
+            add_face(&world, &mut h, "Face2", SrcRef::Entity("part".into()), top_in(&world, "Setup2"));
+            h.execute(&world, CreateSetup::new(&world, None, Some("Setup1")).expect("Setup3"));
+            h.execute(&world, AlignPartToSetup::angles(&world, "Setup3", [second, 0.0, 0.0]).expect("lean it again"));
+            h.execute(&world, SetSetupHoldsOn::new(&world, "Setup3", Some("Setup1".into())).expect("holds on Setup1"));
+            add_face(&world, &mut h, "Face3", SrcRef::Entity("part".into()), top_in(&world, "Setup3"));
+            let problems = carried_fixture_problems(&world);
+            assert_eq!(!problems.is_empty(), clash, "turned {first} then {second}, riser top at {top}: {problems:?}");
+            if clash {
+                assert!(problems.iter().any(|p| p.contains("setup 'Setup3'")), "the buried riser is named in Setup3 too: {problems:?}");
+            }
+        }
     }
 }
 

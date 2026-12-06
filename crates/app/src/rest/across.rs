@@ -330,6 +330,37 @@ pub fn entered_body(
     carried_body(world, &chain, min_r, false).map(|b| Some((origin, b)))
 }
 
+/// The body setup `home` leaves standing, in `home`'s own frame, when the
+/// chain ahead of `name` carries it from there into `setup` (#321, #5435):
+/// what a hold fitted in `home` and carried with the part is judged
+/// against. Every later setup on that hold is entered with this body, less
+/// what was cut since, read again through its turns. Where the program
+/// comes back to `home` it is the body `home` left the FIRST time: the
+/// later ones have been through a turn and back, and a cut only removes
+/// material. `Ok(None)`: the chain does not reach back through `home` (a
+/// clip or a new block stands between), or `home` is the consumer's own
+/// setup.
+///
+/// # Errors
+/// A refused carry, or a body the grid cannot cut.
+pub fn left_body(
+    world: &World,
+    name: &str,
+    setup: Option<&str>,
+    home: &str,
+    tool_r: f64,
+) -> Result<Option<(String, Arc<Body>)>, String> {
+    let mut chain = chain_of(world, name, setup, true)?;
+    let last = chain.segments.len().saturating_sub(1);
+    let Some(at) = chain.segments[..last].iter().position(|s| s.setup.as_deref() == Some(home)) else {
+        return Ok(None);
+    };
+    let origin = chain.origin().unwrap_or_default().to_owned();
+    chain.segments.truncate(at + 1);
+    let min_r = chain.ops().filter(|a| a.cut && a.radius > 0.0).map(|a| a.radius).fold(tool_r, f64::min);
+    carried_body(world, &chain, min_r, true).map(|b| Some((origin, b)))
+}
+
 /// The rest digest of an operation whose verdict does not otherwise read
 /// the program ahead (a posed op, #319): written exactly when its setup
 /// is entered with a carried body (or the carry refuses), because its

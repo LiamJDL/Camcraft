@@ -18,6 +18,17 @@
 //!   setup is ENTERED with is read (`rest::entered_body`, the carried-body
 //!   cache's entry): a clamp seated in a pocket setup 1 cut, inside the
 //!   declared block but clear of the real material, is no conflict.
+//! - **A carried hold is judged where it is fitted (#5435).** Steel that
+//!   turns with the part (`holds_on`: the machine turns the part and
+//!   nobody re-clamps it) does not move against the part, and cuts only
+//!   remove material - it stands in the body a later setup is entered
+//!   with only if it stands in the body its OWN setup leaves. So it is
+//!   read there, in its own setup's frame, with no turn between
+//!   (`rest::left_body`). A turned read is never smaller than the stock
+//!   (`carry_tilted`: a wall moves out, a slope reads as steps), and
+//!   through a second turn it counted a seated face as buried by whole
+//!   cells. Steel fixed to the machine, and a hold the chain does not
+//!   reach back to, are read in the entered setup as before.
 //! - **Penetration, not contact.** A column counts when its centre lies
 //!   strictly inside the fixture's footprint and its material
 //!   (`floor..top`) overlaps the fixture's steel by more than the
@@ -53,6 +64,8 @@
 //! - **Unreadable is not clear.** A carry the gate cannot read leaves the
 //!   ops of that setup refused by their own generation (#318/#319); this
 //!   clause adds nothing for it, it never reads the declared block instead.
+
+use std::sync::Arc;
 
 use flecs_ecs::prelude::{Entity, World};
 
@@ -307,6 +320,15 @@ fn fixture_depth(world: &World, setup: Option<&str>, fname: &str, fe: &Entity, b
     }
 }
 
+/// The setup a fixture of `setup`'s hold is fitted in, when it is carried
+/// with the part from there (the module law): not the setup's own steel,
+/// and not steel fixed to the machine.
+fn carried_from(world: &World, setup: Option<&str>, fe: &Entity) -> Option<String> {
+    let def = crate::fixture::def_of(world, fe)?;
+    let home = crate::setup::effective(world, def.setup.as_deref())?;
+    (!def.fixed && Some(&home) != crate::setup::effective(world, setup).as_ref()).then_some(home)
+}
+
 /// The gate's carried-workholding clause: per setup entered with a
 /// carried body, one problem per tagged fixture standing in it. The
 /// setup's first op in program order reads the chain (every op of a
@@ -334,8 +356,21 @@ pub fn carried_fixture_problems(world: &World) -> Vec<String> {
             continue;
         };
         let to = setup.as_deref().unwrap_or_default();
+        // The body each hold root leaves, read once per setup.
+        let mut left: Vec<(String, Option<Arc<Body>>)> = Vec::new();
         for (fname, fe) in fixtures {
-            if let Some(d) = fixture_depth(world, setup.as_deref(), &fname, &fe, &body) {
+            let fitted = carried_from(world, setup.as_deref(), &fe).and_then(|home| {
+                if !left.iter().any(|(h, _)| *h == home) {
+                    let read = crate::rest::left_body(world, &name, setup.as_deref(), &home, tool_r);
+                    left.push((home.clone(), read.ok().flatten().map(|(_, b)| b)));
+                }
+                left.iter().find(|(h, _)| *h == home).and_then(|(_, b)| b.clone()).map(|b| (home, b))
+            });
+            let depth = match &fitted {
+                Some((home, stood)) => fixture_depth(world, Some(home.as_str()), &fname, &fe, stood),
+                None => fixture_depth(world, setup.as_deref(), &fname, &fe, &body),
+            };
+            if let Some(d) = depth {
                 out.push(format!(
                     "setup '{to}': fixture '{fname}' {FIXTURE_IN_CARRIED} setup '{origin}' ({d:.2} mm deep) - \
                      the part that setup leaves cannot be held as modelled; move the fixture or re-check the hold"
