@@ -54,6 +54,7 @@ declaredOptions = {
   sourcePost: { type: "string", title: "Source post", group: "Header & comments", description: "The post this program was posted with, as the poster names it (the --cps word): written as a SOURCE POST line", default: "" },
   headerLines: { type: "string", title: "Header lines", group: "Header & comments", description: "Lines for the operator at the top of the program, | between them (what must have run before it, what comes after, how the work offset is set): each written as a comment of its own after the source lines. Plain text only: ( ) % ; and characters outside ASCII are refused, never written changed", default: "" },
   optionalStop: { type: "boolean", title: "Optional stop (M1)", group: "Behavior", description: "Write M1 before tool changes after the first operation", default: false },
+  midOpStop: { type: "integer", title: "Optional stop inside long operations", group: "Behavior", description: "Moves: an operation of more moves than this gets an optional stop (M1) after its clearance retract nearest the middle, so the cut can be looked at with the tool lifted: coolant and spindle off, Z to the machine's safe Z (G53), M1, then the table, the spindle, the coolant and the tool length put back and the tool returned at that height, X Y first - the control restarts none of them by itself. 0: none", min: 0, max: 100000000, default: 0 },
   safeRetract: {
     type: "enum",
     title: "Safe retract method",
@@ -252,6 +253,7 @@ function fw(v) {
   return f ? "F" + f : null;
 }
 var seqNum = 0;
+var midStopRecords = 0;    // midOpStop: read by the engine after onOpen (post::mid_stop), which then calls onMidStop
 var restartNs = null;     // coldStart's restart list: the N each section's first block carries, as the header lists it
 var seqNextForce = false;
 var secStarted = 0;
@@ -1405,6 +1407,7 @@ function unitBlock() {
 
 function onOpen() {
   feedRefused = false;
+  midStopRecords = optInt("midOpStop", 0);
   controlCheck();  // #5083
   inch = typeof postOptions !== "undefined" && postOptions.Units === "inch";
   var nm = (typeof machine !== "undefined" && machine.name) || "CAMCRAFT";
@@ -1710,6 +1713,30 @@ function endPreamble() {
 
 function onSection() { seatKnown = false; startPreamble(); }
 function onSectionEnd() { if (armedForm() === "off" && !linkOn()) probeDisarm(); endPreamble(); hopZ = null; clearZ = null; tTurn = null; tShift = null; probeKept = {}; secMode = ""; }  // #1028, #1633: the next section states its own planes
+// midOpStop: the engine calls onMidStop after the clearance retract nearest the middle of every operation of more moves
+// than midStopRecords (post::mid_stop). The tool is lifted there, so the cut can be looked at: coolant and spindle off, Z
+// to the machine's safe Z, M1; then what the control does not restart by itself - the table (an operator may jog it at a
+// stop, as endPreamble says of a section boundary), the spindle, the coolant and the tool length. The next move goes back
+// at that height, X Y first (#1984).
+function onMidStop() {
+  if (feedRefused || !sectionOpen || probeSection || airSection) return;  // nothing cut to look at
+  if (secMode === "simultaneous 5-axis") { note("NO OPTIONAL STOP - THE TABLE TURNS THROUGH THIS OPERATION"); return; }
+  if (typeof machine === "undefined" || !has(machine.safeRetractZ)) {
+    throw new Error("midOpStop" + inOp() + " - " + mName() + " states no safe Z retract; the post lifts Z with G53 G0 to it for the stop");
+  }
+  note("STOP - OPTIONAL - LOOK AT THE CUT");
+  if (coolant) block([coolantOff(coolant)]);
+  if (spindleOn) block(["M5"]);
+  block(["G53", "G0", w("Z", machine.safeRetractZ)]);
+  block(["M1"]);
+  if (tNow !== null) trunTurn(tNow);
+  else if (aNow !== null) aTurn(aNow);
+  if (spindleOn) block(["S" + ni(sRpm), spinCcw ? "M4" : "M3"]);
+  if (coolant) block([coolant]);
+  block(["G43", "H" + ni(tNo)]);
+  xyUnknown = true;
+  aLifted = true;
+}
 
 // ------------------------------------------------------------- motions
 // While a canned-cycle group is open its expanded hole chain is the

@@ -189,6 +189,9 @@ pub fn run_program_with(
     // #1882: chords for a control without G2/G3, read after `onOpen` so
     // a declared option may choose them.
     let chord_tol = super::program_bounds::linearize_tolerance(&mut s)?;
+    // The optional stop inside a long operation, after its clearance retract nearest the middle: read after `onOpen`,
+    // so a declared option may set it.
+    let mid_stops = super::mid_stop::plan(&mut s, &records)?;
     let head = s.out_len()?;
 
     let mut warnings = Vec::new();
@@ -448,6 +451,9 @@ pub fn run_program_with(
                 }
                 pos = (m.x, m.y, m.z);
                 known.reach([m.x, m.y, m.z]);
+                if mid_stops.contains(&i) {
+                    s.call("onMidStop", "")?;
+                }
             }
             Record::Waterjet(w) => {
                 jet.header(&s, &base, &mut warnings);

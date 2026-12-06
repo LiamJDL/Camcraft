@@ -14,6 +14,7 @@ mod ac_trunnion_pass_entry;
 mod ac_trunnion_pass_gates;
 mod ac_trunnion_path_safety;
 mod cold_start; // a machinist's tool change and restart rules for a trunnion mill (coldStart, toolChangeXY)
+mod mid_stop; // an optional stop inside a long operation, everything put back after it (midOpStop)
 mod doosan_lone_x_sign;
 mod g93_feed;
 mod mach4_trunnion;
