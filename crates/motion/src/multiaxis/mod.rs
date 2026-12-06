@@ -35,6 +35,9 @@ mod curve_walk;
 pub mod deburr_axis;
 #[cfg(test)]
 mod deburr_axis_tests;
+#[cfg(test)]
+mod deburr_ball_tests;
+mod deburr_ball;
 mod deburr_pose;
 mod deburr_clear;
 mod entry_ramp;

@@ -12,7 +12,11 @@ pub(super) struct Plane {
 /// Clip a triangle to all halfspaces. None means arithmetic could not
 /// prove clearance. The vertices of the result stay in boundary order.
 pub(super) fn intersection(f: &Triangle, planes: &[Plane]) -> Option<Vec<Point3>> {
-    let mut poly = vec![f.a, f.b, f.c];
+    clip(vec![f.a, f.b, f.c], planes)
+}
+
+/// Clip a convex polygon, in boundary order, to all halfspaces.
+pub(super) fn clip(mut poly: Vec<Point3>, planes: &[Plane]) -> Option<Vec<Point3>> {
     for plane in planes {
         if !plane.n.is_finite() || !plane.d.is_finite() {
             return None;

@@ -64,9 +64,13 @@ pub fn lean_refusal(lead_deg: f64, lag_deg: f64, max_tilt_deg: f64) -> Option<St
 /// Returns the cone's usable diameter: the cone's top, or where the
 /// flute ends on the cone when the flute is shorter than the cone.
 pub fn cone_diameter(tool: &crate::tools::Tool, tool_name: &str) -> Result<f64, GenError> {
+    // #5602: a ball end mill rides its ball; the diameter is the ball's.
+    if tool.kind == crate::tools::ToolKind::BallNose && tool.diameter.is_finite() && tool.diameter > 0.0 {
+        return Ok(tool.diameter);
+    }
     if tool.kind != crate::tools::ToolKind::Taper {
         return Err(GenError::Invalid(format!(
-            "Multi-Axis Deburr lays a cone flank on the break - it needs a chamfer mill, '{}' is a {}",
+            "Multi-Axis Deburr lays a cone flank or a ball on the break - it needs a chamfer mill or a ball end mill, '{}' is a {}",
             tool_name, tool.kind
         )));
     }
@@ -140,6 +144,7 @@ pub fn kernel_params(
         tool_diameter: cone_d,
         shank: Some(shank),
         rotary,
+        ball: None,
     })
 }
 

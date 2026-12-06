@@ -2703,7 +2703,7 @@ impl KindInfo {
             mode: Mode::Cone,
             section: Section::MultiAxis,
             seed: super::multiaxis_deburr_op::seed_multiaxis_deburr,
-            tool_kinds: tk::CONE,
+            tool_kinds: tk::CONE_OR_BALL,
         },
         KindInfo {
             ty: OpType::RotaryFlow,

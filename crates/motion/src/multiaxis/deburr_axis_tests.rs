@@ -43,6 +43,7 @@ fn params(mode: DeburrAxisMode, max_tilt_deg: f64) -> AxisDeburrParams {
         tool_diameter: 6.0,
         shank: None,
         rotary: Point3::new(1.0, 0.0, 0.0),
+        ball: None,
     }
 }
 

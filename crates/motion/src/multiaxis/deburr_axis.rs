@@ -27,7 +27,7 @@ use crate::cl::{BreakFrame, EdgeBreak, EdgeBreakVolume, MoveKind, PathBuilder, T
 use crate::finishing3d::deburr_filter::{DeburrEdges, EdgeFilter};
 use crate::finishing3d::deburr_scan::{scan, EdgeScan, Exposed};
 use crate::finishing3d::deburr_size::clip;
-use crate::finishing3d::{crease, DeburrParams, UnreachableEdges};
+use crate::finishing3d::{crease, BreakProfile, DeburrParams, UnreachableEdges};
 use crate::geometry::{Point3, Triangle};
 use crate::machining2d::GenError;
 
@@ -39,9 +39,13 @@ use super::deburr_pose::{add, ang, cross, dot, scale, sub, unit, Cross, DeburrAx
 pub const MAX_TILT_CAP_DEG: f64 = 85.0;
 /// The most posed stretches one edge segment is cut into.
 const MAX_STRETCHES: usize = 256;
+/// The most a ball ride turns the axis in one move, degrees: a machine
+/// without tool-tip control bows the tip off its line by about
+/// `r * phi^2 / 8` in a block that turns `phi` (#5602).
+pub const BALL_TURN_DEG: f64 = 0.5;
 
 /// One multi-axis Deburr ride's numbers.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct AxisDeburrParams {
     /// The 3D Deburr's numbers: width, cone, window, feeds, filters,
     /// the unreachable-edge policy and the break size.
@@ -61,10 +65,27 @@ pub struct AxisDeburrParams {
     /// frame (#3568: the mounted machine's tilting rotary). `Axis5`
     /// does not read it.
     pub rotary: Point3,
+    /// A ball end mill of `tool_diameter` in place of the cone (#5602),
+    /// with the steel above its flutes as `(lo, hi, radius)` bands from
+    /// its tip: shank, collet nut, holder flange, spindle nose. The
+    /// flutes run from the ball up to the first band. Empty takes the
+    /// shank's two bands. `None` rides the cone.
+    pub ball: Option<Vec<(f64, f64, f64)>>,
 }
 
 impl AxisDeburrParams {
     fn validate(&self, facets: &[Triangle]) -> Result<(), GenError> {
+        if let Some(bands) = &self.ball {
+            if self.base.sizing.profile == BreakProfile::Round {
+                return Err(GenError::Invalid("multi-axis deburr with a ball cuts a flat chamfer - set Break profile to Chamfer".into()));
+            }
+            if self.mode == DeburrAxisMode::Axis4 {
+                return Err(GenError::Invalid("multi-axis deburr with a ball runs Axis5 only".into()));
+            }
+            if bands.iter().any(|&(lo, hi, r)| !(lo >= 0.0 && hi > lo && hi.is_finite() && r >= 0.0 && r.is_finite())) {
+                return Err(GenError::Invalid("multi-axis deburr ball bands need 0 <= lo < hi and a radius of 0 or more".into()));
+            }
+        }
         self.base.validate(facets)?;
         let fin = [self.lead_deg, self.lag_deg, self.max_tilt_deg, self.tool_diameter];
         if fin.iter().any(|v| !v.is_finite()) {
@@ -100,7 +121,7 @@ impl AxisDeburrParams {
 }
 
 /// The kept edge segments by welded endpoint pair: plane and setback.
-type Book = HashMap<((i64, i64, i64), (i64, i64, i64)), (Cross, f64, Point3, Point3)>;
+pub(super) type Book = HashMap<((i64, i64, i64), (i64, i64, i64)), (Cross, f64, Point3, Point3)>;
 
 /// One posed edge segment of a run: edge points, plane, setback, pose.
 #[derive(Clone, Copy)]
@@ -117,6 +138,9 @@ struct Station {
 /// module notes for the laws.
 pub fn multiaxis_deburr(facets: &[Triangle], p: &AxisDeburrParams, edges: &DeburrEdges<'_>) -> Result<Toolpath, GenError> {
     p.validate(facets)?;
+    if let Some(bands) = &p.ball {
+        return super::deburr_ball::ride(facets, p, bands, edges);
+    }
     let b0 = &p.base;
     let half = 0.5 * b0.tip_angle_deg.to_radians();
     let lean = Lean {
@@ -134,40 +158,7 @@ pub fn multiaxis_deburr(facets: &[Triangle], p: &AxisDeburrParams, edges: &Debur
             "multi-axis deburr: clearance must be above {air_z} mm to keep the whole tool clear during axis turns"
         )));
     }
-    let w = crease::vkey_scale(facets);
-    let mut filter = EdgeFilter::new(facets, b0, edges, w)?;
-    let EdgeScan { edges: exposed, flips, manifold } = scan(facets, w);
-
-    // Keep the edges in the window, sized; group them by setback so a
-    // run keeps one break (the 3D Deburr's grouping by drop).
-    let mut book: Book = HashMap::new();
-    let mut groups: BTreeMap<i64, Vec<crease::Seg>> = BTreeMap::new();
-    let (mut out_of_size, mut degenerate) = (0usize, 0usize);
-    for (e0, e1, kind) in &exposed {
-        let bend = match kind {
-            Exposed::Rim { .. } => None,
-            Exposed::Crease { bend, .. } => Some(*bend),
-        };
-        if !filter.keeps(*e0, *e1, bend) || e0.z.max(e1.z) <= b0.bottom_z {
-            continue;
-        }
-        let Some(cr) = cross(*e0, *e1, kind, facets) else {
-            degenerate += 1;
-            continue;
-        };
-        let Some(s) = b0.sizing.setback(b0.width, cr.wedge_deg) else {
-            out_of_size += 1;
-            continue;
-        };
-        let Some((q0, q1)) = clip(*e0, *e1, b0, 0.0) else {
-            continue;
-        };
-        let (k0, k1) = (crease::vkey(q0, w), crease::vkey(q1, w));
-        book.insert(pair(k0, k1), (cr, s, *e0, *e1));
-        groups.entry((s * 1e9).round() as i64).or_default().push(crease::Seg { c0: q0, c1: q1, k0, k1 });
-    }
-    let mut runs: Vec<Vec<Point3>> = groups.values().flat_map(|g| crease::chain(g)).collect();
-    runs.sort_by(|a, b| crease::cmp_pt(a[0], b[0]));
+    let Kept { filter, w, book, runs, skipped } = kept(facets, b0, edges)?;
 
     let clear = |st: &Station, pose: &Pose| -> Option<Station> {
         let probe = clipped(st, &lean, pose, b0, p.shank.as_ref())?;
@@ -244,14 +235,10 @@ pub fn multiaxis_deburr(facets: &[Triangle], p: &AxisDeburrParams, edges: &Debur
     }
 
     let mut b = PathBuilder::approached(Point3::new(0.0, 0.0, b0.clearance_z));
-    for (n, what) in [
-        (flips, "shared edges skipped for inconsistent winding"),
-        (manifold, "edges touch more than two facets and were skipped"),
-        (degenerate, "edges have degenerate faces and were skipped"),
-        (out_of_size, "edges have a wedge angle outside the break size's range and were skipped"),
+    for (n, what) in skipped.into_iter().chain([
         (no_pose, "edge segments have no pose inside the max tilt, the rotary plane or the cone's flank and were skipped"),
         (holder, "edge segments where every pose touches the cone, shank or holder, crosses the bottom window or has an unsafe entry/exit sweep were skipped"),
-    ] {
+    ]) {
         if n > 0 {
             b.note(format!("multi-axis deburr: {n} {what}"));
         }
@@ -268,6 +255,63 @@ pub fn multiaxis_deburr(facets: &[Triangle], p: &AxisDeburrParams, edges: &Debur
     }
     path.breaks = pieces.iter().filter_map(|pc| declared(pc)).filter(EdgeBreak::is_sane).collect();
     Ok(path)
+}
+
+/// The edges one ride keeps: in the window, sized, booked by welded
+/// endpoints and chained in runs of one setback (the 3D Deburr's
+/// grouping by drop), with the counts it skipped and why.
+pub(super) struct Kept {
+    pub filter: EdgeFilter,
+    pub w: f64,
+    pub book: Book,
+    pub runs: Vec<Vec<Point3>>,
+    pub skipped: [(usize, &'static str); 4],
+}
+
+pub(super) fn kept(facets: &[Triangle], b0: &DeburrParams, edges: &DeburrEdges<'_>) -> Result<Kept, GenError> {
+    let w = crease::vkey_scale(facets);
+    let mut filter = EdgeFilter::new(facets, b0, edges, w)?;
+    let EdgeScan { edges: exposed, flips, manifold } = scan(facets, w);
+    let mut book: Book = HashMap::new();
+    let mut groups: BTreeMap<i64, Vec<crease::Seg>> = BTreeMap::new();
+    let (mut out_of_size, mut degenerate) = (0usize, 0usize);
+    for (e0, e1, kind) in &exposed {
+        let bend = match kind {
+            Exposed::Rim { .. } => None,
+            Exposed::Crease { bend, .. } => Some(*bend),
+        };
+        if !filter.keeps(*e0, *e1, bend) || e0.z.max(e1.z) <= b0.bottom_z {
+            continue;
+        }
+        let Some(cr) = cross(*e0, *e1, kind, facets) else {
+            degenerate += 1;
+            continue;
+        };
+        let Some(s) = b0.sizing.setback(b0.width, cr.wedge_deg) else {
+            out_of_size += 1;
+            continue;
+        };
+        let Some((q0, q1)) = clip(*e0, *e1, b0, 0.0) else {
+            continue;
+        };
+        let (k0, k1) = (crease::vkey(q0, w), crease::vkey(q1, w));
+        book.insert(pair(k0, k1), (cr, s, *e0, *e1));
+        groups.entry((s * 1e9).round() as i64).or_default().push(crease::Seg { c0: q0, c1: q1, k0, k1 });
+    }
+    let mut runs: Vec<Vec<Point3>> = groups.values().flat_map(|g| crease::chain(g)).collect();
+    runs.sort_by(|a, b| crease::cmp_pt(a[0], b[0]));
+    Ok(Kept {
+        filter,
+        w,
+        book,
+        runs,
+        skipped: [
+            (flips, "shared edges skipped for inconsistent winding"),
+            (manifold, "edges touch more than two facets and were skipped"),
+            (degenerate, "edges have degenerate faces and were skipped"),
+            (out_of_size, "edges have a wedge angle outside the break size's range and were skipped"),
+        ],
+    })
 }
 
 /// The run's stretches in travel order, each with its travel tangent
@@ -391,7 +435,7 @@ fn declared(piece: &[Station]) -> Option<EdgeBreak> {
     })
 }
 
-fn pair<K: Ord>(a: K, b: K) -> (K, K) {
+pub(super) fn pair<K: Ord>(a: K, b: K) -> (K, K) {
     if a <= b {
         (a, b)
     } else {

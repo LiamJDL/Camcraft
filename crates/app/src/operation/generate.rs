@@ -2009,8 +2009,16 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
             let chains = drive_chains.take().ok_or_else(|| unreached("deburr chains"))??;
             let (include, exclude) = chains.split_at(super::deburr_picks::picked(&src).min(chains.len()));
             let window = (hl.clearance, req_z(hl.top, "Window Top Z")?, req_z(hl.bottom, "Window Bottom Z")?);
-            let kp = super::multiaxis_deburr_op::kernel_params(&params, window, tool.tip_angle, cone_d, shank_of(&tool), rotary)
+            // #5602: a ball end mill rides its ball under the steel the
+            // verify stack sweeps (shank, holder bands, the spindle when the
+            // machine states it); the ball reads no tip angle.
+            let ball = (tool.kind == crate::tools::ToolKind::BallNose).then(|| {
+                verify::steel_stack(&steel_geom, &holder, spindle).iter().filter(|b| b.part != verify::FixturePart::Flute).map(|b| (b.lo, b.hi, b.r)).collect::<Vec<_>>()
+            });
+            let tip = if ball.is_some() { 90.0 } else { tool.tip_angle };
+            let mut kp = super::multiaxis_deburr_op::kernel_params(&params, window, tip, cone_d, shank_of(&tool), rotary)
                 .ok_or_else(|| unreached("multi-axis deburr params"))?;
+            kp.ball = ball;
             let path = crate::multiaxis::multiaxis_deburr(&material.facets, &kp, &finishing3d::DeburrEdges { include, exclude })?;
             super::plunge_solid::audit_posed(
                 "Multi-Axis Deburr", tool.center_cutting, stock_facets.as_deref(), m_gen, frame.as_ref(), &path, d * 0.5,

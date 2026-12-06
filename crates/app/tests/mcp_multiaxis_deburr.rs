@@ -52,6 +52,11 @@ impl Client {
 /// A 40 x 40 x 10 brick as ASCII STL, a stock box over it, the
 /// 90-degree chamfer mill and a Multi-Axis Deburr of the whole part.
 fn job(tag: &str) -> (Client, PathBuf) {
+    job_with(tag, "CM-0600-90")
+}
+
+/// The same job with `tool` from the catalog.
+fn job_with(tag: &str, tool: &str) -> (Client, PathBuf) {
     let mut dir = std::env::temp_dir();
     dir.push(format!("camcraft-mcp-ma-deburr-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -71,8 +76,8 @@ fn job(tag: &str) -> (Client, PathBuf) {
     let mut c = Client { server: Server::new(), next: 1 };
     c.ok("import_model", json!({ "path": stl.display().to_string() }));
     c.ok("set_stock", json!({ "box": { "dx": 40.0, "dy": 40.0, "dz": 10.0 } }));
-    c.ok("add_tool", json!({ "catalog": "CM-0600-90" }));
-    let add = c.ok("add_operation", json!({ "kind": "multi_axis_deburr", "tool": "CM-0600-90", "name": "M1", "source": "part" }));
+    c.ok("add_tool", json!({ "catalog": tool }));
+    let add = c.ok("add_operation", json!({ "kind": "multi_axis_deburr", "tool": tool, "name": "M1", "source": "part" }));
     assert_eq!(add["operation"], json!("M1"));
     (c, dir)
 }
@@ -126,6 +131,26 @@ fn multiaxis_deburr_generates_tilted_breaks_on_the_vertical_corners() {
     let turns = |w: &str| w.starts_with('A') && w.trim_start_matches('A').parse::<f64>().is_ok_and(|v| v.abs() > 1e-6);
     let tilted = nc.lines().filter(|l| l.split_whitespace().any(turns)).count();
     assert!(tilted > 0, "the posted program turns the A axis: {nc}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// #5602: a ball end mill rides the same breaks, its axis turning along
+/// them, judged with its whole steel stack; the program turns the A axis.
+#[test]
+fn multiaxis_deburr_rides_a_ball_end_mill() {
+    let (mut c, dir) = job_with("ball", "BN-0600");
+    c.ok("edit_operation", json!({ "name": "M1", "params": { "clearance_z": 120.0, "max_tilt_deg": 45.0, "bottom_z": 1.0 } }));
+    c.ok("generate", json!({ "name": "M1" }));
+    let v = c.ok("verify", json!({ "name": "M1" }));
+    assert_eq!(v["ok"], json!(true), "the ball ride verifies clean: {v}");
+    assert_eq!(v["findings"], json!([]), "{v}");
+    c.ok("load_machine", json!({ "builtin": "Tilt-head 5-axis" }));
+    let out = dir.join("ball.nc").display().to_string();
+    let posted = c.ok("post", json!({ "output": out }));
+    assert_eq!(posted["ops"], json!(1), "{posted}");
+    let nc = std::fs::read_to_string(&out).expect("the NC file is written");
+    let turns = |w: &str| w.starts_with('A') && w.trim_start_matches('A').parse::<f64>().is_ok_and(|v| v.abs() > 1e-6);
+    assert!(nc.lines().any(|l| l.split_whitespace().any(turns)), "the ball program turns the A axis: {nc}");
     let _ = std::fs::remove_dir_all(dir);
 }
 

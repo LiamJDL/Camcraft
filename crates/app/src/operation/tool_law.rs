@@ -46,6 +46,10 @@ pub const CENTERLINE: &[ToolKind] = &[
 /// it by name until a generator reads its outline (`tool_gate`).
 pub const CONE: &[ToolKind] = &[ToolKind::Taper, ToolKind::FormMill];
 
+/// The Multi-Axis Deburr (#5602): the cone family, and a ball end mill
+/// whose ball rides the break (`deburr_ball`).
+pub const CONE_OR_BALL: &[ToolKind] = &[ToolKind::Taper, ToolKind::FormMill, ToolKind::BallNose];
+
 /// The helical thread mill (#894): the multi-form and single-form
 /// thread-mill kinds and nothing else. A Tap is a rigid tap - one
 /// helical orbit of it is a crash - so the Tap-as-thread-mill reading

@@ -275,3 +275,15 @@ fn a_size_tie_picks_by_name_not_file_order() {
         assert_eq!(named(tool_gate::catalog_suggestion(&reversed, kinds)), want);
     }
 }
+
+#[test]
+fn a_new_multiaxis_deburr_is_offered_the_chamfer_mill_after_any_ball() {
+    // #5602: a ball end mill joins the Multi-Axis Deburr's family. The
+    // quick-add mounts the last fitting tool, so a chamfer mill stays
+    // that pick whatever the ball is called.
+    let (world, mut h) = world_with(None, &["CM-0600-90", "BN-0600"]);
+    h.execute(&world, AddTool::new(&world, "ZZ-BALL", catalog_tool("BN-0600")).expect("a ball that sorts last"));
+    let deburr = OpType::MultiAxisDeburr.info();
+    assert_eq!(tool_gate::fitting_tools(&world, deburr), ["BN-0600", "ZZ-BALL", "CM-0600-90"]);
+    assert_eq!(tool_gate::kinds_phrase(deburr.tool_kinds), "chamfer mill or ball-nose");
+}

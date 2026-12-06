@@ -196,7 +196,7 @@ fn holder_compatible((p, q): (Point3, Point3), a: [f64; 3], r: f64, sh: &Shank, 
 /// Moving each support plane by its maximum endpoint projection
 /// encloses every intermediate translated solid, not only endpoints.
 #[allow(clippy::too_many_arguments)]
-fn planes((p, q): (Point3, Point3), a: Point3, v: Point3, side: Point3, lo: f64, hi: f64, radius: f64, slope: f64) -> Vec<Plane> {
+pub(super) fn planes((p, q): (Point3, Point3), a: Point3, v: Point3, side: Point3, lo: f64, hi: f64, radius: f64, slope: f64) -> Vec<Plane> {
     let delta = sub(q, p);
     let mut out = Vec::with_capacity(2 * SIDES + 2);
     let mut push = |n: Point3, offset: f64| {
