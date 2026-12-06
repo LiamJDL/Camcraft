@@ -180,7 +180,10 @@ pub enum Shape {
     Cyl { d: f64, z0: f64, z1: f64 },
 }
 
-/// A piece of a tool: one that cuts, or one that holds it (shank, holder, arbor, collet, nut).
+/// A piece of a tool: one that cuts, or one that holds it (shank, holder, arbor, collet, nut). In a job file a piece's
+/// `role` says which ("cutter" or "holder"); without one, a piece that starts under the top of the tool's first piece
+/// is part of its cutting end and anything wholly above that holds. A name decides nothing: "50.5 out of the nut" is a
+/// flute.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Piece {
     pub name: String,
@@ -337,11 +340,9 @@ impl Inputs {
                     200.0
                 });
                 let mut pieces = Vec::new();
+                let mut first_top: Option<f64> = None;
                 for (i, s) in segs.as_array().into_iter().flatten().enumerate() {
                     let name = s.get("name").and_then(Value::as_str).unwrap_or("").to_owned();
-                    let low = name.to_lowercase();
-                    let holder = ["holder", "arbor", "flange", "collet", "shank", "nut"].iter().any(|w| low.contains(w));
-                    let role = if holder { Role::Holder } else { Role::Cutter };
                     let shape = if let Some(d) = s.get("ball_d_mm").and_then(num) {
                         Shape::Ball { d }
                     } else if let Some(d) = s.get("d_mm").and_then(num) {
@@ -356,8 +357,22 @@ impl Inputs {
                         notes.push(format!("job: T{t} piece {i} ({name}) has no size: left out"));
                         continue;
                     };
+                    let (z0, top) = match shape {
+                        Shape::Ball { d } => (0.0, d),
+                        Shape::Cyl { z0, z1, .. } => (z0, z1),
+                    };
+                    let first = *first_top.get_or_insert(top);
+                    let role = match s.get("role").and_then(Value::as_str) {
+                        Some("cutter") => Role::Cutter,
+                        Some("holder") => Role::Holder,
+                        Some(r) => return Err(format!("{}: T{t} piece {i} ({name}): role {r:?} is neither \"cutter\" nor \"holder\"", job.display())),
+                        None if z0 < first - 1e-9 => Role::Cutter,
+                        None => Role::Holder,
+                    };
                     pieces.push(Piece { name, role, shape });
                 }
+                let said: Vec<String> = pieces.iter().map(|p| format!("{} {}", p.name, if p.role == Role::Cutter { "cuts" } else { "holds" })).collect();
+                notes.push(format!("job: T{t}: {}", said.join("; ")));
                 tools.push(ToolSpec { number: t, length, pieces });
             }
         }
@@ -545,3 +560,7 @@ impl Scene {
         Scene::build(mch, Inputs::from_job(job, models)?)
     }
 }
+
+#[cfg(test)]
+#[path = "scene_tests.rs"]
+mod tests;
