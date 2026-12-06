@@ -290,6 +290,9 @@ fn section(
     });
     let who = format!("operation {}", op.unwrap_or("(unnamed)"));
     let refuse = |why: String| PostError::Refused(format!("{who}: {why}"));
+    // A section the post indexes to, opened by a cut: positioned where its path starts (`trunnion_opening`).
+    let opened = if index_at_start { super::trunnion_opening::positioned(chunk) } else { None };
+    let chunk = opened.as_deref().unwrap_or(chunk);
     let mut ov = TrunnionOverrides::default();
     for r in chunk {
         if let Record::Param { name, value } = r {

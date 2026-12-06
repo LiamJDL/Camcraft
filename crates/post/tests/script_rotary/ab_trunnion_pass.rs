@@ -16,7 +16,7 @@ use camcraft_post::machine::parse_mch;
 use camcraft_post::post::{engine, machine};
 use serde_json::{json, Value};
 
-const HAAS: &str = include_str!("../../../../assets/posts/haas.cps");
+pub(crate) const HAAS: &str = include_str!("../../../../assets/posts/haas.cps");
 
 /// Writes each motion's words and its inverse-time F.
 const WORDS: &str = r#"
