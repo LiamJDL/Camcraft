@@ -70,3 +70,4 @@ files. This file, `README.md`, stays.
 | #5665 | The developer pages docs check corrects the stale process statements and adds the light lane | [5665-docs-check-developers.md](5665-docs-check-developers.md) |
 | #5756 | The fig8 2D Contour pin takes the arc ramp of #5439, after an independent check of the moves | [5756-fig8-contour-entry-pin.md](5756-fig8-contour-entry-pin.md) |
 | #5682 | The catalog case 2d/adaptive-pocket gets the open-edge program of #5185, after an independent check of the moves | [5682-adaptive-pocket-baseline.md](5682-adaptive-pocket-baseline.md) |
+| #5776 | One chamfer mill spots a hole and chamfers its rim: the hole cycles take it, for the Spot cycle only | [5776-chamfer-mill-spots.md](5776-chamfer-mill-spots.md) |

@@ -127,7 +127,7 @@ fn fine_bore_rides_the_bore_door() {
 #[test]
 fn the_choice_resolves_to_the_fine_bore_kind() {
     assert!(matches!(
-        resolve_choice(&params(&bar_tool(16.0), &[hole(false)], CycleChoice::fine_bore(0.1, 0.0).unwrap())),
+        resolve_choice(CycleChoice::fine_bore(0.1, 0.0).unwrap()),
         CycleKind::FineBore
     ));
 }

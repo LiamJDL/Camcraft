@@ -65,6 +65,8 @@ mod tests_ream;
 mod tests_auto_depth;
 #[cfg(test)]
 mod tests_guards;
+#[cfg(test)]
+mod tests_chamfer_mill;
 
 pub use axial::{axial_doors, axial_warnings, AXIAL_TOL};
 pub use boss::recognize_bosses;
@@ -72,8 +74,8 @@ pub use cross::{cross_drill, cross_drill_with_mesh_entry, CrossParams};
 pub use cycle::drill;
 pub use fine_bore::FINE_BORE_MAX_SHIFT_UM;
 pub use hole::{
-    auto_kind, drill_point_length, through_tip_run, BreakThroughFrom, CrossHole, CycleChoice,
-    CycleParams, Hole, AUTO_TOL, CHIP_BREAK, SPOT_DEPTH, THROUGH_CLEAR,
+    auto_kind, chamfer_mill_choice, drill_point_length, through_tip_run, BreakThroughFrom, CrossHole,
+    CycleChoice, CycleParams, Hole, AUTO_TOL, CHIP_BREAK, SPOT_DEPTH, THROUGH_CLEAR,
 };
 pub use order::{hole_order, in_order, HOLE_PICK_TOL};
 pub use recognize::{recognize, recognize_cross};

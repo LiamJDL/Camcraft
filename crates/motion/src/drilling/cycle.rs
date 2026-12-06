@@ -1,7 +1,8 @@
 //! Split from `drilling.rs` by M5.0.1; structure only.
 
 use super::hole::{
-    auto_kind, peck_step, through_tip_run, CHIP_BREAK, CycleChoice, CycleParams, FIT_TOL, Hole, SPOT_DEPTH,
+    auto_kind, chamfer_mill_choice, peck_step, through_tip_run, CHIP_BREAK, CycleChoice, CycleParams, FIT_TOL, Hole,
+    SPOT_DEPTH,
 };
 
 use crate::cl::{lattice, Cycle, CycleKind, MoveKind, PathBuilder, Toolpath};
@@ -33,9 +34,17 @@ pub fn drill(p: &CycleParams) -> Result<Toolpath, GenError> {
     if p.holes.is_empty() {
         return Err(GenError::Empty("no holes to drill".into()));
     }
+    // #5776: on Auto a chamfer mill spots, and Spot is a choice in every
+    // law below. Any other stated cycle is refused here, before the tap
+    // door asks a chamfer mill for a pitch.
+    let cycle = chamfer_mill_choice(p.tool, p.cycle);
+    if cycle != CycleChoice::Auto {
+        let h = &p.holes[0];
+        refuse_chamfer_mill_cycle(p.tool, resolve_choice(cycle), Point3::new(lattice(h.xy.x), lattice(h.xy.y), lattice(h.entry_z)))?;
+    }
     let tap_feed = p.tool.rpm * p.tool.pitch;
-    let taps = matches!(p.cycle, CycleChoice::Tap | CycleChoice::FloatingTap)
-        || (matches!(p.cycle, CycleChoice::Auto) && p.tool.kind == ToolKind::Tap);
+    let taps = matches!(cycle, CycleChoice::Tap | CycleChoice::FloatingTap)
+        || (matches!(cycle, CycleChoice::Auto) && p.tool.kind == ToolKind::Tap);
     if taps && !(tap_feed.is_finite() && tap_feed > 0.0) {
         return Err(GenError::Invalid("a tap cycle needs a positive pitch x rpm feed".into()));
     }
@@ -56,7 +65,7 @@ pub fn drill(p: &CycleParams) -> Result<Toolpath, GenError> {
         .collect();
 
     let tip_run = if p.bottom_z.is_none() && hs.iter().any(|h| h.through) {
-        through_tip_run(p.tool, p.cycle, p.through_clear, p.break_through_from)?
+        through_tip_run(p.tool, cycle, p.through_clear, p.break_through_from)?
     } else {
         0.0
     };
@@ -78,7 +87,7 @@ pub fn drill(p: &CycleParams) -> Result<Toolpath, GenError> {
             // plane - the hole's mouth - not the R plane, so a hole on
             // a pocket floor gets its dimple and not an air cut
             // (M8.3; the radial frame already read the mouth, cross.rs).
-            None if matches!(p.cycle, CycleChoice::Spot) => (h.entry_z - SPOT_DEPTH).max(h.floor_z),
+            None if matches!(cycle, CycleChoice::Spot) => (h.entry_z - SPOT_DEPTH).max(h.floor_z),
             None => floor_bottom,
         };
         // #261 part 2: every refusal about this hole points at its mouth.
@@ -89,12 +98,12 @@ pub fn drill(p: &CycleParams) -> Result<Toolpath, GenError> {
                 mouth,
             ));
         }
-        let kind = match p.cycle {
+        let kind = match cycle {
             // #2443: the depth in material - from the higher of the mouth
             // and the material over it (`material_top`), never above the
             // R plane: the air between them is not depth, uncut stock is.
             CycleChoice::Auto => auto_kind(p.tool.kind, material_top(p, i, h) - bottom, d),
-            _ => resolve_choice(p),
+            _ => resolve_choice(cycle),
         };
         refuse_solid_cycle(p.tool, kind, mouth)?;
         // #3573: a counterbore wider than the hole is cut to a stated
@@ -206,7 +215,7 @@ pub fn drill(p: &CycleParams) -> Result<Toolpath, GenError> {
                 // shift, so the verifier and the simulation read the
                 // retract where the control runs it, and a post reads its
                 // shift words from this move.
-                let [dx, dy] = super::fine_bore::shift_door(p.tool, p.cycle, mouth)?;
+                let [dx, dy] = super::fine_bore::shift_door(p.tool, cycle, mouth)?;
                 let (sx, sy) = (lattice(h.xy.x + dx), lattice(h.xy.y + dy));
                 b.push(MoveKind::Plunge, Point3::new(h.xy.x, h.xy.y, bottom), Some(p.plunge_feed));
                 b.push(MoveKind::Rapid, Point3::new(sx, sy, bottom), None);
@@ -269,6 +278,7 @@ pub(super) fn refuse_solid_cycle(tool: &crate::tools::Tool, kind: CycleKind, at:
     if let Some(why) = camcraft_tools::hole_kinds::cycle_refusal(tool) {
         return Err(GenError::invalid_at(why, at));
     }
+    refuse_chamfer_mill_cycle(tool, kind, at)?;
     if tool.center_cutting
         || matches!(kind, CycleKind::Tap | CycleKind::FloatingTap | CycleKind::Bore | CycleKind::BackBore | CycleKind::Ream | CycleKind::FineBore)
     {
@@ -285,6 +295,23 @@ pub(super) fn refuse_solid_cycle(tool: &crate::tools::Tool, kind: CycleKind, at:
     ))
 }
 
+/// A chamfer mill in a hole cycle spots (#5776): its cone makes the
+/// dimple a drill starts in. It drills, pecks, taps, bores and reams
+/// nothing, so every other cycle is refused by name at the hole.
+pub(super) fn refuse_chamfer_mill_cycle(tool: &crate::tools::Tool, kind: CycleKind, at: Point3) -> Result<(), GenError> {
+    if tool.kind != ToolKind::Taper || kind == CycleKind::Spot {
+        return Ok(());
+    }
+    let (x, y) = (at.x, at.y);
+    Err(GenError::invalid_at(
+        format!(
+            "a chamfer mill spots a hole and runs no other hole cycle - the {kind:?} cycle at ({x}, {y}) needs a \
+             drill, tap, boring bar or reamer (the Spot cycle spots with this tool)"
+        ),
+        at,
+    ))
+}
+
 /// The top of the material over hole `i` (#2443): the higher of its mouth
 /// and the caller's material top there, clamped to the R plane.
 fn material_top(p: &CycleParams, i: usize, h: &Hole) -> f64 {
@@ -292,8 +319,8 @@ fn material_top(p: &CycleParams, i: usize, h: &Hole) -> f64 {
     over.map_or(h.entry_z, |z| z.max(h.entry_z)).min(p.r_z)
 }
 
-pub(super) fn resolve_choice(p: &CycleParams) -> CycleKind {
-    match p.cycle {
+pub(super) fn resolve_choice(choice: CycleChoice) -> CycleKind {
+    match choice {
         CycleChoice::Auto => CycleKind::Drill, // never taken: drill() routes Auto through auto_kind
         CycleChoice::Spot => CycleKind::Spot,
         CycleChoice::Drill => CycleKind::Drill,

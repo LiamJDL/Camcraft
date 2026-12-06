@@ -26,7 +26,9 @@
 
 use super::cross_travel::{along, detour, plunge_axis, rapid, start_d, traverse_s};
 use super::cylinder::coord;
-use super::hole::{auto_kind, peck_step, through_tip_run, BreakThroughFrom, CrossHole, CycleChoice, CHIP_BREAK, SPOT_DEPTH};
+use super::hole::{
+    auto_kind, chamfer_mill_choice, peck_step, through_tip_run, BreakThroughFrom, CrossHole, CycleChoice, CHIP_BREAK, SPOT_DEPTH,
+};
 
 use crate::cl::{lattice, CycleKind, MoveKind, PathBuilder, Toolpath};
 use crate::geometry::Point3;
@@ -177,7 +179,9 @@ fn cross_drill_inner(p: &CrossParams, check_entry_clear: bool) -> Result<Toolpat
     if p.stock_z_max.is_some_and(|z| !z.is_finite()) {
         return Err(GenError::Invalid("cross-drill stock Z top not usable".into()));
     }
-    if matches!(p.cycle, CycleChoice::Tap | CycleChoice::FloatingTap | CycleChoice::Bore | CycleChoice::BackBore | CycleChoice::Ream | CycleChoice::FineBore { .. }) {
+    // #5776: on Auto a chamfer mill spots - the choice every law below reads.
+    let cycle = chamfer_mill_choice(p.tool, p.cycle);
+    if matches!(cycle, CycleChoice::Tap | CycleChoice::FloatingTap | CycleChoice::Bore | CycleChoice::BackBore | CycleChoice::Ream | CycleChoice::FineBore { .. }) {
         return Err(GenError::Invalid(
             "radial tapping, boring and reaming are not this cycle's word (M5.2 v1)".into(),
         ));
@@ -200,7 +204,7 @@ fn cross_drill_inner(p: &CrossParams, check_entry_clear: bool) -> Result<Toolpat
     // #4757: the mill kernel's through rule - the stated clearance, and
     // the drill point when it is measured from the full diameter.
     let tip_run = if hs.iter().any(|h| h.through) {
-        through_tip_run(p.tool, p.cycle, p.through_clear, p.break_through_from)?
+        through_tip_run(p.tool, cycle, p.through_clear, p.break_through_from)?
     } else {
         0.0
     };
@@ -255,7 +259,7 @@ fn cross_drill_inner(p: &CrossParams, check_entry_clear: bool) -> Result<Toolpat
         // reads -SPOT_DEPTH, and a bottom at or above 0 cuts air.
         let bottom = match p.bottom_d {
             Some(s) => start_d(h, s),
-            None if matches!(p.cycle, CycleChoice::Spot) => (-SPOT_DEPTH).max(h.floor_d),
+            None if matches!(cycle, CycleChoice::Spot) => (-SPOT_DEPTH).max(h.floor_d),
             None => floor_bottom,
         };
         if !bottom.is_finite() || bottom >= 0.0 {
@@ -268,7 +272,7 @@ fn cross_drill_inner(p: &CrossParams, check_entry_clear: bool) -> Result<Toolpat
         // the mouth (`stock_r` along the column), never past the R standoff:
         // the air outside the stock is not depth, the stock over the part is.
         let depth = start_d(h, p.stock_r).clamp(0.0, p.r_d) - bottom;
-        let kind = match p.cycle {
+        let kind = match cycle {
             CycleChoice::Auto => auto_kind(p.tool.kind, depth, d),
             CycleChoice::Spot => CycleKind::Spot,
             CycleChoice::Drill => CycleKind::Drill,

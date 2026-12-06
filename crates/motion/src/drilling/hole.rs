@@ -270,12 +270,29 @@ pub const FIT_TOL: f64 = 0.02;
 /// (a stock radius read as 25.000000000000004 must not flip the cycle).
 pub const AUTO_TOL: f64 = 1e-6;
 
+/// The choice a chamfer mill's hole cycle means (#5776). On Auto a
+/// chamfer mill spots - the tool's kind speaks first, as a tap taps -
+/// and Spot is a CHOICE in every law that reads one (the dimple's
+/// depth, the through run, the reach, the break-through note). So
+/// Auto becomes that choice here, once, for the axial kernel, the
+/// cross kernel and the operation layer alike. Every other tool and
+/// every stated choice pass through unchanged.
+#[must_use]
+pub fn chamfer_mill_choice(tool: &Tool, choice: CycleChoice) -> CycleChoice {
+    if tool.kind == ToolKind::Taper && choice == CycleChoice::Auto {
+        CycleChoice::Spot
+    } else {
+        choice
+    }
+}
+
 /// The Auto cycle law: the tool's kind speaks first (a tap taps, a
 /// boring bar bores, a reamer reams, a counterbore plunges once); otherwise it is depth against the diameter -
 /// one length or less is a plain drill, up to four diameters a
 /// chip-break peck, deeper gets full-retract pecks and the dwell word
-/// (G83's shape). Spot is never automatic: it is what the user says it
-/// is. Both limits are inclusive within [`AUTO_TOL`], so a depth that
+/// (G83's shape). Spot is never automatic for a drill: it is what the
+/// user says it is. A chamfer mill spots (#5776). Both limits are
+/// inclusive within [`AUTO_TOL`], so a depth that
 /// lands on a limit picks the same cycle on every system (#2443 review).
 #[must_use]
 pub fn auto_kind(tool_kind: ToolKind, depth: f64, diameter: f64) -> CycleKind {
@@ -286,6 +303,9 @@ pub fn auto_kind(tool_kind: ToolKind, depth: f64, diameter: f64) -> CycleKind {
         // cuts one plunge to its depth - a flat face never pecks.
         ToolKind::Reamer => CycleKind::Ream,
         ToolKind::Counterbore => CycleKind::Drill,
+        // #5776: a chamfer mill spots - its cone makes the dimple a
+        // drill starts in, and no other cycle is its to run.
+        ToolKind::Taper => CycleKind::Spot,
         _ => {
             if depth <= diameter + AUTO_TOL {
                 CycleKind::Drill

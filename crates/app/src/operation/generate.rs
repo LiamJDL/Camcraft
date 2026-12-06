@@ -3302,6 +3302,10 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
             break_through_from,
             ..
         } => {
+            // #5776: on Auto a chamfer mill spots - Spot is a choice in
+            // every law this arm reads (the dimple, the reach, the
+            // break-through note), so Auto becomes it here, once.
+            let cycle = &drilling::chamfer_mill_choice(&tool, *cycle);
             // #1557: the stated break-through drives the mill's Z holes;
             // the turret's axial and radial holes keep their own exit.
             if break_through.is_some() && (!cross.is_empty() || lathe_axial) {
