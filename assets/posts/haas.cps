@@ -46,6 +46,7 @@ declaredOptions = {
   sequenceNumberStart: { type: "integer", title: "First sequence number", group: "Format", description: "Starting N number", min: 1, max: 999999, default: 10 },
   sequenceNumberIncrement: { type: "integer", title: "Sequence number increment", group: "Format", description: "Step between sequence numbers", min: 1, max: 10000, default: 10 },
   separateWordsWithSpace: { type: "boolean", title: "Separate words with space", group: "Format", description: "Insert a space between G-code words on a block", default: true },
+  lineEnding: { type: "enum", title: "Line ending", group: "Format", description: "The end of each program line: LF, or CR LF for a control or a file share that reads only CR LF lines", choices: [{ id: "lf", title: "LF" }, { id: "crlf", title: "CR LF" }], default: "lf" },
   writeMachine: { type: "boolean", title: "Write machine header", group: "Header & comments", description: "Emit a comment naming the machine in the header", default: false },
   writeToolList: { type: "boolean", title: "Write tool list", group: "Header & comments", description: "Emit a summary comment per tool at program start", default: false },
   writeVersion: { type: "boolean", title: "Write post version", group: "Header & comments", description: "Emit post version metadata comment in the header", default: false },
@@ -253,6 +254,7 @@ function fw(v) {
   return f ? "F" + f : null;
 }
 var seqNum = 0;
+var lineEnding = "lf";     // read by the engine after onClose (post::line_ending): onOpen sets "crlf" from the option
 var midStopRecords = 0;    // midOpStop: read by the engine after onOpen (post::mid_stop), which then calls onMidStop
 var restartNs = null;     // coldStart's restart list: the N each section's first block carries, as the header lists it
 var seqNextForce = false;
@@ -1408,6 +1410,7 @@ function unitBlock() {
 function onOpen() {
   feedRefused = false;
   midStopRecords = optInt("midOpStop", 0);
+  if (optStr("lineEnding", "lf") === "crlf") lineEnding = "crlf";
   controlCheck();  // #5083
   inch = typeof postOptions !== "undefined" && postOptions.Units === "inch";
   var nm = (typeof machine !== "undefined" && machine.name) || "CAMCRAFT";
