@@ -182,6 +182,8 @@ pub const HOOKS: &[&str] = &[
     // #1882: the waterjet jet spans.
     "onJetOn",
     "onJetOff",
+    // midOpStop: the stop after the clearance retract nearest an operation's middle (post::mid_stop).
+    "onMidStop",
     "onComment",
     "onClose",
 ];

@@ -213,6 +213,8 @@ impl Script {
     }
 
     fn has(&self, name: &str) -> bool {
+        // A hook missing from HOOKS is never looked up, so its call would be skipped without a word.
+        debug_assert!(HOOKS.contains(&name), "{name} is not in HOOKS: the engine would never call it");
         self.present.iter().any(|(h, yes)| *h == name && *yes)
     }
 

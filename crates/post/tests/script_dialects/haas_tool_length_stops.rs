@@ -17,7 +17,7 @@ const HAAS: &str = include_str!("../../../../assets/posts/haas.cps");
 /// One operation on tool `tool`: down 8 at feed, across, up.
 fn section(name: &str, tool: u32) -> String {
     format!(
-        "PARAM OperationName {name}\nPARAM ToolDiameter 10.000000\nPARAM SpindleSpeed 6000.000000\nPARAM WorkOffset G54\n\
+        "PARAM OperationName {name}\nPARAM ToolDiameter 10.000000\nPARAM SpindleSpeed 6000.000000\nPARAM WorkOffset G54\nPARAM ClearancePlane 50.000000\n\
          TOOL {tool} TEST TOOL\nSECTION\nRapid X 30000 Y 30000 Z 50000\nPlunge X 30000 Y 30000 Z -8000 F 50800\n\
          Feed X 60000 Y 30000 Z -8000 F 600000\nRapid X 60000 Y 30000 Z 50000\nENDSECTION\n"
     )
