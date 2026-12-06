@@ -250,11 +250,20 @@ fn a_fine_bore_is_held_to_the_shank_fit_not_to_the_flute() {
     assert_eq!(cache(&world).path.cycles[0].kind, CycleKind::FineBore);
 }
 
+/// The bar as it stands in a spindle: a holder 40 long under its gauge
+/// line, so a machine's mount flange (27 to 2 under it) stands round the
+/// holder, not the bar.
+fn held(mut t: Tool) -> Tool {
+    t.holder_len = 40.0;
+    t.holder_d = 32.0;
+    t
+}
+
 /// A fine-bore job on the Haas VF-2 (its file changed by `machine`) through
 /// `post`, posted by the GUI's own path: the gate's answer, the machine
 /// check's problems, and whether a file was written.
 fn job(machine: impl Fn(&str) -> String, post: &str, tag: &str) -> (Result<posting::Posted, String>, Vec<String>, bool) {
-    let (world, mut h) = world_with(bar(16.0));
+    let (world, mut h) = world_with(held(bar(16.0)));
     let text = machine(posting::builtin_machine_text("Haas VF-2").expect("the VF-2 file"));
     let m = camcraft_app::machine::parse_mch(&text).expect("the machine parses");
     h.execute(&world, LoadMachine::new(&world, format!("test-{tag}.mch"), Some(m)).expect("mount"));
