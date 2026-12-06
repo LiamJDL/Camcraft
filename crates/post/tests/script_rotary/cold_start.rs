@@ -9,9 +9,11 @@
 //! offset, its tool called again (a Haas skips a change to the tool already in the spindle when Setting 49 is on), G43 H,
 //! the table turned, the spindle, the coolant, and an approach that states X, Y and Z, every feed its F.
 //!
+//! The end (endTool): a chosen tool put back in the spindle at the change place, before the trip home parks the table.
+//!
 //! Provenance: our own synthetic stream on the A B test trunnion of `ab_trunnion_pass`; made-up numbers.
 //!
-//! Gate map: covers haas.cps (startPreamble, toolChangePlace, coldTurn, trunFor, block), post::engine.
+//! Gate map: covers haas.cps (startPreamble, toolChangePlace, coldTurn, trunFor, block, endToolBack), post::engine.
 
 use crate::ab_trunnion_pass::trunnion;
 use camcraft_post::post::engine;
@@ -167,4 +169,21 @@ fn a_tool_change_place_that_is_not_two_numbers_is_refused() {
     let opts = json!({ "Units": "mm", "trunnionSetups": "index", "toolChangeXY": "-500" });
     let e = engine::run_with(HAAS, &trunnion("B", "tool_rh"), &three(), &opts).expect_err("refused");
     assert!(e.to_string().contains("toolChangeXY"), "{e}");
+}
+
+#[test]
+fn the_end_tool_goes_back_in_at_the_change_place_before_the_table_parks() {
+    let o = |end: u32| json!({ "Units": "mm", "trunnionSetups": "index", "rotaryBrake": true, "toolChangeXY": "-500 -20", "endTool": end });
+    // three(): T1, then T2 twice - the program ends with T2 in the spindle.
+    let p = post(o(1));
+    let bs = blocks(&p);
+    let back = bs.iter().rposition(|b| has(b, "M6")).expect("the last change");
+    assert_eq!(bs[back], ["T1", "M6"], "{p}");
+    assert_eq!(&bs[back - 3..back], [vec!["G49"], vec!["G53", "G0", "Z0."], vec!["G53", "G0", "X-500.", "Y-20."]], "{p}");
+    assert!(p.contains("(T1 BACK IN FOR THE NEXT PROGRAM)"), "{p}");
+    let park = find(&bs, back, |b| has(b, "A0.") && has(b, "B0."));
+    assert!(park < find(&bs, back, |b| has(b, "M30")), "the table parks after it, then the end:\n{p}");
+    assert!(!bs[back + 1..].iter().any(|b| has(b, "M3") || has(b, "M8")), "nothing starts after it:\n{p}");
+    // The tool already in the spindle at the end: nothing more, as with none asked.
+    assert_eq!(post(o(2)), post(o(0)));
 }

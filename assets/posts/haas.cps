@@ -100,6 +100,7 @@ declaredOptions = {
   // left where they are; every operation can be started on its own, from its N.
   coldStart: { type: "boolean", title: "Every operation a cold start", group: "Behavior", description: "Each operation starts at its own N block and states all it needs, so the program can be started at any operation: the safe start, M5 and M9, its tool called again (T.. M6; a Haas skips a change to the tool already in the spindle when Setting 49 is on), G43 H, on an A B trunnion the table turned at the top of Z (brakes released and clamped with rotaryBrake), then the spindle and the coolant, then the approach. The header lists every operation's N with its tool and name (when only those blocks are numbered)", default: false },
   toolChangeXY: { type: "string", title: "Tool change X Y (machine)", group: "Behavior", description: "The machine X and Y (G53, program units) the table goes to for a tool change, after Z goes to the top: written before every T.. M6, and A and B do not move. Empty: X and Y stay where the last operation left them", default: "" },
+  endTool: { type: "integer", title: "Tool left in the spindle at the end", group: "Behavior", description: "The tool put back in the spindle at the end of the program, at the tool change place (toolChangeXY) with Z at the top, before the trip home parks the table: the next program's first change starts from it. Nothing when it is already in the spindle. 0: none", min: 0, max: 9999, default: 0 },
   // A machinist's tool length stops: a tool run on no length, or on the length an older tool left in its pocket, goes its
   // whole error low, and a tool shorter than the program was checked at brings the spindle nearer the work than the check did.
   toolLengthStops: { type: "integer", title: "Tool length stops", group: "Behavior", description: "mm: before anything moves, and again at each operation's N under coldStart, the program alarms (#3000 = 200 + the tool number) on any tool it calls whose length plus wear (#2000+T, #2200+T) is under this, as a length not set: a tool with no length runs its whole length low. For lengths gauged from the spindle nose, which are positive. 0: no stops", min: 0, max: 1000, default: 0 },
@@ -2402,6 +2403,20 @@ function noteEndUnits() {
     note("END UNITS NOT WRITTEN - HAAS G20/G21 ALARMS AGAINST SETTING 9");
   }
 }
+// endTool: the tool put back in the spindle at the end, before the trip home parks the table, so the next program's first
+// change starts from a tool the shop chose (one that clears a fresh blank). True when it wrote the change.
+function endToolBack() {
+  var t = optInt("endTool", 0);
+  if (t <= 0 || t === tNo || feedRefused) return false;
+  if (optBool("airTest", false)) throw new Error("endTool calls T" + t + " M6 at the end, and an air test runs with nothing in the spindle - use one or the other");
+  if (optInt("toolInSpindle", 0) > 0) throw new Error("endTool calls T" + t + " M6 at the end, and toolInSpindle runs the one tool put in by hand - use one or the other");
+  block(["G49"]);
+  toolChangePlace();
+  note("T" + ni(t) + " BACK IN FOR THE NEXT PROGRAM");
+  block(["T" + ni(t), "M6"]);
+  tNo = t;
+  return true;
+}
 function onClose() {
   probeDisarm();             // #5592: a stream that ends with no ENDSECTION still gets its probe off block
   endPreamble();
@@ -2409,6 +2424,7 @@ function onClose() {
   // home) already is the program-end home - written once, not twice.
   var homed = linesWritten() === homedAt;
   probeDisarm();             // probeArmedMoves keeps the probe on to here
+  if (endToolBack()) homed = false;  // the trip home comes after it: Z up and the table parked
   if (!homed) {
     retractHome(true);
   }
