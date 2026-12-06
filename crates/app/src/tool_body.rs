@@ -270,12 +270,15 @@ pub fn judged(world: &World, entity: &Entity, tool: Tool) -> Result<(Tool, Optio
     }
 }
 
+/// A machine's spindle steel: its mount's taper, and its nose (diameter, length).
+type MachineSteel = (Option<camcraft_tools::holder_library::Taper>, Option<(f64, f64)>);
+
 /// What the document's machine states of the spindle's own steel: its
 /// mount (when the holder library draws that taper) and its nose under
 /// the gauge line (diameter, length; both stated). `None` when neither.
 // ponytail: the document's machine; a setup that owns another machine
 // (#343) is judged by the document's - pass the op's setup when one does.
-fn machine_steel(world: &World) -> Option<(Option<camcraft_tools::holder_library::Taper>, Option<(f64, f64)>)> {
+fn machine_steel(world: &World) -> Option<MachineSteel> {
     let (mount, d, l) = world
         .try_get::<&MachineDef>(|m| m.machine.as_ref().map(|m| (m.spindle_mount.clone(), m.spindle_nose_d, m.spindle_nose_len)))
         .flatten()?;
