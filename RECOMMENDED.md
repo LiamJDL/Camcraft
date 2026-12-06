@@ -103503,3 +103503,15 @@ The #5099 evidence (paulsvc, verbatim): "The generated CL has `moves=2502`. The 
 **Limits.** The re-records cover the four `--release -- --ignored` generator tests (`planner_switch`, `shared_planner`, `kernel_baseline`). The light twin `fig8_pocket_kernel_baseline_light` (Waterline Auto) re-records byte-identically (its golden `kernel_pocket2d_fig8_waterline_auto.cl` is unchanged). This PR does not re-record the four sibling goldens; it only verifies they are byte-identical under the re-record procedure. It does not touch `fig8.camproj` or any private file, and it does not re-record any golden other than the six named.
 
 **Cost to change later.** The goldens are data files; a future intended output change re-records them with the same procedure. Re-verifying the six stale-golden diffs against the four recorded siblings is one `git diff --stat` per sibling plus `git log --follow`.
+
+## #5823 - Multi-Axis Deburr judges other kept parts instead of refusing them
+
+**Chosen.** Multi-Axis Deburr no longer refuses a setup with another kept part, at generation or at the live posting check. The kernel still dodges only its source mesh, and other parts still get no chamfer grant. The solid law judges the tool against each other kept part in its own pose, move by move and through the turns between (`Frame::new(tip, axis)` and `midpose`), as it already does for every other kind: an edge past a part's finish surface is a gouge, a shank or holder inside it is a shank hit, and either one stops the post with the operation and the part named.
+
+**Why.** The refusal came in when the posed guards read only the source mesh ("Separate kept parts (PR #3283 safety review)": "The upright containment check cannot prove clearance for a tilted cone"). The containment check now poses every move, so a separate part has a proved verdict. Refusing every separate part also refused clear cuts beside a drawn reference part: the part with its edges left sharp is the source, and the part as drawn, chamfers on, is what must be kept. This section supersedes that one. That section belongs to merged PR #3283 and is not edited here.
+
+**Dropped.** A pose search that avoids the other parts. A pose that meets one is convicted, not avoided, as for fixtures (#5810).
+
+**Tests.** `crates/app/tests/mcp_multiaxis_deburr.rs`: `multiaxis_deburr_will_not_post_a_cone_through_a_separate_part`, `multiaxis_deburr_will_not_post_a_tilted_shank_through_a_separate_part` (a 0.5 mm cube only the posed shank can meet), `multiaxis_deburr_ball_meets_a_drawn_chamfer_beside_its_sharp_source`, and the cached-post test, which now names the part.
+
+**Cost to change.** The two refusals are two deleted blocks (`generate.rs`, `kept_rejudge.rs`); restoring them restores the old behaviour.

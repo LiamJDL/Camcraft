@@ -191,15 +191,19 @@ fn generated_source(tag: &str) -> (Client, PathBuf) {
     (c, dir)
 }
 
+/// The separate part is judged with the posed cutter, not refused unread:
+/// the tilted cone's flank passes through the cube, so the verdict blocks.
 #[test]
-fn multiaxis_deburr_refuses_regeneration_with_a_separate_kept_part() {
+fn multiaxis_deburr_will_not_post_a_cone_through_a_separate_part() {
     let (mut c, dir) = generated_source("neighbour-generate");
     import_neighbour(&mut c, &dir);
-    let why = c.refused("generate", json!({ "name": "M1" }));
-    assert!(why.contains("Multi-Axis Deburr") && why.contains("other kept parts"), "{why}");
+    c.ok("generate", json!({ "name": "M1" }));
+    let v = c.ok("verify", json!({ "name": "M1" }));
+    assert_eq!(v["ok"], json!(false), "the cone in the cube is a finding: {v}");
     let out = dir.join("unsafe.nc");
-    c.refused("post", json!({ "output": out.display().to_string() }));
-    assert!(!out.exists(), "a refused generation must not post an NC file");
+    let why = c.refused("post", json!({ "output": out.display().to_string() }));
+    assert!(why.contains("M1") && why.contains("cuts past the finish surface"), "{why}");
+    assert!(!out.exists(), "a convicted path must not post an NC file");
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -210,7 +214,7 @@ fn multiaxis_deburr_rechecks_a_separate_part_before_posting_the_cached_path() {
     // Do not regenerate: posting must read the newly imported part live.
     let out = dir.join("unsafe.nc");
     let why = c.refused("post", json!({ "output": out.display().to_string() }));
-    for want in ["M1", "Multi-Axis Deburr", "other"] {
+    for want in ["M1", "part 'other'", "cuts past the finish surface"] {
         assert!(why.contains(want), "the live refusal names {want}: {why}");
     }
     assert!(!out.exists(), "the cached path must not write an NC file");
@@ -382,4 +386,102 @@ fn disabling_shank_avoid_cannot_bypass_the_mandatory_holder_collision_guard() {
         msg.contains("multi-axis deburr") && msg.contains("Refuse"),
         "{msg}"
     );
+}
+
+/// Writes `tris` as an ASCII STL named `name` and imports it where it stands.
+fn import_solid(c: &mut Client, dir: &std::path::Path, name: &str, tris: &[[Point3; 3]]) {
+    let mut stl = format!("solid {name}\n");
+    for t in tris {
+        stl.push_str(" facet normal 0 0 0\n  outer loop\n");
+        for p in t {
+            stl.push_str(&format!("   vertex {} {} {}\n", p.x, p.y, p.z));
+        }
+        stl.push_str("  endloop\n endfacet\n");
+    }
+    stl.push_str(&format!("endsolid {name}\n"));
+    let path = dir.join(format!("{name}.stl"));
+    std::fs::write(&path, stl).expect("write the part");
+    c.ok("import_model", json!({ "path": path.display().to_string() }));
+}
+
+/// A closed prism over the convex, anticlockwise `poly` from `z0` to `z1`.
+fn prism(poly: &[(f64, f64)], z0: f64, z1: f64) -> Vec<[Point3; 3]> {
+    let p = |i: usize, z: f64| Point3::new(poly[i].0, poly[i].1, z);
+    let n = poly.len();
+    let mut t = Vec::new();
+    for i in 1..n - 1 {
+        t.push([p(0, z0), p(i + 1, z0), p(i, z0)]);
+        t.push([p(0, z1), p(i, z1), p(i + 1, z1)]);
+    }
+    for i in 0..n {
+        let j = (i + 1) % n;
+        t.push([p(i, z0), p(j, z0), p(j, z1)]);
+        t.push([p(i, z0), p(j, z1), p(i, z1)]);
+    }
+    t
+}
+
+/// The ball job on the brick's vertical edge at (20, 20) alone, broken `w` wide.
+fn ball_on_corner(tag: &str, w: f64) -> (Client, PathBuf) {
+    let (mut c, dir) = job_with(tag, "BN-0600");
+    c.ok("edit_operation", json!({ "name": "M1", "params": { "clearance_z": 120.0, "max_tilt_deg": 45.0, "bottom_z": 1.0, "width": w } }));
+    let f = c.ok("list_features", json!({ "model": "part", "kinds": ["chains"] }));
+    let at = |b: &Value, k: &str, i: usize| b[k][i].as_f64().unwrap_or(f64::NAN);
+    let id = f["chains"]
+        .as_array()
+        .expect("the brick's chains")
+        .iter()
+        .find(|ch| (0..2).all(|i| (at(&ch["bounds"], "min", i) - 20.0).abs() < 1e-6 && (at(&ch["bounds"], "max", i) - 20.0).abs() < 1e-6))
+        .and_then(|ch| ch["id"].as_str())
+        .expect("the vertical edge at (20, 20)")
+        .to_owned();
+    c.ok("set_operation_geometry", json!({ "operation": "M1", "picks": [{ "model": "part", "id": id }] }));
+    (c, dir)
+}
+
+/// The drawn part beside its sharp source: the same brick with the
+/// picked corner chamfered as the ball breaks it. It is judged like any
+/// part: the ball meets its chamfer face, nothing enters it, and it posts.
+#[test]
+fn multiaxis_deburr_ball_meets_a_drawn_chamfer_beside_its_sharp_source() {
+    let w = 1.0;
+    let (mut c, dir) = ball_on_corner("drawn", w);
+    let l = w / 2f64.sqrt();
+    import_solid(&mut c, &dir, "drawn", &prism(&[(-20.0, -20.0), (20.0, -20.0), (20.0, 20.0 - l), (20.0 - l, 20.0), (-20.0, 20.0)], 0.0, 10.0));
+    c.ok("generate", json!({ "name": "M1" }));
+    let v = c.ok("verify", json!({ "name": "M1" }));
+    assert_eq!(v["ok"], json!(true), "the drawn chamfer is met, never entered: {v}");
+    assert_eq!(v["findings"], json!([]), "{v}");
+    c.ok("load_machine", json!({ "builtin": "Tilt-head 5-axis" }));
+    let out = dir.join("drawn.nc");
+    let posted = c.ok("post", json!({ "output": out.display().to_string() }));
+    assert_eq!(posted["ops"], json!(1), "{posted}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A separate part only the posed shank can meet: a 0.5 mm cube 30 mm up the
+/// natural axis (0.5, 0.5, 0.7071) of the middle station and 3.5 mm to its
+/// side, inside the shank's radius 4, above the flutes (15) and below the
+/// holder (55). Judged in its pose, the path is convicted for the shank and
+/// does not post.
+#[test]
+fn multiaxis_deburr_will_not_post_a_tilted_shank_through_a_separate_part() {
+    let (mut c, dir) = ball_on_corner("riser", 1.0);
+    let (r, k, z) = (3.0, 0.5f64.sqrt(), 5.5);
+    let mid = 20.0 - 0.5 * k; // the 1.0 wide chamfer's middle line, x = y
+    let tip = mid + r * k - 0.5 * r;
+    let at = Point3::new(tip + 15.0 + 3.5 * k, tip + 15.0 - 3.5 * k, z - r * k + 30.0 * k);
+    let riser = cube(Point3::new(at.x - 0.25, at.y - 0.25, at.z - 0.25), Point3::new(at.x + 0.25, at.y + 0.25, at.z + 0.25));
+    let tris: Vec<[Point3; 3]> = riser.facets.iter().map(|t| [t.a, t.b, t.c]).collect();
+    import_solid(&mut c, &dir, "riser", &tris);
+    c.ok("generate", json!({ "name": "M1" }));
+    let v = c.ok("verify", json!({ "name": "M1" }));
+    assert_eq!(v["ok"], json!(false), "the shank in the riser is a finding: {v}");
+    assert!(v["findings"].to_string().contains("shank"), "the tilted shank is what meets it: {v}");
+    c.ok("load_machine", json!({ "builtin": "Tilt-head 5-axis" }));
+    let out = dir.join("riser.nc");
+    let why = c.refused("post", json!({ "output": out.display().to_string() }));
+    assert!(why.contains("M1") && why.contains("shank"), "{why}");
+    assert!(!out.exists(), "a convicted path must not post an NC file");
+    let _ = std::fs::remove_dir_all(dir);
 }
