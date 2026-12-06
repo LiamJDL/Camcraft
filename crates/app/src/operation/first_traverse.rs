@@ -1,6 +1,6 @@
 //! #2901, #2965: generate's seam to the first-traverse laws (`verify::first_traverse_low`, `verify::first_traverse_low_swept`): which operations answer to them and which steel they read; our own reading of the shop rule "never traverse through uncut stock or steel", no vendor material consulted.
 
-use crate::cl::{TiltedFrame, Toolpath};
+use crate::cl::{Move, MoveKind, TiltedFrame, Toolpath};
 use crate::fixture::{FixtureBox, MACHINE_TABLE};
 use crate::geometry::Point3;
 use crate::machine::AxisLimits;
@@ -32,6 +32,13 @@ pub(super) struct Over<'a> {
     /// rapids Z to the higher of it and the start before the X/Y
     /// traverse (`traverseZ`); the #2965 kinds read that height.
     pub clearance: f64,
+    /// #5777: the setup's post traverses X/Y at the machine's safe Z and
+    /// brings the tool down at the path's first X/Y
+    /// (`first_traverse_posed::lifts_first`). `Some` says whether a path
+    /// strikes the setup's steel with the operation's own tool and body
+    /// (the post gate's law, `fixture_struck::path_hits`): an upright path
+    /// then answers for that descent ([`descent_low`]), not for the plane.
+    pub descent: Option<&'a dyn Fn(&Toolpath) -> bool>,
 }
 
 /// What a rotary kind's first traverse is judged against (#2965): the
@@ -231,7 +238,10 @@ pub(super) fn judge(path: &Toolpath, params: &OpParams, mill: bool, frame: Optio
             }
             verify::first_traverse_low(path, over.stock_top, &steel, |p| f.z_local(p), Z_TOL).map(|w| in_user_frame(w, f))
         }
-        None => verify::first_traverse_low(path, over.stock_top, over.fixtures, |p| p.z, Z_TOL),
+        None => match over.descent {
+            Some(strikes) => descent_low(path, over, strikes),
+            None => verify::first_traverse_low(path, over.stock_top, over.fixtures, |p| p.z, Z_TOL),
+        },
     };
     // #3081, #3094: the table verdict of a down-pointing axis stands beside
     // the stock and fixture verdict when the plane lies between the limit
@@ -243,6 +253,30 @@ pub(super) fn judge(path: &Toolpath, params: &OpParams, mill: bool, frame: Optio
         }
     }
     note
+}
+
+/// #5777: the first traverse of a post that lifts first: X/Y at the
+/// machine's safe Z, then straight down at the path's first point
+/// (`haas.cps` `xyFirst` after an index). The start still stands at or
+/// over the start stock's top, as the plane law reads it; and the descent
+/// from over the highest steel down to the start must strike no steel. A
+/// struck descent gives the plane law's verdict, which names the height
+/// that clears every top. Steel beside the descent, under the plane but
+/// over the start (a plate that stands beside a turned face), holds
+/// nothing. The links between passes answer to the rapid and link laws,
+/// as before.
+fn descent_low(path: &Toolpath, over: &Over<'_>, strikes: &dyn Fn(&Toolpath) -> bool) -> Option<Warning> {
+    let plane = || verify::first_traverse_low(path, over.stock_top, over.fixtures, |p| p.z, Z_TOL);
+    let start = path.start().filter(|p| p.x.is_finite() && p.y.is_finite() && p.z.is_finite())?;
+    if verify::first_traverse_low(path, over.stock_top, &[], |p| p.z, Z_TOL).is_some() {
+        return plane();
+    }
+    let top = over.fixtures.iter().map(|b| verify::box_top(b, |p| p.z)).filter(|z| z.is_finite()).fold(f64::NEG_INFINITY, f64::max);
+    if !(top > start.z - Z_TOL) {
+        return None;
+    }
+    let descent = Toolpath::new(vec![Move::new(MoveKind::Rapid, Point3::new(start.x, start.y, top + 1.0), start, None)]);
+    if strikes(&descent) { plane() } else { None }
 }
 
 /// The law's local verdict in the user's heights frame (#2991): both

@@ -133,6 +133,7 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
         spindle_note: _,
         part_off_side,
         post_order,
+        lifts_first,
         carried_overhang: _,
         op_name: _,
         wire,
@@ -4560,7 +4561,14 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
             super::clearance_stock::acquit(&path, mode, &reread, Some(&mut verify_prior), &mut warns);
             let clearance_note = super::clearance_stock::note(&path, hl.clearance, stock_top_z, false, &warns);
             // #2901: the first traverse comes from an unknown X/Y.
-            let over = super::first_traverse::Over { stock_top: stock_top_z, fixtures: &fixture_boxes, names: &fixture_names, rotaries: super::first_traverse::rotaries_of(machine_rotaries.as_ref()), turned, clearance: hl.clearance, z_stroke };
+            // #5777: a post that traverses X/Y at the safe Z brings the tool
+            // down at the path's first X/Y; the law reads that descent with
+            // this tool's own body against the setup's steel, by the post
+            // gate's law.
+            let descent_wh = verify::Workholding { turning: &workholding.0, fixed: &workholding.1, axis: rotary_axis };
+            let strikes = |d: &Toolpath| !crate::fixture_struck::path_hits(d, (&steel_geom, &holder), &descent_wh, spindle, mesh_steel).is_empty();
+            let descent: Option<&dyn Fn(&Toolpath) -> bool> = if lifts_first == Some(true) { Some(&strikes) } else { None };
+            let over = super::first_traverse::Over { stock_top: stock_top_z, fixtures: &fixture_boxes, names: &fixture_names, rotaries: super::first_traverse::rotaries_of(machine_rotaries.as_ref()), turned, clearance: hl.clearance, z_stroke, descent };
             // #3077: a mill-turn's cross drill also answers to the upright
             // law - its default post is the mill's (Z, then X/Y, then the
             // rotary words), so its X/Y traverse comes from an unknown X/Y.
@@ -4964,7 +4972,7 @@ fn run_job_arms(job: GenJob) -> Result<(Toolpath, Vec<Warning>), GenError> {
             let clearance_note = super::clearance_stock::note(&path, hl.clearance, st_local, true, &warns);
             // #2901: the first traverse, read along the plane's tool axis.
             // #2987: the table read where the tool can meet it.
-            let over = super::first_traverse::Over { stock_top: st_local, fixtures: &fixture_boxes, names: &fixture_names, rotaries: super::first_traverse::rotaries_of(machine_rotaries.as_ref()), turned, clearance: hl.clearance, z_stroke };
+            let over = super::first_traverse::Over { stock_top: st_local, fixtures: &fixture_boxes, names: &fixture_names, rotaries: super::first_traverse::rotaries_of(machine_rotaries.as_ref()), turned, clearance: hl.clearance, z_stroke, descent: None };
             let table_note = super::first_traverse::judge(&path, &params, mill_order, Some(f), &over, &mut warns);
             let posed = super::first_traverse_posed::Posed { turn: posed_turn, rides: &rides, fixtures: &fixture_boxes, names: &fixture_names, clearance: hl.clearance, rotaries: super::first_traverse::rotaries_of(machine_rotaries.as_ref()) };
             super::first_traverse_posed::judge(&path, &params, Some(f), &posed, &mut warns);

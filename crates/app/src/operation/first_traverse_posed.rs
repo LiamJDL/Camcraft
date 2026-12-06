@@ -168,6 +168,33 @@ pub(super) fn post_order(world: &flecs_ecs::prelude::World, setup: Option<&str>,
     PostOrder { first, custom: first && matches!(post, crate::schema::PostRef::File(_)) }
 }
 
+/// #5777: whether each operation's first X/Y traverse runs at the
+/// machine's safe Z, with the tool brought down at the path's first X/Y.
+/// The shipped Haas post does that on an A B trunnion (an A along X and a
+/// B along Z, both turning the work): it lifts with G53 G0 Z and indexes
+/// at every section's first motion (`haas.cps` `trunFor`), then traverses
+/// X/Y at that height (`xyFirst`); first_traverse_indexed.rs pins the
+/// order. `Some(true)` there. `Some(false)` on such a mill under any other
+/// post, a user's own script included: the order is pinned for the
+/// shipped script only, and a post that turns the rotaries first can
+/// still traverse at the clearance plane in an upright section (the
+/// Tormach post). `None` on other machines: the law reads its plane as
+/// before.
+pub(super) fn lifts_first(world: &flecs_ecs::prelude::World, setup: Option<&str>) -> Option<bool> {
+    use crate::machine::Kind;
+    if !matches!(crate::machine::kind_of_setup(world, setup), Kind::Mill | Kind::MillTurn) {
+        return None;
+    }
+    let axes: Vec<AxisLimits> = crate::machine::of_setup(world, setup).1.map(|m| m.axes).unwrap_or_default();
+    let along = |name: &str, k: usize| {
+        work_turning(&axes).iter().any(|a| a.name == name && a.axis.is_some_and(|d| d[k].abs() >= 0.999 * (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()))
+    };
+    if !(along("A", 0) && along("B", 2)) {
+        return None;
+    }
+    Some(matches!(crate::setup_mount::post_of(world, setup), crate::schema::PostRef::Named(n) if n == "Haas"))
+}
+
 /// The most script texts [`declares_first`] keeps.
 const SEEN_MAX: usize = 32;
 

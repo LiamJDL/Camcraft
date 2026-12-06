@@ -163,6 +163,9 @@ pub struct GenJob {
     /// #3100: what the setup's post declares about its first traverse
     /// (`first_traverse_posed::post_order`), read with the world here.
     pub(super) post_order: super::first_traverse_posed::PostOrder,
+    /// #5777: whether the setup's post traverses X/Y at the safe Z first
+    /// (`first_traverse_posed::lifts_first`), read with the world here.
+    pub(super) lifts_first: Option<bool>,
     /// #319: carried material outside the declared stock, said by name on
     /// the path once it exists (`carried_stock::Overhang::note`) - the post
     /// gate refuses when a feed move reaches it.
@@ -621,6 +624,7 @@ pub fn collect_job(world: &World, op: &Operation, op_name: &str) -> Result<GenJo
         spindle_note,
         part_off_side,
         post_order: super::first_traverse_posed::post_order(world, setup, &op.params),
+        lifts_first: super::first_traverse_posed::lifts_first(world, setup),
         carried_overhang,
         wire,
         wire_ruled,

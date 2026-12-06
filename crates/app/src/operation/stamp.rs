@@ -138,6 +138,15 @@ fn stamp_at(
     if super::first_traverse_posed::post_order(world, setup, params).custom {
         h.write(b"first-traverse-declared-3100");
     }
+    // #5777: on an A B trunnion the shipped Haas post traverses X/Y at
+    // the safe Z, and the law reads the descent at the first point
+    // instead of the plane. Every other post there writes this word, so a
+    // change of the setup's post to or from the Haas post moves the
+    // stamp. The Haas caches keep theirs: a cache judged by the plane law
+    // is never looser than one judged by the descent law.
+    if super::first_traverse_posed::lifts_first(world, setup) == Some(false) {
+        h.write(b"first-traverse-plane-5777");
+    }
     let w = |h: &mut std::hash::DefaultHasher, v: f64| h.write(&v.to_bits().to_le_bytes());
     // #3406: turning the part changes generation and verification,
     // including the axial Drill law. A mode edit invalidates the cache.
