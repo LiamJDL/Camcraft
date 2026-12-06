@@ -7,6 +7,7 @@ mod ac_trunnion_support;
 
 mod ab_probe_armed; // a touch probe armed through every move, the solved A B section in G93 G31
 mod ab_trunnion_opening_cut; // a solved section that opens with its plunge
+mod ab_trunnion_line_map; // a program line names its own record after the pass
 mod ab_trunnion_pass; // a Haas TR's A carrying B, through the AC trunnion pass and haas.cps
 mod ac_trunnion_ik;
 mod ac_trunnion_pass;
