@@ -50,7 +50,8 @@ fn unset_the_program_is_as_before() {
 
 #[test]
 fn the_header_names_the_project_its_sha256_and_the_post() {
-    let p = run(json!({ "sourceProject": "jobs/a-made-up-project/with-a-long-name.camproj", "sourceSha256": SHA.to_uppercase(), "sourcePost": "Haas" }))
+    // The classic control always writes the O line; an unnumbered program for the NGC has none.
+    let p = run(json!({ "control": "classic", "sourceProject": "jobs/a-made-up-project/with-a-long-name.camproj", "sourceSha256": SHA.to_uppercase(), "sourcePost": "Haas" }))
         .expect("posts");
     assert_eq!(
         source_lines(&p),
@@ -68,7 +69,7 @@ fn the_header_names_the_project_its_sha256_and_the_post() {
     assert_eq!(lines[o + 1], "(SOURCE PROJECT jobs/a-made-up-project/with-a-long-)", "right after the O line");
     // Everything else is the plain program's, line for line.
     let rest: Vec<&str> = lines.into_iter().filter(|l| !l.starts_with("(SOURCE ")).collect();
-    assert_eq!(rest, run(json!({})).expect("posts").lines().collect::<Vec<_>>());
+    assert_eq!(rest, run(json!({ "control": "classic" })).expect("posts").lines().collect::<Vec<_>>());
 }
 
 #[test]
