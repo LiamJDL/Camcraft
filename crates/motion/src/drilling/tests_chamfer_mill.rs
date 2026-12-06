@@ -8,8 +8,9 @@
 
 use super::tests::drill_tool;
 use super::*;
-use crate::cl::CycleKind;
+use crate::cl::{CycleKind, MoveKind};
 use crate::geo2d::Point2;
+use crate::geometry::Point3;
 use crate::tools::{Tool, ToolKind};
 
 /// A sharp 90 degree chamfer mill, 6 mm across.
@@ -102,4 +103,40 @@ fn a_drill_on_the_same_hole_is_untouched() {
     assert_eq!(auto.cycles[0].kind, CycleKind::Peck, "8 deep and its point and run past the floor: over one diameter");
     let spot = drill(&params(&tool, &holes, CycleChoice::Spot, None)).expect("a drill spots when told to");
     assert_eq!((spot.cycles[0].kind, spot.cycles[0].bottom_z), (CycleKind::Spot, 8.0 - SPOT_DEPTH));
+}
+
+/// The radial kernel (live tooling) reads the same choice: on Auto the
+/// chamfer mill spots the dimple from the hole's mouth, and a stated
+/// drilling cycle is refused by name at the hole.
+#[test]
+fn the_radial_kernel_spots_and_refuses_the_same_way() {
+    let head = head();
+    let holes =
+        [CrossHole { origin: Point3::new(15.0, 0.0, 10.0), dir: Point3::new(-1.0, 0.0, 0.0), radius: 3.0, entry_d: 0.0, floor_d: -8.0, through: false }];
+    let radial = |cycle| CrossParams {
+        clearance_d: 2.0,
+        r_d: 1.0,
+        hop_d: None,
+        bottom_d: None,
+        cycle,
+        peck: 0.0,
+        dwell: 0.0,
+        feed: 500.0,
+        plunge_feed: 100.0,
+        stock_r: 15.0,
+        stock_z_max: None,
+        tool: &head,
+        holes: &holes,
+        through_clear: THROUGH_CLEAR,
+        break_through_from: BreakThroughFrom::default(),
+    };
+    let t = cross_drill(&radial(CycleChoice::Auto)).expect("a chamfer mill spots radially");
+    let plunges: Vec<_> = t.moves.iter().filter(|m| m.kind == MoveKind::Plunge).collect();
+    assert_eq!(plunges.len(), 1, "one plunge to the dimple, where a drill 8 deep pecks");
+    assert!((plunges[0].to.x - (15.0 - SPOT_DEPTH)).abs() < 1e-9, "the dimple hangs off the mouth: x {}", plunges[0].to.x);
+    for (choice, word) in [(CycleChoice::Drill, "Drill"), (CycleChoice::Peck, "Peck"), (CycleChoice::Deep, "Deep")] {
+        let err = cross_drill(&radial(choice)).expect_err("refused").to_string();
+        assert!(err.contains("a chamfer mill spots a hole and runs no other hole cycle"), "{word}: {err}");
+        assert!(err.contains(&format!("the {word} cycle at (15, 0)")), "{word}: {err}");
+    }
 }

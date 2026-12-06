@@ -23,6 +23,10 @@ Decisions taken without the maintainer:
 - **The tip rule is the chamfer mill's own.** A flat or ball tip is refused
   at the tool door for the Drill row, as for every chamfer mill row (#3368).
   The row is in that test's loop now.
+- **A new Drill is still offered a hole tool.** The quick-add mounts the last
+  fitting tool. A chamfer mill is listed before the hole tools whatever its
+  name, as a ball is for a Slot (#4741), so that pick is a hole tool when the
+  library has one. Alone, the chamfer mill is the pick, and it spots.
 - **One sentence changes.** A Drill "cuts with a drill, tap, boring bar,
   reamer, counterbore or chamfer mill".
 - **Cost to change later.** Low: one entry in the family, one function for

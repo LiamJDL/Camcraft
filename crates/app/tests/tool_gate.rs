@@ -124,6 +124,20 @@ fn a_groove_blade_cannot_create_a_milling_op() {
     assert!(model::find_by_name(&world, "F1").is_none());
 }
 
+/// #5776: a new Drill drills. The quick-add mounts the last fitting
+/// tool, so a chamfer mill - it only spots - is listed before the hole
+/// tools whatever its name, as a ball is for a Slot (#4741). Alone, it
+/// is the pick.
+#[test]
+fn a_new_drill_is_offered_a_hole_tool_before_a_chamfer_mill() {
+    let (world, mut h) = world_with(None, &["DR-0400", "CM-0600-90"]);
+    h.execute(&world, AddTool::new(&world, "ZZ-SPOT", catalog_tool("CM-0600-90")).expect("a chamfer mill that sorts last"));
+    let drill = OpType::Drill.info();
+    assert_eq!(tool_gate::fitting_tools(&world, drill), ["CM-0600-90", "ZZ-SPOT", "DR-0400"]);
+    let (alone, _h) = world_with(None, &["CM-0600-90"]);
+    assert_eq!(tool_gate::fitting_tools(&alone, drill), ["CM-0600-90"]);
+}
+
 #[test]
 fn the_query_agrees_with_the_door() {
     let (world, _h) = world_with(None, &["DR-0400"]);

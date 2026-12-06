@@ -68,8 +68,8 @@ fn library(world: &World) -> Vec<(String, ToolKind)> {
 }
 
 /// The tools the kind's family accepts, sorted by name. For the Slot
-/// kind the ball tools come first (a stable sort keeps the name order
-/// inside each group).
+/// kind the ball tools come first, and for the Drill kind the chamfer
+/// mills (a stable sort keeps the name order inside each group).
 #[must_use]
 pub fn fitting_tools(world: &World, info: &KindInfo) -> Vec<String> {
     let mut fit: Vec<(String, ToolKind)> = library(world).into_iter().filter(|(_, k)| info.accepts(*k)).collect();
@@ -78,6 +78,12 @@ pub fn fitting_tools(world: &World, info: &KindInfo) -> Vec<String> {
     // the flat tools, so that pick is a flat tool when the library has one.
     if info.ty == super::OpType::Slot {
         fit.sort_by_key(|(_, k)| *k != ToolKind::BallNose);
+    }
+    // #5776: a new Drill drills, and the quick-add mounts the last name
+    // here. A chamfer mill only spots, so it is listed before the hole
+    // tools, and that pick is a hole tool when the library has one.
+    if info.ty == super::OpType::Drill {
+        fit.sort_by_key(|(_, k)| *k != ToolKind::Taper);
     }
     fit.into_iter().map(|(n, _)| n).collect()
 }
