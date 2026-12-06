@@ -52,6 +52,7 @@ declaredOptions = {
   sourceProject: { type: "string", title: "Source project", group: "Header & comments", description: "The project this program was posted from, as the poster names it (a path): written in the header as SOURCE PROJECT lines, so a check can post that project again and require the same bytes. Empty: not written", default: "" },
   sourceSha256: { type: "string", title: "Source project sha256", group: "Header & comments", description: "The source project file's sha256 when it was posted (64 hex digits): written as two SOURCE SHA256 lines. Required with a source project", default: "" },
   sourcePost: { type: "string", title: "Source post", group: "Header & comments", description: "The post this program was posted with, as the poster names it (the --cps word): written as a SOURCE POST line", default: "" },
+  headerLines: { type: "string", title: "Header lines", group: "Header & comments", description: "Lines for the operator at the top of the program, | between them (what must have run before it, what comes after, how the work offset is set): each written as a comment of its own after the source lines. Plain text only: ( ) % ; and characters outside ASCII are refused, never written changed", default: "" },
   optionalStop: { type: "boolean", title: "Optional stop (M1)", group: "Behavior", description: "Write M1 before tool changes after the first operation", default: false },
   safeRetract: {
     type: "enum",
@@ -329,8 +330,20 @@ function writeSource() {
   note("SOURCE SHA256 " + h.substring(32));
   if (c) note("SOURCE POST " + c);
 }
+function writeHeaderLines() {  // the headerLines option: | between lines, each a comment of its own, blank ones dropped
+  var a = optStr("headerLines", "").split("|");
+  for (var i = 0; i < a.length; i++) {
+    var l = a[i].replace(/\s+/g, " ").trim();
+    if (!l) continue;
+    if (/[()%;]/.test(l) || /[^\x20-\x7E]/.test(l)) {
+      throw new Error("post option headerLines must be plain text with no ( ) % ; - the header writes each line as it is: " + l);
+    }
+    note(l);
+  }
+}
 function writeHeaderExtras() {
   writeSource();
+  writeHeaderLines();
   var nm = (typeof machine !== "undefined" && machine.name) || "";
   if (optBool("writeMachine", false) && nm) note("MACHINE: " + clean(nm));
   if (optBool("writeVersion", false)) note("POST: " + clean(description));

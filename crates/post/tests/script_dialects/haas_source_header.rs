@@ -1,10 +1,11 @@
 //! The Haas post's source header (sourceProject, sourceSha256, sourcePost): the program names the project it was posted
-//! from, that project's sha256 and the post, so a check can post the project again and compare every byte. Unset, the
-//! program is exactly as before; a value the header would have to alter is refused, never written changed.
+//! from, that project's sha256 and the post, so a check can post the project again and compare every byte. Then the
+//! operator's own lines (headerLines). Unset, the program is exactly as before; a value the header would have to alter
+//! is refused, never written changed.
 //!
 //! Provenance: our own synthetic stream and a made-up project name.
 //!
-//! Gate map: covers assets/posts/haas.cps (writeSource, writeHeaderExtras), camcraft_post::post::engine.
+//! Gate map: covers assets/posts/haas.cps (writeSource, writeHeaderLines, writeHeaderExtras), camcraft_post::post::engine.
 //! Lane shape: all tests here run in milliseconds.
 
 use camcraft_post::post::engine;
@@ -43,6 +44,8 @@ fn unset_the_program_is_as_before() {
     assert!(source_lines(&plain).is_empty(), "{plain}");
     // A sha and a post with no project write nothing either.
     assert_eq!(run(json!({ "sourceSha256": SHA, "sourcePost": "Haas" })).expect("posts"), plain);
+    // Header lines that are all blank write nothing.
+    assert_eq!(run(json!({ "headerLines": " |  | " })).expect("posts"), plain);
 }
 
 #[test]
@@ -76,4 +79,24 @@ fn a_value_the_header_would_alter_is_refused() {
     assert!(e.contains("plain text"), "{e}");
     let e = run(json!({ "sourceProject": "made_up.camproj", "sourceSha256": "abc123" })).expect_err("refused");
     assert!(e.contains("64 hex digits"), "{e}");
+}
+
+#[test]
+fn the_operators_header_lines_follow_the_source_each_a_comment_of_its_own() {
+    let base = json!({ "sourceProject": "made_up.camproj", "sourceSha256": SHA });
+    let mut o = base.clone();
+    o["headerLines"] = json!("BEFORE: NOTHING - THE FIRST SIDE |AFTER: THE SECOND SIDE| |  SET G54 X Y ON THE  BLOCK CENTRE ");
+    let p = run(o).expect("posts");
+    let mut lines: Vec<&str> = p.lines().collect();
+    let at = lines.iter().position(|l| *l == "(BEFORE: NOTHING - THE FIRST SIDE)").unwrap_or_else(|| panic!("no header lines:\n{p}"));
+    assert_eq!(&lines[at..at + 3], ["(BEFORE: NOTHING - THE FIRST SIDE)", "(AFTER: THE SECOND SIDE)", "(SET G54 X Y ON THE BLOCK CENTRE)"], "{p}");
+    assert_eq!(lines[at - 1], "(SOURCE SHA256 0123456789abcdef0123456789abcdef)", "after the source lines:\n{p}");
+    lines.drain(at..at + 3);
+    assert_eq!(lines, run(base).expect("posts").lines().collect::<Vec<_>>(), "nothing else changes");
+}
+
+#[test]
+fn a_header_line_the_comment_would_alter_is_refused() {
+    let e = run(json!({ "headerLines": "BEFORE: SIDE 1 | SET G54 (BLOCK CENTRE)" })).expect_err("refused");
+    assert!(e.contains("plain text") && e.contains("SET G54 (BLOCK CENTRE)"), "{e}");
 }
