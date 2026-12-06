@@ -94,6 +94,11 @@ declaredOptions = {
   // left where they are; every operation can be started on its own, from its N.
   coldStart: { type: "boolean", title: "Every operation a cold start", group: "Behavior", description: "Each operation starts at its own N block and states all it needs, so the program can be started at any operation: the safe start, M5 and M9, its tool called again (T.. M6; a Haas skips a change to the tool already in the spindle when Setting 49 is on), G43 H, on an A B trunnion the table turned at the top of Z (brakes released and clamped with rotaryBrake), then the spindle and the coolant, then the approach", default: false },
   toolChangeXY: { type: "string", title: "Tool change X Y (machine)", group: "Behavior", description: "The machine X and Y (G53, program units) the table goes to for a tool change, after Z goes to the top: written before every T.. M6, and A and B do not move. Empty: X and Y stay where the last operation left them", default: "" },
+  // A machinist's tool length stops: a tool run on no length, or on the length an older tool left in its pocket, goes its
+  // whole error low, and a tool shorter than the program was checked at brings the spindle nearer the work than the check did.
+  toolLengthStops: { type: "integer", title: "Tool length stops", group: "Behavior", description: "mm: before anything moves, and again at each operation's N under coldStart, the program alarms (#3000 = 200 + the tool number) on any tool it calls whose length plus wear (#2000+T, #2200+T) is under this, as a length not set: a tool with no length runs its whole length low. For lengths gauged from the spindle nose, which are positive. 0: no stops", min: 0, max: 1000, default: 0 },
+  toolLengthMin: { type: "string", title: "Shortest tool lengths", group: "Behavior", description: "With tool length stops, T<n>=<mm> pairs (T3=125 T5=140): the program also alarms while that tool's length plus wear is under the length given, the shortest the program was checked at; the header names them with the alarm the control shows", default: "" },
+  toolLengthOld: { type: "string", title: "Old tool lengths", group: "Behavior", description: "With tool length stops, T<n>=<mm> pairs (T6=150.505): the program also alarms while that tool's length is still, within 0.002 mm, the length given: a length the control holds for an older tool in that pocket", default: "" },
   // A touch probe's control: the skip Z it reports, the codes that arm it and
   // the macro variables free for its trips. Each is the machine's own; the
   // defaults are the behaviour this post always had.
@@ -1277,6 +1282,50 @@ function toolNote() {  // just before the tool change it describes
   toolKind = ""; toolCr = 0;
 }
 
+// The tool length stops (toolLengthStops, toolLengthMin, toolLengthOld). #2000+T is tool T's length and #2200+T its wear
+// (Haas Mill Operator's Manual 96-8000 rev V, macro variables #2001-#2200 and #2201-#2400). #3000 = n stops the
+// program on an alarm, which the classic control shows as 1000 + n with the first 34 characters of its text (the same
+// manual, #3000); this post has no NGC figure for that number, so an NGC header names the #3000 value.
+function lengthTable(k) {  // "T3=125 T5=140" -> {3: 125, 5: 140}
+  var out = {}, parts = optStr(k, "").split(/[\s,]+/);
+  for (var i = 0; i < parts.length; i++) {
+    if (!parts[i]) continue;
+    var m = /^T(\d+)=(\d+(\.\d+)?)$/.exec(parts[i]);
+    if (!m) throw new Error(k + ": " + parts[i] + " is not T<tool>=<mm>");
+    out[Number(m[1])] = Number(m[2]);
+  }
+  return out;
+}
+function lengthAlarm(cond, t, text) {
+  if (text.length > 34) throw new Error("tool length stop: " + text + " is over the 34 characters the control shows");
+  block(["IF [" + cond + "] THEN #3000 = " + (200 + t) + " (" + text + ")"]);
+}
+function lengthStops(t) {  // one tool's stops: before anything moves, and at each operation's N under coldStart
+  var set = optInt("toolLengthStops", 0);
+  if (!(set > 0) || !(t > 0)) return;
+  var len = "#" + (2000 + t) + " + #" + (2200 + t), old = lengthTable("toolLengthOld")[t], min = lengthTable("toolLengthMin")[t];
+  lengthAlarm(len + " LT " + fu(set), t, "T" + t + " HAS NO LENGTH - SET IT");
+  if (old !== undefined) lengthAlarm("ABS[#" + (2000 + t) + " - " + fu(old) + "] LT " + fu(0.002), t, "T" + t + " OLD TOOL LENGTH - PROBE IT");
+  if (min !== undefined) lengthAlarm(len + " LT " + fu(min), t, "T" + t + " UNDER " + fn(min) + " - FIT A LONGER ONE");
+}
+function lengthCalled() {  // the program's tools, in tool-number order (programTools is)
+  if (typeof programTools === "undefined") throw new Error("toolLengthStops: the host gave no tool list (programTools)");
+  var a = [];
+  for (var i = 0; i < programTools.length; i++) if (programTools[i].number > 0) a.push(programTools[i].number);
+  return a;
+}
+function lengthHeader() {  // before the unit block: the shortest lengths and the alarms they raise
+  if (!(optInt("toolLengthStops", 0) > 0)) return;
+  if (optBool("airTest", false)) throw new Error("toolLengthStops checks each tool's length, and an air test runs with nothing in the spindle and no G43 - use one or the other");
+  var min = lengthTable("toolLengthMin"), t = lengthCalled(), says = [], alarms = [];
+  for (var i = 0; i < t.length; i++) {
+    if (min[t[i]] === undefined) continue;
+    says.push("T" + t[i] + " " + fn(min[t[i]]));
+    alarms.push(classic() ? 1200 + t[i] : 200 + t[i]);
+  }
+  if (says.length) note("SHORTEST LENGTHS " + says.join(" ") + (classic() ? " - ALARM " : " - #3000 = ") + alarms.join(" "));
+}
+
 // The machine's inverted linear axes (#375): the engine has mirrored the
 // stream into the controller's frame, and the header says so in the
 // operator's words, one comment per axis. A standard machine lists none.
@@ -1311,7 +1360,9 @@ function onOpen() {
   writeHeaderExtras();
   if (optBool("airTest", false)) note("AIR TEST - SPINDLE EMPTY AND STOPPED - NOTHING CUTS");
   invertedNotes();
+  lengthHeader();
   unitBlock();
+  if (optInt("toolLengthStops", 0) > 0) { var lt = lengthCalled(); for (var i = 0; i < lt.length; i++) lengthStops(lt[i]); }
 }
 
 // Cutter radius compensation in the control (#39; RS-274 / ISO 6983
@@ -1489,6 +1540,7 @@ function startPreamble() {
   // #1979: a G154 offset is written on a line of its own, after the safe-start block.
   block(["G17", "G90", "G94"].concat(wcsIndex > 6 ? [] : [wcsWord], ["G40", "G49", "G80"]));
   if (wcsIndex > 6) block([wcsWord]);
+  if (cold) lengthStops(tNo);  // the restart at this N checks its tool's length
   planeG = 17;              // the preamble states the plane
   if (cold) {
     // coldStart: the run may start here, after a reset, with anything in the spindle and the table anywhere.

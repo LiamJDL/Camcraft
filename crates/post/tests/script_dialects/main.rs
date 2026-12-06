@@ -28,6 +28,7 @@ mod grbl_reverse_spindle;
 mod haas_classic_control;
 mod haas_feed_decimal_point;
 mod haas_feed_refusal;
+mod haas_tool_length_stops; // a machinist's tool length stops before anything moves and at each N
 mod heidenhain_arc_centre;
 mod heidenhain_block_form;
 mod heidenhain_helix;
