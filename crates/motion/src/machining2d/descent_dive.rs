@@ -325,7 +325,7 @@ pub(super) fn substituted_dive(
     tz: f64,
 ) -> Option<Point2> {
     let pf = m.links.approach.plunge(m.plunge_feed);
-    match dive_point(l, e, m) {
+    match super::entry_warn::marked_dive(b, l, e, z, m) {
         Some(d) => {
             b.note(format!("entry: {why} - axial dive on the floor instead at ({:.3}, {:.3})", d.x, d.y));
             let cur = b.at();

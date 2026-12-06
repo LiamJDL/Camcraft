@@ -465,6 +465,13 @@ pub enum Warning {
     /// stock at a pass start that no earlier cut cleared, from the first
     /// cut at `at`. Advisory: the entry is the user's and is verified.
     PlungeIntoStock { at: usize },
+    /// #5730: a planar ladder that is not a start-side pass, where the
+    /// selected entry did not fit and an axial dive into solid at the
+    /// plunge feed stood in for it (the notes name each one), from the
+    /// first cut at `at`. Advisory: the motion is legal for the
+    /// centre-cutting tool and the path is verified, so the post is not
+    /// held.
+    StandInDive { at: usize },
     /// #3849: a trochoidal clean-up pass measured `measured_deg` of radial
     /// engagement, above the operation's `limit_deg` ceiling, even after
     /// reducing the clean-up peel step. Advisory (tool load risk, not a
@@ -491,6 +498,7 @@ impl Warning {
                 | Warning::EntryNotRecommended { .. }
                 | Warning::EntryStandIn { .. }
                 | Warning::PlungeIntoStock { .. }
+                | Warning::StandInDive { .. }
                 | Warning::EngagementExceeded { .. })
     }
 
@@ -668,6 +676,13 @@ impl core::fmt::Display for Warning {
                 "Pass starts at: the selected Plunge entry plunges into uncut stock where a pass starts in material, \
                  from move {at}: Arc is recommended, because it enters from the air outside the stock where it fits \
                  (the post is not held: the cut is verified)"
+            ),
+            Warning::StandInDive { at } => write!(
+                f,
+                "Entry: the selected entry did not fit in material, from move {at}: the tool plunges into solid at the \
+                 plunge feed in its place (an axial dive), and the notes name each one - use a smaller helix radius \
+                 (or a minimum radius), a pre-drilled start hole, or a smaller tool (the post is not held: the cut is \
+                 verified)"
             ),
             Warning::EngagementExceeded { at, measured_deg, limit_deg } => write!(
                 f,

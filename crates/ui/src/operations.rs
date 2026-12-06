@@ -355,6 +355,9 @@ pub fn fold_warnings_located(warnings: &[Warning]) -> Vec<(String, Option<usize>
             // uncut stock of a start-side pass - advisory, own lines.
             Warning::EntryStandIn { .. } => (228, false),
             Warning::PlungeIntoStock { .. } => (229, false),
+            // #5730: a stand-in dive into solid of any other planar
+            // ladder - advisory, its own line.
+            Warning::StandInDive { .. } => (231, false),
             // #3849: trochoidal clean-up engagement above limit - advisory.
             Warning::EngagementExceeded { .. } => (230, false),
             // A lathe holder's rub (#369) splits part from stock too.
@@ -390,6 +393,7 @@ pub fn fold_warnings_located(warnings: &[Warning]) -> Vec<(String, Option<usize>
             | Warning::EntryNotRecommended { at, .. }
             | Warning::EntryStandIn { at, .. }
             | Warning::PlungeIntoStock { at }
+            | Warning::StandInDive { at }
             | Warning::EngagementExceeded { at, .. } => *at,
         }
     }

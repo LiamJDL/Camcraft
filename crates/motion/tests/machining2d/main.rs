@@ -24,4 +24,5 @@ mod rest_corner_relief;
 mod rest_previous;
 mod rest_relief;
 mod rest_zigzag;
+mod stand_in_dive;
 mod tiny_step;

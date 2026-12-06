@@ -27,6 +27,9 @@ mod flecs_module;
 mod rotary_contact;
 #[path = "operations/rotary_flow_spiral.rs"]
 mod rotary_flow_spiral;
+// #5730: a stand-in axial dive into solid is a warning that Verify returns.
+#[path = "operations/stand_in_dive.rs"]
+mod stand_in_dive;
 // #4303: the 2D Contour finish sequence.
 #[path = "operations/contour_finish.rs"]
 mod contour_finish;

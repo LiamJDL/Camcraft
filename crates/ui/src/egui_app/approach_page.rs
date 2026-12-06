@@ -351,10 +351,11 @@ mod top_stock_tests {
     }
 
     /// #3884 pin 3: each stand-in entry that the ladder names is a warning
-    /// line; the marker notes add no second line (the op's warning says it).
+    /// line; the marker notes add no second line (the op's warning says it;
+    /// #5730: the stand-in dive's marker too).
     #[test]
     fn each_stand_in_entry_is_a_warning_line() {
-        use camcraft_app::machining2d::{ENTRY_STAND_IN_NOTE, PLUNGE_INTO_STOCK_NOTE};
+        use camcraft_app::machining2d::{ENTRY_STAND_IN_NOTE, PLUNGE_INTO_STOCK_NOTE, STAND_IN_DIVE_NOTE};
         let site = "the pass start (10.246, 16.000) at Z -3.000 is in material and the arc's lead room is blocked";
         let notes = vec![
             format!("entry: {site} - ramp along the pass instead"),
@@ -363,6 +364,7 @@ mod top_stock_tests {
             "entry: Outside pass - no air entry outside the stock box fits (why) - ramp along the first cut instead".to_owned(),
             ENTRY_STAND_IN_NOTE.to_owned(),
             PLUNGE_INTO_STOCK_NOTE.to_owned(),
+            STAND_IN_DIVE_NOTE.to_owned(),
         ];
         let lines = super::entry_status_lines(&notes);
         assert_eq!(lines.len(), 4, "{lines:?}");

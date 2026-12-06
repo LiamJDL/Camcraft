@@ -27,6 +27,13 @@ pub const ENTRY_STAND_IN_NOTE: &str =
 pub const PLUNGE_INTO_STOCK_NOTE: &str =
     "entry: Pass starts at - the selected Plunge entry plunges into uncut stock at a pass start that no earlier cut cleared";
 
+/// #5730: the ladder's marker note of a planar ladder that is not a
+/// start-side pass, where the selected entry did not fit and an axial
+/// dive went into solid at the plunge feed in its place. The notes
+/// before it name each dive ([`is_entry_stand_in`]).
+pub const STAND_IN_DIVE_NOTE: &str =
+    "entry: the selected entry did not fit in material; the tool went down into solid at the plunge feed in its place, and each such entry is named";
+
 /// #3884: the one Outside-air check of every Outside entry path - the
 /// plan (no air room at all), the first entry of a level (no air lead
 /// fits, `air_entry::stand_in`) and the re-entry after a lift
@@ -170,6 +177,23 @@ pub(super) fn mark_stand_in(b: &mut PathBuilder, m: &Motion, note: Option<&str>)
     }
 }
 
+/// #5730: the floor's point for the substituted axial dive onto `e` at `z`
+/// (`descent_dive::dive_point`; `None`: the dive goes down at `e`), with
+/// the dive marked - a stand-in on every planar ladder, so never a note
+/// only. A start-side pass counts it among its stand-in entries
+/// ([`mark_stand_in`]); any other ladder marks it where it goes into
+/// solid: below the material's top, in a column this path has not cut
+/// (`plunge_law::into_solid`).
+pub(super) fn marked_dive(b: &mut PathBuilder, l: &Lvl, e: Point2, z: f64, m: &Motion) -> Option<Point2> {
+    let d = super::descent_dive::dive_point(l, e, m);
+    if m.cleared_links {
+        mark_stand_in(b, m, None);
+    } else if crate::plunge_law::into_solid(b, d.unwrap_or(e), z, l.mat_top, m.tool_r()) {
+        b.note_once(STAND_IN_DIVE_NOTE);
+    }
+    d
+}
+
 /// A start-side pass link that plunges at `e` into uncut stock at `z`: the
 /// selected Plunge is named once; any other selected entry that comes to
 /// this plunge (no certified area to plan it in) is a named stand-in.
@@ -186,10 +210,12 @@ pub(super) fn plunge_into_stock(b: &mut PathBuilder, m: &Motion, e: Point2, z: f
     mark_stand_in(b, m, Some(&note));
 }
 
-/// The start-side entry warnings of `path`: one `EntryStandIn` that counts
-/// the named stand-ins, and one `PlungeIntoStock` for a selected Plunge
-/// (none where `advised`: the op already names the selected Plunge in its
-/// `EntryNotRecommended` warning, so the Plunge is named once).
+/// The entry warnings of `path`: one `EntryStandIn` that counts the named
+/// stand-ins of a start-side pass, one `PlungeIntoStock` for its selected
+/// Plunge (none where `advised`: the op already names the selected Plunge
+/// in its `EntryNotRecommended` warning, so the Plunge is named once), and
+/// one `StandInDive` for any other ladder's stand-in dive into solid
+/// (#5730).
 #[must_use]
 pub fn entry_warnings(path: &Toolpath, advised: bool) -> Vec<Warning> {
     let at = path.moves.iter().position(|m| m.kind != MoveKind::Rapid).unwrap_or(0);
@@ -197,8 +223,15 @@ pub fn entry_warnings(path: &Toolpath, advised: bool) -> Vec<Warning> {
     if path.notes.iter().any(|n| n == ENTRY_STAND_IN_NOTE) {
         out.push(Warning::EntryStandIn { at, entries: entry_stand_ins(&path.notes).max(1) });
     }
+    if path.notes.iter().any(|n| n == STAND_IN_DIVE_NOTE) {
+        out.push(Warning::StandInDive { at });
+    }
     if !advised && path.notes.iter().any(|n| n == PLUNGE_INTO_STOCK_NOTE) {
         out.push(Warning::PlungeIntoStock { at });
     }
     out
 }
+
+#[cfg(test)]
+#[path = "entry_warn_tests.rs"]
+mod tests;
