@@ -95,7 +95,7 @@ declaredOptions = {
   airTest: { type: "boolean", title: "Air test, spindle empty", group: "Behavior", description: "Move the machine with nothing in the spindle and nothing cut: no tool change and no G43 (Z is the spindle's gauge line), no coolant, the spindle stated stopped (M5). A stream that changes tools or starts the spindle is refused, not posted", default: false },
   // A machinist's rules for a trunnion mill: a tool change is made cold, with Z at the top, the table parked and A and B
   // left where they are; every operation can be started on its own, from its N.
-  coldStart: { type: "boolean", title: "Every operation a cold start", group: "Behavior", description: "Each operation starts at its own N block and states all it needs, so the program can be started at any operation: the safe start, M5 and M9, its tool called again (T.. M6; a Haas skips a change to the tool already in the spindle when Setting 49 is on), G43 H, on an A B trunnion the table turned at the top of Z (brakes released and clamped with rotaryBrake), then the spindle and the coolant, then the approach", default: false },
+  coldStart: { type: "boolean", title: "Every operation a cold start", group: "Behavior", description: "Each operation starts at its own N block and states all it needs, so the program can be started at any operation: the safe start, M5 and M9, its tool called again (T.. M6; a Haas skips a change to the tool already in the spindle when Setting 49 is on), G43 H, on an A B trunnion the table turned at the top of Z (brakes released and clamped with rotaryBrake), then the spindle and the coolant, then the approach. The header lists every operation's N with its tool and name (when only those blocks are numbered)", default: false },
   toolChangeXY: { type: "string", title: "Tool change X Y (machine)", group: "Behavior", description: "The machine X and Y (G53, program units) the table goes to for a tool change, after Z goes to the top: written before every T.. M6, and A and B do not move. Empty: X and Y stay where the last operation left them", default: "" },
   // A machinist's tool length stops: a tool run on no length, or on the length an older tool left in its pocket, goes its
   // whole error low, and a tool shorter than the program was checked at brings the spindle nearer the work than the check did.
@@ -251,6 +251,7 @@ function fw(v) {
   return f ? "F" + f : null;
 }
 var seqNum = 0;
+var restartNs = null;     // coldStart's restart list: the N each section's first block carries, as the header lists it
 var seqNextForce = false;
 var secStarted = 0;
 var safeRetractRefused = false;
@@ -300,6 +301,9 @@ function block(words) {  // join the non-empty words onto one line
       if (mode === "every-block" || ((mode === "tool-change" || mode === "op-start" || optBool("coldStart", false)) && seqNextForce)) {
         prefix = nextSeq() + " ";
         seqNextForce = false;
+        if (restartNs !== null && restartNs[secStarted] !== seqNum) {
+          throw new Error("coldStart's restart list names N" + restartNs[secStarted] + " for operation " + (secStarted + 1) + ", and it starts at N" + seqNum);
+        }
       }
     }
     var line = prefix + body;
@@ -1329,6 +1333,23 @@ function lengthStops(t) {  // one tool's stops: before anything moves, and at ea
   if (old !== undefined) lengthAlarm("ABS[#" + (2000 + t) + " - " + fu(old) + "] LT " + fu(0.002), t, "T" + t + " OLD TOOL LENGTH - PROBE IT");
   if (min !== undefined) lengthAlarm(len + " LT " + fu(min), t, "T" + t + " UNDER " + fn(min) + " - FIT A LONGER ONE");
 }
+// coldStart's restart list, under the header: every operation's N with its tool and name, where the program may be
+// started. Each section's first block carries the next N (sequenceNumberStart, then sequenceNumberIncrement), and only
+// those blocks do when no other blocks are numbered; block() checks every one against the list as it is written.
+function restartList() {
+  if (!optBool("coldStart", false)) return;
+  var mode = optStr("showSequenceNumbers", "off");
+  if (mode !== "off" && mode !== "op-start") return;  // other blocks numbered too: an N is not an operation's start
+  if (typeof programSections === "undefined") throw new Error("coldStart's restart list: the host gave no section list (programSections)");
+  var n = optInt("sequenceNumberStart", 10), inc = optInt("sequenceNumberIncrement", 10);
+  restartNs = [];
+  note("RESTART AT ANY N BELOW - EACH STARTS COLD");
+  for (var i = 0; i < programSections.length; i++, n += inc) {
+    var s = programSections[i];
+    restartNs.push(n);
+    note("N" + n + (s.tool > 0 ? " T" + s.tool : "") + (s.name ? " " + clean(s.name).toUpperCase() : ""));
+  }
+}
 function lengthCalled() {  // the program's tools, in tool-number order (programTools is)
   if (typeof programTools === "undefined") throw new Error("toolLengthStops: the host gave no tool list (programTools)");
   var a = [];
@@ -1381,6 +1402,7 @@ function onOpen() {
   writeHeaderExtras();
   if (optBool("airTest", false)) note("AIR TEST - SPINDLE EMPTY AND STOPPED - NOTHING CUTS");
   invertedNotes();
+  restartList();
   lengthHeader();
   unitBlock();
   if (optInt("toolLengthStops", 0) > 0) { var lt = lengthCalled(); for (var i = 0; i < lt.length; i++) lengthStops(lt[i]); }

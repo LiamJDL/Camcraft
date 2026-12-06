@@ -171,3 +171,22 @@ pub(super) fn program_tools_js(records: &[Record]) -> Result<String, PostError> 
         .map_err(|e| PostError::Script(format!("programTools serialize failed: {e}")))?;
     Ok(format!("var programTools = {json};"))
 }
+
+/// The program's sections in order, each with its operation's name and the tool in force, as a JS global
+/// (`programSections`): a post that numbers every section can list where the program may be started.
+pub(super) fn program_sections_js(records: &[Record]) -> Result<String, PostError> {
+    let (mut name, mut tool): (Option<String>, Option<u32>) = (None, None);
+    let mut out = Vec::new();
+    for r in records {
+        match r {
+            Record::Param { name: n, value } if n == "OperationName" => {
+                name = value.as_str().map(str::to_owned).or_else(|| (!value.is_null()).then(|| value.to_string()));
+            }
+            Record::Tool { number, .. } => tool = Some(*number),
+            Record::Section { begin: true } => out.push(json!({ "name": name.take(), "tool": tool })),
+            _ => {}
+        }
+    }
+    let json = serde_json::to_string(&out).map_err(|e| PostError::Script(format!("programSections serialize failed: {e}")))?;
+    Ok(format!("var programSections = {json};"))
+}

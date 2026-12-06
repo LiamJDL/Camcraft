@@ -173,6 +173,7 @@ pub fn run_program_with(
     s.set_program(id)?;
     let tools_src = super::options::program_tools_js(&records)?;
     s.eval_src(&tools_src)?;
+    s.eval_src(&super::options::program_sections_js(&records)?)?;
     if options.is_object() {
         s.set_options(options)?;
     }

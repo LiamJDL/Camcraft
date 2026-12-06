@@ -30,6 +30,7 @@ mod haas_feed_decimal_point;
 mod haas_feed_refusal;
 mod haas_tool_length_stops; // a machinist's tool length stops before anything moves and at each N
 mod haas_source_header; // the program names its source project, its sha256 and the post
+mod haas_restart_list; // coldStart's list of every operation's N, tool and name in the header
 mod heidenhain_arc_centre;
 mod heidenhain_block_form;
 mod heidenhain_helix;
