@@ -124,8 +124,12 @@ impl OpParams {
             return Some(why);
         }
         match self {
-            OpParams::Finish3D { direction_angle, .. } => {
-                crate::finishing3d::parallel_angle_refusal(*direction_angle).map(str::to_owned)
+            // #5634 review: the holder tilt's widest lean is refused when
+            // the command is made, by the generator's own rule.
+            OpParams::Finish3D { direction_angle, holder_tilt, .. } => {
+                crate::finishing3d::parallel_angle_refusal(*direction_angle)
+                    .map(str::to_owned)
+                    .or_else(|| holder_tilt.and_then(crate::multiaxis::holder_tilt_refusal))
             }
             OpParams::SinkerBurn(p) => p.compensation_refusal(),
             OpParams::SinkerSideBurn(p) => p.refusal(),
@@ -605,6 +609,7 @@ impl OpParams {
                 pencil_reference,
                 fill_openings,
                 chord_tolerance,
+                holder_tilt,
                 ..
             } => {
                 // No stepdown to check: the scallop law derives it from
@@ -629,6 +634,9 @@ impl OpParams {
                     // #1196: the land width is a diameter - finite
                     // and positive, or absent (no land model).
                     && fill_openings.is_none_or(pos)
+                    // #5634 review: the holder tilt is absent, or a lean
+                    // inside the generator's own range.
+                    && holder_tilt.is_none_or(|t| crate::multiaxis::holder_tilt_refusal(t).is_none())
                     && clearance_z.is_sane()
                     && retract_z.is_none_or(|r| r.is_sane())
                     && top_z.is_sane()

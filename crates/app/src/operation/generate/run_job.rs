@@ -212,7 +212,9 @@ struct ReachJudge {
 
 impl ReachJudge {
     fn judge(self, mut path: Toolpath) -> Result<Toolpath, GenError> {
-        if let Some((mv, band)) = crate::multiaxis::upright_touch(&path, &self.facets, self.r, &self.shank, REACH_INSET) {
+        let touch = crate::multiaxis::upright_touch(&path, &self.facets, self.r, &self.shank, REACH_INSET)
+            .map_err(|why| GenError::Invalid(format!("3D Pocket: tool '{}': {why}", self.tool)))?;
+        if let Some((mv, band)) = touch {
             return Err(GenError::Invalid(format!(
                 "3D Pocket: the {band} of tool '{}' touches the part at move {mv}. Bottom of Part Z is {:.3} mm below the material top, and the tool's first wider band starts {:.3} mm above the tip. Raise Bottom of Part Z above {:.3} mm or use a longer-reaching tool.",
                 self.tool, self.depth, self.above, self.top - self.above,

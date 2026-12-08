@@ -329,6 +329,10 @@ fn a_holder_clear_of_the_towers_beside_the_cut_generates() {
     // says of the PART is the judge's question, and it agrees: no gouge, no shank or holder in the part.
     let in_part = |w: &&Warning| matches!(w, Warning::ShankHit { part: true, .. } | Warning::Gouge { .. } | Warning::RapidInPart { .. });
     assert!(!warnings.iter().any(|w| in_part(&w)), "verify agrees on the part: {warnings:?}");
+    // #5634 review: the stock the judge leaves to verify is judged there, and a hit in it blocks the post - here
+    // the holder stands in the blank's box beside the cut.
+    let in_stock = |w: &&Warning| matches!(w, Warning::ShankHit { part: false, .. });
+    assert!(warnings.iter().filter(in_stock).any(|w| w.blocks_post()), "a holder in the stock blocks the post: {warnings:?}");
 }
 
 #[test]
