@@ -2,14 +2,18 @@
 //! never meets comes back as it went in; beside a wall the tool leans
 //! the least that clears, about the ball's centre; a lean turns off a
 //! wall the ball is touching; the lean eases at the rate; and a wall
-//! no lean inside the cap clears refuses by name.
+//! no lean inside the cap clears refuses by name. The #5633 review's
+//! three classes are pinned at the end: the turn out of air, the run's
+//! start point, and the rate of the whole axis.
 
 use crate::cl::{Move, MoveKind, Toolpath};
 use crate::geometry::{Point3, Triangle};
 
 use super::super::avoid::{flute_hits_at, shank_hits_at, Shank};
 use super::super::stamp::Station;
-use super::{judged, pose_of, pose_run, upright_tilt, upright_touch, RATE};
+use super::super::stamp_emit::{emit, Swing};
+use super::search::Refusal;
+use super::{judged, pose_of, pose_run, stations, upright_tilt, upright_touch, LEAN_RATE, RATE};
 
 const R: f64 = 5.98;
 const INSET: f64 = 0.02;
@@ -78,8 +82,11 @@ fn an_upright_path_the_holder_never_meets_comes_back_as_it_went_in() {
 #[test]
 fn beside_a_wall_the_tool_leans_the_least_that_clears_about_the_ball_centre() {
     let facets = floor_and_wall(30.0);
-    let out = upright_tilt(&path(&[p(-20.0, 15.0, 0.0), p(20.0, 15.0, 0.0)]), &facets, R, &TOOL, 30.0, INSET).unwrap();
-    let cuts: Vec<&Move> = out.moves.iter().filter(|m| m.kind != MoveKind::Rapid && m.to.z < 1.0).collect();
+    // In from the open side, where the tool stands upright, then along the wall.
+    let tips = [p(-20.0, -20.0, 0.0), p(-20.0, 15.0, 0.0), p(20.0, 15.0, 0.0)];
+    let out = upright_tilt(&path(&tips), &facets, R, &TOOL, 30.0, INSET).unwrap();
+    let along_wall = |m: &&Move| m.kind != MoveKind::Rapid && m.to.z < 1.0 && (centre(m).y - 15.0).abs() < 1e-6;
+    let cuts: Vec<&Move> = out.moves.iter().filter(along_wall).collect();
     assert!(cuts.len() >= 40, "the cut is posed station by station: {}", cuts.len());
     for m in cuts {
         let a = m.axis.expect("a leaned path states every pose");
@@ -108,13 +115,16 @@ fn a_lean_turns_off_a_wall_the_ball_is_touching() {
     // As tall as the flute and the shank's foot, under the holder's column
     // (the verifier's law (c) stands the holder in a vertical column).
     facets.extend(rect(at(-40.0, -5.0), at(40.0, -5.0), at(40.0, 15.0), at(-40.0, 15.0)));
-    let tips = [p(c0.x - 2.0 * w.x, c0.y - 2.0 * w.y, 0.0), p(c0.x + 2.0 * w.x, c0.y + 2.0 * w.y, 0.0)];
+    // In along the wall the ball rides, from where the tool stands upright.
+    let tips = [-22.0, -2.0, 2.0].map(|s| p(c0.x + s * w.x, c0.y + s * w.y, 0.0));
     let out = upright_tilt(&path(&tips), &facets, R, &TOOL, 30.0, INSET).unwrap();
     let cuts: Vec<&Move> = out.moves.iter().filter(|m| m.kind != MoveKind::Rapid && m.to.z < 1.0).collect();
-    assert!(!cuts.is_empty());
+    assert!(cuts.iter().any(|m| m.axis.is_some_and(|a| lean_deg(a) > 1.0)), "the holder's wall made it lean");
     for m in cuts {
-        let a = m.axis.expect("posed");
-        assert!(a[1] < 0.0, "away from the holder's wall: {a:?}");
+        let a = m.axis.unwrap_or([0.0, 0.0, 1.0]);
+        if lean_deg(a) > 1e-6 {
+            assert!(a[1] < 0.0, "away from the holder's wall: {a:?}");
+        }
         assert!(a[0] * n.x + a[1] * n.y >= -1e-9, "never toward the wall the ball rides: {a:?}");
         assert!(clear(centre(m), a, &facets));
     }
@@ -172,8 +182,8 @@ fn the_reach_judge_names_the_first_move_whose_holder_meets_a_wall_and_passes_one
 fn a_long_chain_of_climbs_settles_and_a_refusal_names_its_own_station() {
     let lean = |a: [f64; 3]| a[2].clamp(-1.0, 1.0).acos().to_degrees();
     let band = |k: usize| {
-        let e = 20.5 - 2.0 * k as f64;
-        if k == 1 { (18.4, 18.7) } else { (e + 0.25 * (k as f64 - 1.0) - 0.1, e + 0.25 * (k as f64 - 1.0) + 0.2) }
+        let e = 20.5 - LEAN_RATE * k as f64;
+        (e + 0.25 * (k as f64 - 1.0) - 0.1, e + 0.25 * (k as f64 - 1.0) + 0.2)
     };
     let clear = |c: Point3, a: [f64; 3]| {
         let (k, t) = (c.x.round() as usize, lean(a));
@@ -190,7 +200,7 @@ fn a_long_chain_of_climbs_settles_and_a_refusal_names_its_own_station() {
         })
         .collect();
     let (mut theta, mut bearing) = (vec![0.0; st.len()], vec![f64::NAN; st.len()]);
-    pose_run(&st, &clear, 30.0, &mut theta, &mut bearing).unwrap_or_else(|k| panic!("refused at station {k}: {theta:?}"));
+    pose_run(&st, &clear, 30.0, &mut theta, &mut bearing).unwrap_or_else(|k| panic!("refused at station {k:?}: {theta:?}"));
     for (k, s) in st.iter().enumerate() {
         assert!(theta[k] <= 0.0 || clear(s.to, pose_of(theta[k], bearing[k])), "station {k} leans {} into a touch", theta[k]);
     }
@@ -200,5 +210,95 @@ fn a_long_chain_of_climbs_settles_and_a_refusal_names_its_own_station() {
     // A station whose touch reaches the cap refuses as itself, not as the run's first.
     let capped = |c: Point3, a: [f64; 3]| if c.x.round() as usize == 5 { lean(a) <= band(5).0 } else { clear(c, a) };
     let (mut theta, mut bearing) = (vec![0.0; st.len()], vec![f64::NAN; st.len()]);
-    assert_eq!(pose_run(&st, &capped, 30.0, &mut theta, &mut bearing), Err(5));
+    assert_eq!(pose_run(&st, &capped, 30.0, &mut theta, &mut bearing), Err(Refusal::Touch(5)));
+}
+
+/// #5633 review, reorientation clearance: a lean that arrives from air
+/// turns about the ball's centre, so the ball never dips (about the tip,
+/// a 12 deg swing put it 0.131 under the floor); every pose of the turn
+/// is judged, and one that touches refuses.
+#[test]
+fn a_lean_from_air_turns_about_the_ball_centre_and_a_turn_that_touches_refuses() {
+    let base = path(&[p(-20.0, 15.0, 0.0), p(20.0, 15.0, 0.0)]);
+    let st = stations(&base, R);
+    let lean = pose_of(12.0, -90f64.to_radians());
+    let poses: Vec<Option<[f64; 3]>> = st.iter().enumerate().map(|(k, _)| (k > 0).then_some(lean)).collect();
+    let kinds: Vec<MoveKind> = st.iter().map(|s| s.kind).collect();
+    let vias = vec![None; st.len()];
+    let free = |_: Point3, _: [f64; 3]| true;
+    let out = emit(&base, &st, &poses, &kinds, &vias, R, &Swing::AboutBall(&free)).unwrap();
+    let swing: Vec<&Move> = out.moves.iter().take_while(|m| m.kind == MoveKind::Rapid).skip(1).collect();
+    assert!(swing.len() >= 2, "the turn is posted in steps: {swing:?}");
+    for m in &swing {
+        let c = centre(m);
+        assert!((c - p(-20.0, 15.0, R)).dot(c - p(-20.0, 15.0, R)).sqrt() < 1e-9, "the ball centre holds: {c:?}");
+    }
+    let last = swing.last().and_then(|m| m.axis).unwrap_or([0.0, 0.0, 1.0]);
+    assert!((last[0] * lean[0] + last[1] * lean[1] + last[2] * lean[2] - 1.0).abs() < 1e-12, "it ends in the lean");
+    for m in &out.moves {
+        assert!(centre(m).z - R >= -1e-9, "the ball never dips under the floor: {:?}", centre(m));
+    }
+    // A pose half way through the turn touches: the turn refuses by name.
+    let mid = |_: Point3, a: [f64; 3]| !(4.0..8.0).contains(&lean_deg(a));
+    let err = emit(&base, &st, &poses, &kinds, &vias, R, &Swing::AboutBall(&mid)).unwrap_err().to_string();
+    assert!(err.contains("cannot turn the tool into its lean before move 1"), "{err}");
+    // On the part, the upright holder stands in the wall where the cut
+    // starts, so no turn into the lean is clear: the tilt refuses.
+    let err = upright_tilt(&base, &floor_and_wall(30.0), R, &TOOL, 30.0, INSET).unwrap_err().to_string();
+    assert!(err.contains("approach from clear air"), "{err}");
+}
+
+/// #5633 review, omitted run boundary: a run's first station is judged
+/// at the run's start too, in the pose it starts in.
+#[test]
+fn a_run_is_judged_at_its_start_point() {
+    let facets = floor_and_wall(30.0);
+    let boxes: Vec<[f64; 6]> = super::boxes_of(&facets);
+    let judge = |tool: Shank| {
+        let fat = judged(&tool, R, INSET);
+        let (facets, boxes) = (&facets, &boxes);
+        move |c: Point3, a: [f64; 3]| {
+            !shank_hits_at(c, a, R, &fat, facets, boxes) && !flute_hits_at(c, a, R, tool.flute_len, INSET, facets, boxes)
+        }
+    };
+    let one = |from: Point3, to: Point3| [Station { kind: MoveKind::Feed, feed: Some(1000.0), from, to, mv: 1 }];
+    // The holder (judged 23 wide of the axis) stands 0.5 inside the wall
+    // at the start and 0.5 clear of it at the end: the start alone asks
+    // for the lean, and the lean clears the start.
+    let ok = judge(TOOL);
+    let (from, to) = (p(0.0, 7.5, R), p(0.0, 6.5, R));
+    assert!(!ok(from, [0.0, 0.0, 1.0]) && ok(to, [0.0, 0.0, 1.0]), "the case: only the start touches upright");
+    let (mut theta, mut bearing) = ([0.0], [f64::NAN]);
+    pose_run(&one(from, to), &ok, 30.0, &mut theta, &mut bearing).unwrap();
+    assert!(theta[0] > 0.0, "the start asks for a lean: {theta:?}");
+    assert!(ok(from, pose_of(theta[0], bearing[0])) && ok(to, pose_of(theta[0], bearing[0])), "the lean clears both");
+    // The review's case: a shank wider than the ball 0.5 inside the wall
+    // at the start, clear at the end. Over the floor no lean clears that
+    // shank, so the run refuses at its first station - it used to pass
+    // upright, unjudged, and the path came back unchanged.
+    let wide = judge(Shank { flute_len: 9.0, shank_r: 9.0, shank_len: 36.0, holder_r: 0.0, holder_len: 0.0 });
+    let (from, to) = (p(0.0, 21.5, R), p(0.0, 20.5, R));
+    assert!(!wide(from, [0.0, 0.0, 1.0]) && wide(to, [0.0, 0.0, 1.0]), "the case: only the start touches upright");
+    let (mut theta, mut bearing) = ([0.0], [f64::NAN]);
+    assert_eq!(pose_run(&one(from, to), &wide, 30.0, &mut theta, &mut bearing), Err(Refusal::Touch(0)));
+    let tool = Shank { flute_len: 9.0, shank_r: 9.0, shank_len: 36.0, holder_r: 0.0, holder_len: 0.0 };
+    let base = path(&[p(0.0, 21.5, 0.0), p(0.0, 20.5, 0.0)]);
+    assert!(upright_tilt(&base, &facets, R, &tool, 30.0, INSET).is_err(), "never back unchanged");
+}
+
+/// #5633 review, orientation rate: two stations 1 mm apart, the first
+/// clear only leaning 20 deg toward +X, the second only 20 deg toward
+/// -X. Their leans are equal, but the axis turns 40 deg in 1 mm: refused.
+#[test]
+fn the_rate_bounds_the_whole_axis_turn_not_only_the_lean() {
+    let side = 20f64.to_radians().sin();
+    let ok = |c: Point3, a: [f64; 3]| if c.x < 0.5 { a[0] >= side } else { a[0] <= -side };
+    let st: Vec<Station> = (0..2)
+        .map(|k| {
+            let q = p(k as f64, 0.0, R);
+            Station { kind: MoveKind::Feed, feed: Some(1000.0), from: q, to: q, mv: 1 }
+        })
+        .collect();
+    let (mut theta, mut bearing) = (vec![0.0; 2], vec![f64::NAN; 2]);
+    assert_eq!(pose_run(&st, &ok, 30.0, &mut theta, &mut bearing), Err(Refusal::Rate(1)));
 }

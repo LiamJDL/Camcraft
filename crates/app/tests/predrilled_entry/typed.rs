@@ -115,6 +115,64 @@ fn with_the_choice_the_pocket_plunges_down_the_typed_hole_at_the_plunge_feed() {
 }
 
 #[test]
+fn a_tool_that_cannot_cut_at_its_centre_keeps_the_asked_helix_over_a_typed_hole() {
+    // The same Ø4 end mill, but not centre-cutting: the plunge law reads
+    // only the path's own cuts, so the typed hole is not plunged.
+    let (world, mut h) = world();
+    let mut tool = catalog().into_iter().find(|(n, _)| *n == "EM-0400-2FL").map(|(_, t)| t).expect("catalog");
+    tool.center_cutting = false;
+    h.execute(&world, AddTool::new(&world, "EM-0400-NC", tool).expect("tool"));
+    create(&world, &mut h, "P1", "EM-0400-NC", typed(hole()));
+    h.execute(&world, GenerateOperation::new(&world, "P1").expect("generate"));
+    let e = model::find_by_name(&world, "P1").expect("op");
+    let tp = model::toolpath_of(&world, &e).expect("a path");
+    let t = &tp.path;
+    assert!(centre_plunges(t).is_empty(), "no plunge down the typed point: {:?}", t.notes);
+    assert!(![16.0, FLOOR].iter().any(|&z| first_entry_is_plunge(t, z)), "{:?}", t.notes);
+    assert!(helix_moves(t) > 0, "the asked helix stands: {:?}", t.notes);
+    assert!(noted(t, "the tool is not centre-cutting"), "{:?}", t.notes);
+    assert!(noted(t, "the asked entry stands"), "{:?}", t.notes);
+    assert!(!noted(t, "down the pre-drilled hole"), "{:?}", t.notes);
+    assert!(tp.warnings.iter().all(|w| !w.blocks_post()), "{:?}", tp.warnings);
+}
+
+#[test]
+fn a_typed_point_under_do_not_touch_is_refused_by_name() {
+    use camcraft_app::commands::SetOperationDoNotTouch;
+    use camcraft_app::operation::{DoNotTouch, FeatureSel, GeoSel};
+    // A guard block on the pocket floor, over the typed point at the
+    // centre. Its keep-out (the Ø4 tool, 0.5 mm clearance) covers the
+    // plunge column there; it leaves the point at X 7 clear.
+    let protect = |world: &World, h: &mut History| {
+        let guard = cube(Point3::new(-1.5, -1.5, FLOOR), Point3::new(1.5, 1.5, FLOOR + 3.0));
+        h.execute(world, ImportModel::from_mesh("guard", guard));
+        let entity = model::find_by_name(world, "guard").expect("guard model");
+        let picks = model::features_of(world, &entity)
+            .expect("guard faces")
+            .faces
+            .iter()
+            .map(|f| GeoSel { entity: "guard".into(), feature: FeatureSel::Face(f.id) })
+            .collect();
+        let dnt = DoNotTouch { clearance: 0.5, picks };
+        h.execute(world, SetOperationDoNotTouch::new(world, "P1", dnt).expect("protect the guard"));
+    };
+    let (world, mut h) = world();
+    create(&world, &mut h, "P1", "EM-0400-2FL", typed(hole()));
+    protect(&world, &mut h);
+    let why = GenerateOperation::new(&world, "P1").err().map(|e| e.to_string()).unwrap_or_default();
+    assert!(why.contains("the typed entry point at (0.000, 0.000) lies inside the keep-out of 'Do not touch' guard"), "{why}");
+    let e = model::find_by_name(&world, "P1").expect("op");
+    assert!(model::toolpath_of(&world, &e).is_none(), "a refused pocket stores no path");
+    // The check is the keep-out, not the whole pocket: a point clear of it
+    // is taken.
+    let (clear, mut h) = super::world();
+    create(&clear, &mut h, "P1", "EM-0400-2FL", typed(TypedHole { x: 7.0, ..hole() }));
+    protect(&clear, &mut h);
+    let ok = GenerateOperation::new(&clear, "P1");
+    assert!(ok.is_ok(), "{:?}", ok.err().map(|e| e.to_string()));
+}
+
+#[test]
 fn a_typed_hole_too_narrow_too_shallow_or_outside_is_refused_with_the_numbers() {
     // Ø4.1 into a Ø4 end mill: 4.2 needed.
     let why = refused(TypedHole { diameter: 4.1, ..hole() });
@@ -233,3 +291,61 @@ fn mcp_sets_refuses_and_undoes_the_typed_point() {
     let (_, job) = call("get_job", json!({}));
     assert!(!job.to_string().contains("predrilled"), "undone: {job}");
 }
+
+/// A pocket with the typed hole `h` under a WCS placed at `(ox, oy, TOP)`
+/// and turned `deg` degrees about Z.
+fn yawed(ox: f64, oy: f64, deg: f64, h: TypedHole) -> (World, History) {
+    let (world, mut hist) = world();
+    let rot = camcraft_app::geometry::quat_from_euler(0.0, 0.0, deg.to_radians());
+    let at = Location { pos: Point3::new(ox, oy, TOP), rot };
+    hist.execute(&world, camcraft_app::commands::SetWcsOrigin::new(&world, at).expect("yaw the WCS"));
+    create(&world, &mut hist, "P1", "EM-0400-2FL", typed(h));
+    (world, hist)
+}
+
+/// #5781: the typed point is a world point. Under a pure WCS yaw the
+/// pocket is planned in the turned frame, but the plunge column stays
+/// where the user typed it, for each origin and angle, and posts there.
+#[test]
+fn a_typed_point_keeps_its_world_place_under_a_wcs_yaw() {
+    for (ox, oy, deg) in [(0.0, 0.0, 90.0), (5.0, -3.0, 90.0), (2.0, 1.0, -30.0)] {
+        let (world, mut h) = yawed(ox, oy, deg, TypedHole { x: 4.0, y: 0.0, ..hole() });
+        let t = generate(&world, &mut h, "P1");
+        let at_floor: Vec<(f64, f64)> = t
+            .moves
+            .iter()
+            .filter(|m| m.kind == MoveKind::Plunge && (m.to.z - FLOOR).abs() < 1e-6)
+            .map(|m| (m.to.x, m.to.y))
+            .collect();
+        let world_x4_y0 = |&(x, y): &(f64, f64)| (x - 4.0).abs() < 1e-6 && y.abs() < 1e-6;
+        // The first descent to the floor is the entry: down the hole.
+        assert!(at_floor.first().is_some_and(world_x4_y0), "origin ({ox}, {oy}) yaw {deg}: the hole is world X4 Y0: {at_floor:?}");
+        assert!(noted(&t, "the typed entry point at (4.000, 0.000)"), "the note keeps the typed numbers: {:?}", t.notes);
+        // The descent note names the same world place, never the turned one.
+        assert!(noted(&t, "down the pre-drilled hole at (4.000, 0.000)"), "{:?}", t.notes);
+        assert_eq!(t.notes.iter().filter(|n| n.contains("down the pre-drilled hole at (")).count(), 1, "{:?}", t.notes);
+        if (ox, oy, deg) == (0.0, 0.0, 90.0) {
+            let nc = std::env::temp_dir().join(format!("camcraft-typed-yaw-{}.nc", std::process::id()));
+            let text = posting::post_script(&world, &nc, FANUC).map(|p| p.program).unwrap_or_else(|e| panic!("posts: {e}"));
+            let _ = std::fs::remove_file(&nc);
+            let lines: Vec<&str> = text.lines().map(str::trim).collect();
+            assert!(lines.contains(&"G01 X4. Y0. Z-8. F200."), "the feed plunge down the hole posts at X4 Y0\n{text}");
+            assert!(!lines.contains(&"G01 X0. Y4. Z-8. F200."), "never at the turned place\n{text}");
+        }
+    }
+}
+
+/// #5781: a refusal under a WCS yaw names the point the user typed, not
+/// its place in the turned planning frame.
+#[test]
+fn under_a_wcs_yaw_a_typed_point_outside_the_pocket_is_refused_with_its_own_numbers() {
+    let (world, _h) = yawed(5.0, -3.0, 90.0, TypedHole { x: 15.0, y: 0.0, ..hole() });
+    let why = GenerateOperation::new(&world, "P1").err().map(|e| e.to_string()).unwrap_or_default();
+    assert!(why.contains("the typed entry point at (15.000, 0.000) lies outside the region this pocket cuts"), "{why}");
+    let e = model::find_by_name(&world, "P1").expect("op");
+    assert!(model::toolpath_of(&world, &e).is_none(), "a refused pocket stores no path");
+}
+
+/// #5781: a project saved before the fix reads Stale and regenerates.
+#[path = "typed_reopen.rs"]
+mod reopen;
