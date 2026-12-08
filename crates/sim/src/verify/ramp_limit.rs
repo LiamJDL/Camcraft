@@ -119,6 +119,12 @@ pub fn acquit_ramp_by_prior(path: &Toolpath, cx: &VerifyContext, prior: &Columns
                 if !footprint(p, flat).any(|(q, _)| in_stock(cx, q)) {
                     continue; // over air past the stock: nothing to take
                 }
+                // The prior proves only the stock it holds: a flat whose
+                // in-stock part reaches past the prior's lattice stands
+                // over unknown stock, and unknown stock is the raw stock.
+                if footprint(p, flat).any(|(q, _)| in_stock(cx, q) && !on_lattice(prior, q)) {
+                    return true;
+                }
                 let read = prior_surface(prior, p, flat).or_else(|| prior_surface(prior, p, flat + prior.cell()));
                 let Some(top) = read else { return true };
                 let bite = m.from.z.min(top) - z;
@@ -138,6 +144,15 @@ pub fn acquit_ramp_by_prior(path: &Toolpath, cx: &VerifyContext, prior: &Columns
     });
 }
 
+/// Whether the prior's lattice holds `q`, read one cell out as the
+/// acquittal reads a rim in a boundary cell: false past it, and false
+/// for a `q` no number can read (fail closed).
+fn on_lattice(prior: &Columns<'_>, q: Point2) -> bool {
+    let (o, c) = (prior.origin(), prior.cell());
+    let (x1, y1) = (o.x + prior.nx() as f64 * c, o.y + prior.ny() as f64 * c);
+    q.x >= o.x - c && q.x <= x1 + c && q.y >= o.y - c && q.y <= y1 + c
+}
+
 /// Whether `q` stands in the stock's footprint: the stock prism when
 /// given, the region standing in for it otherwise (the rest model's
 /// own reading).
@@ -154,14 +169,20 @@ fn flat_radius(cx: &VerifyContext) -> f64 {
 
 /// The 3-D segments of `m` that go down steeper than `limit`, each with
 /// its angle in degrees: none for a rapid, a leaning move or a move
-/// that does not go down. A limit or an angle no number can read is
-/// steep (fail closed).
+/// that does not go down. A vertical-plane arc (G18, G19) is read chord
+/// by chord whatever its ends do: it can dip through stock and end
+/// level or higher. A limit or an angle no number can read is steep
+/// (fail closed).
 fn steep_segments(m: &Move, cx: &VerifyContext, limit: f64) -> Vec<(f64, Point3, Point3)> {
     if m.kind == MoveKind::Rapid || m.axis.is_some_and(|a| !is_upright(&a)) {
         return Vec::new(); // law (d) owns the rapids; a leaning move is not the column's
     }
-    if m.to.z.partial_cmp(&(m.from.z - cx.z_tol)).is_none_or(|o| !o.is_lt()) {
-        return Vec::new(); // a lift, a flat pass, or a Z no number can read (NonFinite's)
+    if !(m.from.z.is_finite() && m.to.z.is_finite()) {
+        return Vec::new(); // a Z no number can read (NonFinite's)
+    }
+    let vertical_arc = m.arc.is_some_and(|a| !a.plane.is_xy());
+    if !vertical_arc && m.to.z >= m.from.z - cx.z_tol {
+        return Vec::new(); // a lift or a flat pass: Z is monotone along it
     }
     // A helix keeps its exact pitch angle: its chords run shorter than
     // its arc and read steeper.
@@ -171,6 +192,9 @@ fn steep_segments(m: &Move, cx: &VerifyContext, limit: f64) -> Vec<(f64, Point3,
     });
     m.segments3(cx.gouge_tol)
         .into_iter()
+        // A chord that rises or runs level is no descent (a NaN chord
+        // stays: fail closed).
+        .filter(|(a, b)| !(a.z - b.z <= 0.0))
         .map(|(a, b)| (helix.unwrap_or_else(|| slope_deg(a.z - b.z, (b.x - a.x).hypot(b.y - a.y))), a, b))
         .filter(|(deg, ..)| deg.partial_cmp(&(limit + ANGLE_TOL)).is_none_or(|o| o.is_gt()))
         .collect()

@@ -15,6 +15,8 @@ unchanged until a tool states one.
 - The angle: a straight move's own slope (90 for a plunge); a helix's
   exact pitch angle from its radius and sweep (its chords run shorter than
   the arc and read steeper); a vertical arc's slope chord by chord. A
+  vertical (G18, G19) arc is read chord by chord whatever its ends do: it
+  can dip through stock and end level or higher (review of PR #5626). A
   descent within 0.05 degrees of the limit is the limit.
 - The stock: under the flat only (the radius less the corner radius, less
   the gouge tolerance), at the tool's own profile height there. Stock under
@@ -25,7 +27,10 @@ unchanged until a tool states one.
   so a conviction is re-read against their stock, as the rapid and plunge
   convictions are. It stands while the prior stands above the cutter by
   more than the gouge tolerance, and then names the smaller of its two
-  depths. A prior that cannot be read leaves it as found.
+  depths. A prior that cannot be read leaves it as found, and so does a
+  prior whose lattice (read one cell out) does not hold each in-stock
+  point of the flat: the stock it does not hold is unknown, and unknown
+  stock is the raw stock (review of PR #5626).
 - The kinds: the area and boundary modes (pockets, slots, adaptive,
   contours, faces, bores and their entries). The kinds that go down by
   design (engrave, carve, cone, 3D finish and the multi-axis and turned

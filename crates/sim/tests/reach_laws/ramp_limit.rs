@@ -15,7 +15,7 @@
 
 use std::f64::consts::PI;
 
-use camcraft_sim::cl::{ArcMove, Move, MoveKind, Toolpath};
+use camcraft_sim::cl::{ArcMove, ArcPlane, Move, MoveKind, Toolpath};
 use camcraft_sim::geo2d::{Loop, Point2, Region};
 use camcraft_sim::geometry::Point3;
 use camcraft_sim::stock_sim::{Columns, Dexel};
@@ -295,6 +295,74 @@ fn a_prior_read_under_only_part_of_the_ramp_leaves_it_standing() {
         half.lower(k, -20.0);
     }
     let w = judge_on(vec![ramp()], &mill(0.0), &block(), Mode::Area, Some(5.0), Some(&half));
+    let found = ramps(&judge(vec![ramp()], Some(5.0)));
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(ramps(&w), found, "as found: {w:?}");
+}
+
+/// A feed arc of radius 10 about (0, 0) in `plane` (in-plane word order:
+/// (X, Z) for XZ, (Y, Z) for YZ), from `a` to `b`.
+fn vertical_arc(plane: ArcPlane, ccw: bool, a: (f64, f64, f64), b: (f64, f64, f64)) -> Move {
+    let mut m = mv(MoveKind::Feed, a, b);
+    m.arc = Some(ArcMove { center: Point2::new(0.0, 0.0), ccw, plane });
+    m
+}
+
+#[test]
+fn a_vertical_arc_with_level_ends_is_named_on_its_descent() {
+    // A G18 and a G19 half circle from the stock top dip to Z -10 and
+    // come back up to Z 0: the ends do not go down, but the chords on
+    // the way down go into stock far steeper than 5 deg.
+    let arcs = [
+        ("XZ", vertical_arc(ArcPlane::Xz, false, (-10.0, 0.0, 0.0), (10.0, 0.0, 0.0))),
+        ("YZ", vertical_arc(ArcPlane::Yz, true, (0.0, -10.0, 0.0), (0.0, 10.0, 0.0))),
+    ];
+    for (name, m) in arcs {
+        let r = ramps(&judge(vec![m], Some(5.0)));
+        assert_eq!(r.len(), 1, "{name}: {r:?}");
+        assert!(r[0].3 > 9.0, "{name}: named at its deepest bite near Z -10: {r:?}");
+    }
+}
+
+#[test]
+fn a_vertical_arc_with_rising_ends_is_named_on_its_descent() {
+    // From the stock top at the circle's side, down through Z -10 and up
+    // over the far side to end at Z 8 (G18) or Z 6 (G19): the end stands
+    // above the start, the descent is still into stock.
+    let arcs = [
+        ("XZ", vertical_arc(ArcPlane::Xz, false, (-10.0, 0.0, 0.0), (6.0, 0.0, 8.0))),
+        ("YZ", vertical_arc(ArcPlane::Yz, true, (0.0, -10.0, 0.0), (0.0, 8.0, 6.0))),
+    ];
+    for (name, m) in arcs {
+        let r = ramps(&judge(vec![m], Some(5.0)));
+        assert_eq!(r.len(), 1, "{name}: {r:?}");
+        assert!(r[0].3 > 9.0, "{name}: named at its deepest bite near Z -10: {r:?}");
+    }
+}
+
+#[test]
+fn a_vertical_arc_that_only_rises_is_clean() {
+    // A G18 quarter from the bottom of the circle up to its side: no
+    // chord goes down.
+    let m = vertical_arc(ArcPlane::Xz, false, (0.0, 0.0, -10.0), (10.0, 0.0, 0.0));
+    let w = judge(vec![m], Some(5.0));
+    assert!(ramps(&w).is_empty(), "{w:?}");
+}
+
+#[test]
+fn a_prior_that_holds_the_ramp_but_not_its_whole_flat_leaves_it_standing() {
+    // The grid ends at X 20.25: it holds every station of the ramp's tip
+    // and is faced to Z -20, but the D10's flat reaches to X 25 inside the
+    // declared stock, where the prior holds no column. That stock is
+    // unknown, so the conviction stands as found.
+    let mut short = match Dexel::block(-40.0, -40.0, 20.25, 40.0, 0.0, 0.25) {
+        Ok(d) => d,
+        Err(e) => panic!("block: {e:?}"),
+    };
+    for k in 0..short.nx * short.ny {
+        short.lower(k, -20.0);
+    }
+    let w = judge_on(vec![ramp()], &mill(0.0), &block(), Mode::Area, Some(5.0), Some(&short));
     let found = ramps(&judge(vec![ramp()], Some(5.0)));
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(ramps(&w), found, "as found: {w:?}");
