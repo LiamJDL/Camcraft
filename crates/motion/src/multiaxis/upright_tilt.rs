@@ -18,12 +18,18 @@
 //!    either side, averaged by the lean each needs;
 //! 4. on that bearing the least lean that clears (the station's own
 //!    best bearing where that one has none), raised so the lean changes
-//!    at most [`RATE`] degrees per mm along the run, and confirmed clear;
-//! 5. a station no lean inside the cap clears refuses the path by name.
+//!    at most [`LEAN_RATE`] degrees per mm along the run, and confirmed
+//!    clear;
+//! 5. a station no lean inside the cap clears refuses the path by name,
+//!    and so does a station whose complete axis (lean and bearing) must
+//!    turn more than [`RATE`] degrees per mm to reach its pose.
 //!
-//! The poses post through the stamp's own laws ([`super::stamp_emit`]):
-//! the lean is modal, a lean arriving from air swings at a standstill,
-//! a move that never leans keeps its exact intent. The holder is judged
+//! A run's first station is judged at the run's start point too, in the
+//! pose it starts in. The poses post through the stamp's own laws
+//! ([`super::stamp_emit`]): the lean is modal, a move that never leans
+//! keeps its exact intent, and a pose that arrives from air swings at a
+//! standstill - about the ball's centre, every pose of the turn judged,
+//! a swing that touches refusing the path ([`Swing::AboutBall`]). The holder is judged
 //! [`CLEAR`] mm fat; the flute, and a shank no wider than the ball and
 //! the plan's tolerance, ride the plan's own cut, so they are judged
 //! that tolerance inside the ball's radius ([`judged`]). The law reads
@@ -43,15 +49,21 @@ use crate::machining2d::{GenError, ARC_FIT_TOL};
 use super::avoid::{flute_hits_at, shank_hits_at, Shank};
 use super::retip::{along, UP};
 use super::stamp::{Station, ESCAPE_CAP};
+use super::stamp_emit::Swing;
 
 #[path = "upright_search.rs"]
 mod search;
-use search::{ease, fill_gaps, least_on, least_over_spokes};
+use search::{ease, fill_gaps, least_on, least_over_spokes, too_fast, Refusal};
 
 /// Longest station spacing along a cut, mm.
 const STEP: f64 = 1.0;
-/// Fastest lean change along a cut, degrees per mm of ball travel.
+/// Fastest turn of the complete tool axis along a cut, degrees per mm of
+/// ball travel.
 const RATE: f64 = 2.0;
+/// Fastest change of the lean alone that the easing makes, degrees per
+/// mm: below [`RATE`], so a bearing that drifts on an eased stretch has
+/// room inside the axis's own rate.
+const LEAN_RATE: f64 = 1.5;
 /// How far either side a station's bearing reads its neighbours', mm.
 const EASE: f64 = 5.0;
 /// The clearance kept round the holder, mm.
@@ -104,16 +116,22 @@ pub fn upright_tilt(
     let mut bearing = vec![f64::NAN; st.len()];
     for run in runs_of(&st) {
         pose_run(&st[run.clone()], &clear, max_tilt_deg, &mut theta[run.clone()], &mut bearing[run.clone()]).map_err(
-            |k| {
+            |why| {
+                let k = match why {
+                    Refusal::Touch(k) | Refusal::Rate(k) => k,
+                };
                 let (mv, c) = (st[run.start + k].mv, st[run.start + k].to);
-                GenError::Invalid(format!(
-                    "the holder touches the part at move {mv} (its tip at X{:.3} Y{:.3} Z{:.3} in the setup) even \
-                     leaning {max_tilt_deg:.0} deg from the setup's axis - widen the holder tilt, use a longer tool, \
-                     or turn the holder tilt off",
-                    c.x,
-                    c.y,
-                    c.z - r
-                ))
+                let at = format!("at move {mv} (its tip at X{:.3} Y{:.3} Z{:.3} in the setup)", c.x, c.y, c.z - r);
+                GenError::Invalid(match why {
+                    Refusal::Touch(_) => format!(
+                        "the holder touches the part {at} even leaning {max_tilt_deg:.0} deg from the setup's axis - \
+                         widen the holder tilt, use a longer tool, or turn the holder tilt off"
+                    ),
+                    Refusal::Rate(_) => format!(
+                        "the holder tilt must turn the tool axis faster than {RATE:.0} deg per mm {at} to clear the \
+                         part - use a longer tool, or turn the holder tilt off"
+                    ),
+                })
                 .with_ghost_moves(path.moves.get(..mv).unwrap_or_default())
             },
         )?;
@@ -145,7 +163,8 @@ pub fn upright_tilt(
         *p = Some(UP);
     }
     let kinds: Vec<MoveKind> = st.iter().map(|s| s.kind).collect();
-    let mut out = super::stamp_emit::emit(path, &st, &poses, &kinds, &vec![None; st.len()], r)?;
+    let swing = Swing::AboutBall(&clear);
+    let mut out = super::stamp_emit::emit(path, &st, &poses, &kinds, &vec![None; st.len()], r, &swing)?;
     out.notes = path.notes.clone();
     out.notes.push(format!(
         "the holder tilt leans the tool up to {widest:.1} deg at {leans} of {} stations so the holder clears the part",
@@ -271,28 +290,30 @@ fn runs_of(st: &[Station]) -> Vec<Range<usize>> {
 }
 
 /// One run's leans: `theta` (degrees from upright, 0 = upright) and
-/// `bearing` (radians) per station. `Err(k)`: station `k` of the run is
-/// one no lean inside `cap` clears.
+/// `bearing` (radians) per station. A station is judged at its end; the
+/// run's first station also at the run's start point, which it starts
+/// in its own pose. `Err` names the station of the run that refuses.
 fn pose_run(
     st: &[Station],
     clear: &impl Fn(Point3, [f64; 3]) -> bool,
     cap: f64,
     theta: &mut [f64],
     bearing: &mut [f64],
-) -> Result<(), usize> {
+) -> Result<(), Refusal> {
     let n = st.len();
     let mut s = vec![0.0f64; n];
     for k in 1..n {
         let d = st[k].to - st[k - 1].to;
         s[k] = s[k - 1] + d.dot(d).sqrt();
     }
+    let fits = |k: usize, a: [f64; 3]| clear(st[k].to, a) && (k > 0 || clear(st[0].from, a));
     let mut need: Vec<Option<(f64, f64)>> = vec![None; n];
     let mut last = 0.0;
     for k in 0..n {
-        if clear(st[k].to, UP) {
+        if fits(k, UP) {
             continue;
         }
-        let best = least_over_spokes(st[k].to, clear, cap, last).ok_or(k)?;
+        let best = least_over_spokes(&|a| fits(k, a), cap, last).ok_or(Refusal::Touch(k))?;
         last = best.1;
         need[k] = Some(best);
     }
@@ -321,7 +342,7 @@ fn pose_run(
     fill_gaps(bearing);
     for k in 0..n {
         if let Some((t, b)) = need[k] {
-            match least_on(st[k].to, bearing[k], 0.0, cap, clear) {
+            match least_on(bearing[k], 0.0, cap, &|a| fits(k, a)) {
                 Some(on) => theta[k] = on,
                 None => (theta[k], bearing[k]) = (t, b),
             }
@@ -333,18 +354,20 @@ fn pose_run(
     // the cap, and a pose at the cap that touches refuses by name - so it
     // ends, however many rounds a long run's chain of climbs takes (a
     // fixed count of rounds used to refuse at the run's first station).
+    // Then the complete axis must keep to its rate: the easing bounds the
+    // lean alone, and a bearing can still swing (#5633 review).
     loop {
         ease(&s, theta);
         let mut raised = false;
         for k in 0..n {
-            if theta[k] <= 0.0 || clear(st[k].to, pose_of(theta[k], bearing[k])) {
+            if theta[k] <= 0.0 || fits(k, pose_of(theta[k], bearing[k])) {
                 continue;
             }
-            theta[k] = least_on(st[k].to, bearing[k], theta[k], cap, clear).ok_or(k)?;
+            theta[k] = least_on(bearing[k], theta[k], cap, &|a| fits(k, a)).ok_or(Refusal::Touch(k))?;
             raised = true;
         }
         if !raised {
-            return Ok(());
+            return too_fast(&s, theta, bearing).map_or(Ok(()), |k| Err(Refusal::Rate(k)));
         }
     }
 }

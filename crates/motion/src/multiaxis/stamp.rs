@@ -230,7 +230,7 @@ fn stamp_inner(
             *p = Some(UP);
         }
     }
-    super::stamp_emit::emit(path, &st, &poses, &kinds, &vias, r)
+    super::stamp_emit::emit(path, &st, &poses, &kinds, &vias, r, &super::stamp_emit::Swing::AtTip)
 }
 
 /// The pose one cutting station holds, before and after the shank
