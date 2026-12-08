@@ -344,6 +344,24 @@ const _: () = assert!(
     COARSE_CAUSE_PROJECT_VERSION > PREDRILLED_ONLY_PROJECT_VERSION,
     "the coarse_cause step of #4670 must stand above v94"
 );
+/// v96 (#5447), conditional: an operation's cached path holds a
+/// `ramp_too_steep` finding of the ramp law. An older reader has no such
+/// warning tag and refuses the whole file as unreadable JSON. With this step
+/// it refuses the file by its version instead, with a plain "newer version"
+/// error. The tool's `max_ramp_deg` key alone does not step the file: a tool
+/// catalog key is additive (#898), and an older reader skips it. A v96 file
+/// has the current PROJECT_VERSION shape plus the tag, and may also hold the
+/// keys of each earlier conditional step (`apply.rs`).
+pub const RAMP_LIMIT_PROJECT_VERSION: u32 = 96;
+const _: () = assert!(
+    RAMP_LIMIT_PROJECT_VERSION > COARSE_CAUSE_PROJECT_VERSION,
+    "the ramp-limit step of #5447 must stand above v95"
+);
+// v96 reads as the v88 shape. If PROJECT_VERSION moves, map v96 again.
+const _: () = assert!(
+    PROJECT_VERSION == 88,
+    "v96 (#5447) reads as the v88 shape: map the ramp-limit step again when PROJECT_VERSION moves"
+);
 const _: () = assert!(
     PREDRILLED_ONLY_PROJECT_VERSION > RETRACT_FEED_PROJECT_VERSION
         && PREDRILLED_ONLY_PROJECT_VERSION > MODEL_GROUP_PROJECT_VERSION
@@ -382,7 +400,8 @@ pub const NEWEST_PROJECT_VERSION: u32 = {
     let group = if MODEL_GROUP_PROJECT_VERSION > finish { MODEL_GROUP_PROJECT_VERSION } else { finish };
     let retract = if RETRACT_FEED_PROJECT_VERSION > group { RETRACT_FEED_PROJECT_VERSION } else { group };
     let predrilled = if PREDRILLED_ONLY_PROJECT_VERSION > retract { PREDRILLED_ONLY_PROJECT_VERSION } else { retract };
-    if COARSE_CAUSE_PROJECT_VERSION > predrilled { COARSE_CAUSE_PROJECT_VERSION } else { predrilled }
+    let coarse = if COARSE_CAUSE_PROJECT_VERSION > predrilled { COARSE_CAUSE_PROJECT_VERSION } else { predrilled };
+    if RAMP_LIMIT_PROJECT_VERSION > coarse { RAMP_LIMIT_PROJECT_VERSION } else { coarse }
 };
 const _: () = assert!(
     PROJECT_VERSION != TIP_FORM_PROJECT_VERSION,

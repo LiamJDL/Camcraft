@@ -54,7 +54,15 @@ pub(super) fn written_version(entities: &[EntityDto]) -> u32 {
     let predrilled = if holds_predrilled_only { fed.max(super::file::PREDRILLED_ONLY_PROJECT_VERSION) } else { fed };
     // #4670: a non-default coarse_cause steps above v94.
     let holds_coarse_cause = entities.iter().any(|entity| !entity.coarse_cause.is_default());
-    if holds_coarse_cause { predrilled.max(super::file::COARSE_CAUSE_PROJECT_VERSION) } else { predrilled }
+    let coarse = if holds_coarse_cause { predrilled.max(super::file::COARSE_CAUSE_PROJECT_VERSION) } else { predrilled };
+    // #5447: a cached ramp-law finding steps above v95. An older reader has
+    // no `ramp_too_steep` tag and must refuse the file by its version.
+    let holds_ramp_finding = entities
+        .iter()
+        .filter_map(|entity| entity.operation.as_ref())
+        .filter_map(|op| op.cache.as_ref())
+        .any(|cache| cache.warnings.iter().any(|w| matches!(w, Warning::RampTooSteep { .. })));
+    if holds_ramp_finding { coarse.max(super::file::RAMP_LIMIT_PROJECT_VERSION) } else { coarse }
 }
 
 /// #1449: the operation's saved approach says "pre-drilled only", on any

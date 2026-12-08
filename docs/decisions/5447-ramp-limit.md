@@ -40,6 +40,16 @@ unchanged until a tool states one.
   operation's stamp (`stamp_tool`). Stating, changing or clearing it marks
   the tool's operations Stale until they are generated again. A tool that
   states no angle writes no bytes, so no saved cache moves.
+- The file: a saved cache that holds a `ramp_too_steep` finding steps the
+  project file to the conditional version 96 (`RAMP_LIMIT_PROJECT_VERSION`,
+  the step above #4670's v95), and this build reads it natively. An older
+  reader has no such warning tag; without the step it refused the whole
+  file as unreadable JSON, with the step it refuses it by its version. The
+  tool's `max_ramp_deg` key alone does not step the file: catalog keys are
+  additive (#898), and an older reader skips them. Dropped: leaving the
+  finding out of the saved cache (the finding would be lost on a reopen
+  with no sign, against "Log diagnostics. Never hide them"). This is a
+  breaking change to the file format (review of PR #5626).
 
 **Considered and dropped.** Holding the post: a steep entry wears or
 breaks a tool, it does not cut the part wrong, and a held post would make a

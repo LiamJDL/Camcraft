@@ -125,6 +125,37 @@ fn a_second_pocket_over_the_cleared_shelf_is_acquitted_by_the_program_ahead() {
     assert!(found.is_empty(), "the first pocket cleared the shelf: {found:?}");
 }
 
+/// The version a save of `w` writes.
+fn saved_version(w: &World) -> (String, Option<u64>) {
+    let text = project::save_text(w).unwrap_or_else(|e| panic!("save: {e}"));
+    let doc: serde_json::Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("json: {e}"));
+    let v = doc["version"].as_u64();
+    (text, v)
+}
+
+#[test]
+fn a_saved_ramp_finding_steps_the_file_to_its_own_version_and_reads_back() {
+    // An older reader has no `ramp_too_steep` tag: the file says v96 so
+    // that it refuses the file by its version, not as broken JSON.
+    let w = first_part(Some(0.5), None);
+    let (found, _) = ramps(&w, POCKET);
+    assert!(!found.is_empty(), "the helix entry goes down into the shelf's stock");
+    let (text, v) = saved_version(&w);
+    assert_eq!(v, Some(u64::from(project::RAMP_LIMIT_PROJECT_VERSION)), "a cached ramp finding steps the file");
+    let back = world::new_world();
+    project::open(&back, &text).unwrap_or_else(|e| panic!("this build reads its own v96 file: {e}"));
+    assert_eq!(ramps(&back, POCKET).0, found, "the finding reads back as saved");
+}
+
+#[test]
+fn a_stated_limit_with_no_finding_keeps_the_file_version() {
+    // The tool key alone is additive (#898): an older reader skips it.
+    let (_, plain) = saved_version(&first_part(None, None));
+    let (_, ninety) = saved_version(&first_part(Some(90.0), None));
+    assert_eq!(ninety, plain, "no cached ramp finding: no step");
+    assert_ne!(plain, Some(u64::from(project::RAMP_LIMIT_PROJECT_VERSION)));
+}
+
 #[test]
 fn stating_changing_or_clearing_a_limit_marks_the_operation_stale() {
     let w = world::new_world();
