@@ -309,13 +309,13 @@ fn pose_run(
     let fits = |k: usize, a: [f64; 3]| clear(st[k].to, a) && (k > 0 || clear(st[0].from, a));
     let mut need: Vec<Option<(f64, f64)>> = vec![None; n];
     let mut last = 0.0;
-    for k in 0..n {
+    for (k, slot) in need.iter_mut().enumerate() {
         if fits(k, UP) {
             continue;
         }
         let best = least_over_spokes(&|a| fits(k, a), cap, last).ok_or(Refusal::Touch(k))?;
         last = best.1;
-        need[k] = Some(best);
+        *slot = Some(best);
     }
     if need.iter().all(Option::is_none) {
         return Ok(());
