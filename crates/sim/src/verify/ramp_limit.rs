@@ -194,7 +194,7 @@ fn steep_segments(m: &Move, cx: &VerifyContext, limit: f64) -> Vec<(f64, Point3,
         .into_iter()
         // A chord that rises or runs level is no descent (a NaN chord
         // stays: fail closed).
-        .filter(|(a, b)| !(a.z - b.z <= 0.0))
+        .filter(|(a, b)| (a.z - b.z).partial_cmp(&0.0).is_none_or(|o| o.is_gt()))
         .map(|(a, b)| (helix.unwrap_or_else(|| slope_deg(a.z - b.z, (b.x - a.x).hypot(b.y - a.y))), a, b))
         .filter(|(deg, ..)| deg.partial_cmp(&(limit + ANGLE_TOL)).is_none_or(|o| o.is_gt()))
         .collect()
