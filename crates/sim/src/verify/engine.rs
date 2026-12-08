@@ -148,7 +148,11 @@ pub fn verify_bodies_with_prior<'a>(
     // disc, at the op's stated stepdown. Advisory by the #3525 pattern.
     super::plunge_depth::plunge_depth(path, cx, &rest, &cutter, &mut warns);
 
-    // (d4) The ramp limit (#5447) - [`ramp_limit`]: a feed that goes
+    // (d4) Descents into the thin stock the prism misses (#5681) -
+    // [`super::thin_stock`]: silent unless the context names that stock.
+    super::thin_stock::thin_stock(path, cx, &rest, &cutter, &mut warns);
+
+    // (d5) The ramp limit (#5447) - [`ramp_limit`]: a feed that goes
     // down steeper than the tool's maximum ramp angle while stock
     // stands under its flat. Advisory by the #3525 pattern.
     super::ramp_limit::ramp_limit(path, cx, &rest, &cutter, &mut warns);

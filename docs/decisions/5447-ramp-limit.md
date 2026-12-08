@@ -2,8 +2,8 @@
 
 **Decided.** A tool may state its maximum ramp angle
 (`ToolCatalog::max_ramp_deg`, ISO 13399's RMPX: above 0, at most 90
-degrees). Verify gets a law, (d4) `ramp_limit`, beside the plunge depth law
-(d3). It names each feed move that goes down steeper than that angle while
+degrees). Verify gets a law, (d5) `ramp_limit`, beside the plunge depth law
+(d3) and the thin-stock law (d4, #5681). It names each feed move that goes down steeper than that angle while
 stock stands under the cutter's flat: `Warning::RampTooSteep { at, deg,
 limit_deg, mm }`, once for each move, at its deepest bite. The finding is
 advisory, as `PlungeTooDeep` is (#3525): nothing gouges and nothing

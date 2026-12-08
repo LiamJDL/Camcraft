@@ -1,4 +1,4 @@
-//! Law (d4), the ramp limit (#5447): a feed move that goes down steeper than the tool's maximum ramp angle while stock stands under the cutter's flat - from the maximum ramping angle a cutting-tool catalogue states for a tool (ISO 13399's RMPX property) and the shop rule that an entry into stock, a ramp, a helix or a plunge, goes no steeper than it (machine-tool handbooks), read on our own rest model; no vendor source was consulted.
+//! Law (d5), the ramp limit (#5447): a feed move that goes down steeper than the tool's maximum ramp angle while stock stands under the cutter's flat - from the maximum ramping angle a cutting-tool catalogue states for a tool (ISO 13399's RMPX property) and the shop rule that an entry into stock, a ramp, a helix or a plunge, goes no steeper than it (machine-tool handbooks), read on our own rest model; no vendor source was consulted.
 //!
 //! The angle is the move's descent over its run in XY: a straight
 //! move's own slope (90 for a plunge), a helix's exact pitch angle
@@ -55,7 +55,7 @@ const MAX_STATIONS: usize = 1 << 16;
 /// The closest two stations stand, mm: a ball's flat is its tip alone.
 const MIN_STEP: f64 = 0.05;
 
-/// (d4) The ramp limit (#5447): every feed move that goes down steeper
+/// (d5) The ramp limit (#5447): every feed move that goes down steeper
 /// than [`VerifyContext::max_ramp_deg`] and takes stock under the
 /// cutter's flat, named once at its deepest station. See the module
 /// doc for the reading and the advisory law.

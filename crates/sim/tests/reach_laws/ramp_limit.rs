@@ -1,4 +1,4 @@
-//! Issue #5447: law (d4) names a feed move that goes down steeper than
+//! Issue #5447: law (d5) names a feed move that goes down steeper than
 //! the tool's maximum ramp angle while stock stands under the cutter's
 //! flat. A ramp, a helix or a plunge into stock is named once, at its
 //! deepest bite. Within the limit, in the air, down a kerf the

@@ -106,6 +106,7 @@ fn region_law(t: &Toolpath, region: &Region, tool: &ToolGeom, mode: Mode, top: f
             plunge_stepdown: None,
             // #5447: nor a ramp limit, so the ramp law stays silent.
             max_ramp_deg: None,
+            thin_stock: None,
         },
     )
 }
