@@ -17,7 +17,8 @@
 //! post::engine.
 
 use crate::ab_trunnion_pass::{blocks, num, trunnion};
-use camcraft_post::post::engine;
+use camcraft_post::machine::parse_mch;
+use camcraft_post::post::{engine, machine};
 use serde_json::{json, Value};
 
 const HAAS: &str = include_str!("../../../../assets/posts/haas.cps");
@@ -47,9 +48,15 @@ fn stop(name: &str, x: i64, y: i64) -> String {
 /// A simultaneous section with the probe held at (10, 5, 30), the tool axis
 /// from upright through `axes` (the stream's A B C, degrees).
 fn turn(name: &str, axes: &[[i64; 3]]) -> String {
-    let mut s = format!("{}PARAM SectionMode simultaneous 5-axis\nSECTION\nRapid X 10000 Y 5000 Z 30000 A 0 B 0 C 0\n", op(name));
+    turn_at(name, [10, 5, 30], axes)
+}
+
+/// As [`turn`], the probe held at `at` (mm).
+fn turn_at(name: &str, at: [i64; 3], axes: &[[i64; 3]]) -> String {
+    let [x, y, z] = at.map(|v| v * 1000);
+    let mut s = format!("{}PARAM SectionMode simultaneous 5-axis\nSECTION\nRapid X {x} Y {y} Z {z} A 0 B 0 C 0\n", op(name));
     for [a, b, c] in axes {
-        s += &format!("Feed X 10000 Y 5000 Z 30000 A {} B {} C {} F 120000\n", a * 1000, b * 1000, c * 1000);
+        s += &format!("Feed X {x} Y {y} Z {z} A {} B {} C {} F 120000\n", a * 1000, b * 1000, c * 1000);
     }
     s + "ENDSECTION\n"
 }
@@ -67,7 +74,8 @@ fn chain() -> String {
     )
 }
 
-fn post(text: &str, extra: Value) -> Result<String, String> {
+/// The program for `text` on machine `m`, the probing options above `extra`.
+fn run_on(m: &Value, text: &str, extra: Value) -> Result<engine::PostOutput, String> {
     let mut o = json!({
         "Units": "mm", "probeSkipZ": "length", "probeOn": "G65 P9832", "probeOff": "G65 P9833",
         "probeTouchVar": 800, "probeResultVar": 890, "probeSkipAlarm": "mcode", "toolInSpindle": 7,
@@ -78,9 +86,19 @@ fn post(text: &str, extra: Value) -> Result<String, String> {
             o[k] = v;
         }
     }
-    let out = engine::run_with(HAAS, &trunnion("B", "tool_rh"), text, &o).map_err(|e| e.to_string())?;
-    assert!(out.warnings.is_empty(), "{:?}\n{}", out.warnings, out.program);
-    Ok(out.program)
+    engine::run_with(HAAS, m, text, &o).map_err(|e| e.to_string())
+}
+
+fn post(text: &str, extra: Value) -> Result<String, String> {
+    let (program, warnings) = run(text, extra)?;
+    assert!(warnings.is_empty(), "{warnings:?}\n{program}");
+    Ok(program)
+}
+
+/// The program and the post's warnings, on the B trunnion.
+fn run(text: &str, extra: Value) -> Result<(String, Vec<String>), String> {
+    let out = run_on(&trunnion("B", "tool_rh"), text, extra)?;
+    Ok((out.program, out.warnings))
 }
 
 fn head(w: &[String], h: &[&str]) -> bool {
@@ -155,8 +173,33 @@ fn armed_refuses_what_it_cannot_guard() {
         "; HSMW-CNC v1\n{}SECTION\nRapid X 10000 Y 0 Z 30000\nArc CCW X 0 Y 10000 Z 30000 F 120000 I 0 J 0\nENDSECTION\n",
         op("Arc")
     );
-    let e = err(&arc, json!({ "probeArmedMoves": "g93", "probeArmedFeed": 2000 }));
+    let armed = json!({ "probeArmedMoves": "g93", "probeArmedFeed": 2000 });
+    let e = err(&arc, armed.clone());
     assert!(e.contains("an arc"), "{e}");
+    // A canned cycle: its moves are the control's.
+    let cycle = format!(
+        "; HSMW-CNC v1\n{}SECTION\nRapid X 10000 Y 5000 Z 30000\nCYCLE DRILL X 10000 Y 5000 Z 0 R 11000 ENTRY 10000 Q 0 P 500 F 1\nENDSECTION\n",
+        op("Cycle")
+    );
+    let e = err(&cycle, armed.clone());
+    assert!(e.contains("a canned cycle"), "{e}");
+    // A move that turns a 4th axis A: G93 G1 pieces, not a G31.
+    let hrt = machine::mirror(&parse_mch(include_str!("../../../../assets/machines/haas-vf2-hrt210.mch")).expect("VF-2 + HRT210"));
+    let turn_a = format!(
+        "; HSMW-CNC v1\n{}SECTION\nRapid X 10000 Y 0 Z 30000 A 0 B 0 C 0\nFeed X 10000 Y 0 Z 30000 A 10000 B 0 C 0 F 120000\nENDSECTION\n",
+        op("TurnA")
+    );
+    let e = run_on(&hrt, &turn_a, armed.clone()).expect_err("refused");
+    assert!(e.contains("a move that turns A"), "{e}");
+    // A pending cutter comp: a G31 takes none (96-8000 rev V), so the comp is refused by name and the move
+    // posts guarded without it.
+    let comp = format!(
+        "; HSMW-CNC v1\n{}SECTION\nRapid X 10000 Y 0 Z 30000\nCOMP LEFT 2000\nFeed X 20000 Y 0 Z 30000 F 120000\nENDSECTION\n",
+        op("Comp")
+    );
+    let out = run_on(&trunnion("B", "tool_rh"), &comp, armed).expect("posts");
+    assert!(out.warnings.iter().any(|w| w.contains("not a protected probe move")), "{:?}\n{}", out.warnings, out.program);
+    assert!(!out.program.lines().any(|l| l.contains("G31") && (l.contains("G41") || l.contains("G42"))), "{}", out.program);
 }
 
 #[test]
@@ -180,13 +223,39 @@ fn linked_a_probe_operation_where_the_last_ended_runs_on_with_the_probe_on() {
 }
 
 #[test]
+fn linked_never_runs_on_from_a_back_off_whose_start_is_where_the_stylus_tripped() {
+    // #5629: the touch is expected at Z18, but the trip check accepts a trip 0.5 mm off (Z17.75 say), and the
+    // back-off is +2 from there (Z19.75). With no protected move after it, the tool's Z is not known: the turn
+    // planned from Z20 must lift, index and move to its first point, not run on.
+    let first = stop("Probe1", 10, 5).replace("GUARD 10000 5000 30000 F 120000\n", "");
+    let next = turn("Turn", &[[0, 20, -90], [0, 0, 0]]).replace("Z 30000", "Z 20000");
+    let p = post(&format!("; HSMW-CNC v1\n{first}{next}"), json!({ "probeLinkSections": true })).expect("posts");
+    let t = section(&p, "Turn");
+    let at = |h: &str| t.iter().position(|l| l.starts_with(h)).unwrap_or_else(|| panic!("{h}: {t:#?}"));
+    assert!(at("G53 G0 Z") < at("G93 G1"), "{t:#?}");
+    // The run ends at the touch-probe operation: the probe goes off before the turn's operation starts.
+    let b = blocks(&p);
+    assert_eq!((count(&b, &["G65", "P9832"]), count(&b, &["G65", "P9833"])), (1, 1), "{p}");
+    let off = p.find("G65 P9833").expect("probe off");
+    assert!(off < p.find("(OPERATION: Turn ").expect("turn"), "{p}");
+}
+
+#[test]
 fn linked_a_touch_after_a_turn_that_leaves_the_platter_turned_indexes_first() {
-    // Back upright at C-90 the platter stays turned, so the upright touch at B0 is not where the turn ended.
-    let text = format!("; HSMW-CNC v1\n{}{}{}", stop("Probe1", 10, 5), turn("Turn", &[[0, 20, -90], [0, 0, -90]]), stop("Probe2", 10, 5));
-    let p = post(&text, json!({ "probeLinkSections": true })).expect("posts");
-    let s = section(&p, "Probe2");
-    let at = |h: &str| s.iter().position(|l| l.starts_with(h)).unwrap_or_else(|| panic!("{h}: {s:#?}"));
-    assert!(at("G65 P9833") < at("G53 G0 Z") && at("G53 G0 Z") < at("G0 A0. B0.") && at("G0 A0. B0.") < at("G65 P9832"), "{s:#?}");
+    // Back upright at C-90 the platter stays turned, so the upright touch at B0 is not where the turn ended. Off
+    // the platter's axis (10, 5) the touch's point has moved too; on it (0, 0) only the table's B words say so.
+    for (x, y) in [(10, 5), (0, 0)] {
+        let text = format!(
+            "; HSMW-CNC v1\n{}{}{}",
+            stop("Probe1", x, y),
+            turn_at("Turn", [x, y, 30], &[[0, 20, -90], [0, 0, -90]]),
+            stop("Probe2", x, y)
+        );
+        let p = post(&text, json!({ "probeLinkSections": true })).expect("posts");
+        let s = section(&p, "Probe2");
+        let at = |h: &str| s.iter().position(|l| l.starts_with(h)).unwrap_or_else(|| panic!("({x}, {y}) {h}: {s:#?}"));
+        assert!(at("G65 P9833") < at("G53 G0 Z") && at("G53 G0 Z") < at("G0 A0. B0.") && at("G0 A0. B0.") < at("G65 P9832"), "({x}, {y}): {s:#?}");
+    }
 }
 
 #[test]
@@ -204,4 +273,44 @@ fn linked_an_upright_operation_after_a_turn_to_b360_stays_at_b360() {
     let s = section(&on, "Probe2");
     let home = s.iter().position(|l| l.starts_with("G91 G28")).unwrap_or(s.len());
     assert!(!s[..home].iter().any(|l| l.starts_with("G0 ") || l.starts_with("G53")), "{on}");
+}
+
+#[test]
+fn linked_a_solved_section_on_a_moved_pivot_is_refused_as_unlinked() {
+    // Review of #5629: the turn states OriginX 1 and starts at X11, so its solved first point is (10, 5, 30), where
+    // the touch ended, but G54's pivot image stands 1 from where it stood in the touch's operation. Unlinked, the
+    // post refuses that; a link skips only the lift, the turn and the approach.
+    let next = turn("Turn", &[[0, 20, -90], [0, 0, 0]])
+        .replace("PARAM OriginX 0.000000", "PARAM OriginX 1.000000")
+        .replace("X 10000 Y 5000", "X 11000 Y 5000");
+    let text = format!("; HSMW-CNC v1\n{}{next}", stop("Probe1", 10, 5));
+    let off = post(&text, json!({})).expect_err("unlinked, the moved pivot is refused");
+    assert!(off.contains("from where it stood in operation"), "{off}");
+    assert_eq!(post(&text, json!({ "probeLinkSections": true })), Err(off));
+}
+
+#[test]
+fn linked_a_solved_section_that_turns_the_setup_keeps_trunnion_setups_refuse() {
+    // Review of #5629: a part turn of 90 degrees about Z and the first point at (-5, 10) in the part's frame, so the
+    // solved first point is again where the touch ended. trunnionSetups refuse refuses the turned setup, linked or not.
+    // The turn states no C: a C at the platter's pole in a turned setup is refused earlier, by the trunnion pass.
+    let next = turn("Turn", &[[0, 20, 0], [0, 0, 0]])
+        .replace("PARAM SectionMode", "PARAM PartTurn 0 -1 0 1 0 0 0 0 1\nPARAM PartShift 0 0 0\nPARAM SectionMode")
+        .replace("X 10000 Y 5000", "X -5000 Y 10000");
+    let text = format!("; HSMW-CNC v1\n{}{next}", stop("Probe1", 10, 5));
+    let off = post(&text, json!({ "trunnionSetups": "refuse" })).expect_err("unlinked, the turned setup is refused");
+    assert!(off.contains("set the post option trunnionSetups to index"), "{off}");
+    assert_eq!(post(&text, json!({ "probeLinkSections": true, "trunnionSetups": "refuse" })), Err(off));
+}
+
+#[test]
+fn linked_an_indexed_section_on_a_moved_pivot_is_refused_as_unlinked() {
+    // The other way into a link (trunFor) judges the frame first too: an upright touch on OriginX 1 that starts at
+    // X11, planned at (10, 5, 30) where the last touch ended, names the moved pivot, linked or not.
+    let next = stop("Probe2", 11, 5).replace("PARAM OriginX 0.000000", "PARAM OriginX 1.000000");
+    let text = format!("; HSMW-CNC v1\n{}{next}", stop("Probe1", 10, 5));
+    let (_, off) = run(&text, json!({})).expect("posts, the section refused by name");
+    assert!(off.iter().any(|w| w.contains("from where it stood in operation")), "{off:?}");
+    let (_, on) = run(&text, json!({ "probeLinkSections": true })).expect("posts");
+    assert_eq!(on, off);
 }

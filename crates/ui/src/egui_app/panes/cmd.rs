@@ -5,6 +5,8 @@ use camcraft_app::operation;
 
 use crate::state::State;
 
+use super::super::viewport_bar::Nav;
+
 use super::TYPES;
 use super::table;
 use super::gates::{NO_STOCK_TIP, browser_refusal, has_stock, no_tool_for, tool_law_note};
@@ -60,6 +62,13 @@ pub(in crate::egui_app) enum Cmd {
     /// #4493: open the per-user Settings window. The ribbon's top band
     /// has its own Settings button (settings_drop.rs), so no ribbon cell.
     Settings,
+    /// #3393: Operations > Apply Cut Recipe…: open the saved recipe list.
+    /// Menu only; the browser's Operations row offers it too.
+    ApplyCutRecipe,
+    /// #5892: a viewport view command that has no other cell: the standard
+    /// views, isometric, the orbit, pan and zoom tools, the wireframe switch.
+    /// The viewport toolbar's buttons and the View menu run it.
+    Nav(Nav),
 }
 
 /// The bar's whole op-shortcut budget (the ribbon law): at most this
@@ -239,7 +248,7 @@ pub(in crate::egui_app) fn tip_of(c: Cmd, state: &State) -> String {
     }
     match c {
         Cmd::New => with_key("New document", c),
-        Cmd::Model => with_key("Open a mesh model", c),
+        Cmd::Model => with_key("Import a model", c),
         Cmd::Project => with_key("Open a project", c),
         Cmd::Save => with_key("Save the project", c),
         Cmd::SaveAs => with_key("Save the project under a new name", c),
@@ -290,7 +299,7 @@ pub(in crate::egui_app) fn tip_of(c: Cmd, state: &State) -> String {
         Cmd::More(s) => format!("The rest of the {} kinds", s.label()),
         Cmd::Undo => with_key("Undo", c),
         Cmd::Redo => with_key("Redo", c),
-        Cmd::Run => "Generate the selected operation".into(),
+        Cmd::Run => with_key("Generate the selected operation", c),
         Cmd::Delete => with_key("Delete the selection", c),
         Cmd::Frame => with_key("Frame all", c),
         Cmd::Paths => if state.show_all_paths {
@@ -298,7 +307,7 @@ pub(in crate::egui_app) fn tip_of(c: Cmd, state: &State) -> String {
         } else {
             "Show every cached toolpath".into()
         },
-        Cmd::Simulate => "Simulate tool moves (transport bar)".into(),
+        Cmd::Simulate => with_key("Simulate tool moves (transport bar)", c),
         Cmd::Deviate => {
             "Judge the program's stock against the model (deviation map)".into()
         }
@@ -309,6 +318,8 @@ pub(in crate::egui_app) fn tip_of(c: Cmd, state: &State) -> String {
         Cmd::Quit => with_key("Quit the application", c),
         Cmd::Projection => with_key("Switch between perspective and orthographic projection", c),
         Cmd::Settings => "Open the Settings window: appearance, graphics, graphics device and updates".into(),
+        Cmd::ApplyCutRecipe => "Create an operation from a saved cut recipe".into(),
+        Cmd::Nav(kind) => super::super::viewport_bar::tooltip(kind, state),
     }
 }
 

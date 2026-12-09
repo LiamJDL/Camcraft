@@ -12,7 +12,8 @@
 //!   wide as the tool plus [`CLEARANCE`] on each side, its centre must
 //!   lie inside the region to cut, and it must be open to the deepest cut
 //!   of the path. Each failure refuses the operation with the numbers; a
-//!   typed point is never left out silently.
+//!   typed point is never left out silently. A point whose plunge column
+//!   enters a "Do not touch" keep-out is refused too ([`clear_of_avoid`]).
 //!
 //! A hole that passes joins the proved holes of the drills ahead, and the
 //! path says by name that it rides the user's word. The verification of
@@ -28,6 +29,7 @@ use crate::geo2d::Region;
 use crate::links::{Approach, HOLE_EXISTS, TypedHole};
 use crate::machining2d::PreHole;
 use crate::operation::OpParams;
+use crate::verify::{AVOID_PAD, AvoidSpec};
 
 use super::predrilled_entry::CLEARANCE;
 
@@ -71,6 +73,11 @@ fn typed(a: &Approach) -> Option<TypedHole> {
 /// The holes and notes of the drills ahead with the typed hole of `a`
 /// added, for a tool of diameter `tool_d` in `region`. `Err` is the
 /// refusal of the operation, with the numbers.
+///
+/// The typed point is stated in Setup `S` (world) coordinates; `region`
+/// and the returned holes are in the generation frame. Under a pure WCS
+/// yaw (`yaw`) the point is carried into that frame here, its one
+/// geometric reader (#5781). The messages keep the user's own numbers.
 pub(super) fn with_typed(
     mut holes: Vec<PreHole>,
     mut notes: Vec<String>,
@@ -78,6 +85,7 @@ pub(super) fn with_typed(
     tool_d: f64,
     region: &Region,
     posed: bool,
+    yaw: Option<super::wcs_yaw::WcsYaw>,
 ) -> Result<(Vec<PreHole>, Vec<String>), String> {
     let Some(hole) = typed(a) else {
         return Ok((holes, notes));
@@ -90,7 +98,8 @@ pub(super) fn with_typed(
     if posed {
         return Err(TYPED_HOLE_POSED.into());
     }
-    if !region.contains(hole.at()) {
+    let at = yaw.map_or(hole.at(), |yw| yw.enter_xy(hole.at()));
+    if !region.contains(at) {
         return Err(format!(
             "the typed entry point at ({:.3}, {:.3}) lies outside the region this pocket cuts - move the point inside the pocket, or remove it",
             hole.x, hole.y
@@ -105,8 +114,28 @@ pub(super) fn with_typed(
         hole.bottom_z,
         HOLE_EXISTS
     ));
-    holes.push(PreHole { at: hole.at(), floor: hole.bottom_z });
+    holes.push(PreHole { at, floor: hole.bottom_z });
     Ok((holes, notes))
+}
+
+/// [`super::predrilled_entry::say`], and then the descent note of the typed
+/// hole in Setup `S` numbers. The planner names a hole where it planned it
+/// (`W_gen`); under a WCS yaw that is the turned place, while the typed
+/// note and the plunge itself are in `S` (#5781). Without a yaw both
+/// frames are one and nothing is rewritten.
+pub(super) fn say(path: &mut Toolpath, notes: Vec<String>, a: &Approach, yaw: Option<super::wcs_yaw::WcsYaw>) {
+    super::predrilled_entry::say(path, notes);
+    let (Some(hole), Some(yw)) = (typed(a), yaw) else {
+        return;
+    };
+    let at = yw.enter_xy(hole.at());
+    let planned = format!("down the pre-drilled hole at ({:.3}, {:.3}),", at.x, at.y);
+    let typed_at = format!("down the pre-drilled hole at ({:.3}, {:.3}),", hole.x, hole.y);
+    for n in &mut path.notes {
+        if n.contains(&planned) {
+            *n = n.replace(&planned, &typed_at);
+        }
+    }
 }
 
 /// The refusal of a typed hole that ends above the deepest cut of `path`
@@ -126,6 +155,27 @@ pub(super) fn deep_enough(a: &Approach, path: &Toolpath) -> Result<(), String> {
         return Ok(());
     }
     hole.depth_refusal(lowest).map_or(Ok(()), Err)
+}
+
+/// The refusal of a typed hole whose plunge column - the cutter centre
+/// at the point, for each tip height in `[z_lo, z_hi]` - enters the
+/// "Do not touch" keep-out of `avoid`. The user's word that a hole
+/// exists never carries the tool into a protected item. `Ok` without a
+/// typed hole or without protection.
+pub(super) fn clear_of_avoid(a: &Approach, avoid: Option<&AvoidSpec>, z_lo: f64, z_hi: f64) -> Result<(), String> {
+    let (Some(hole), Some(spec)) = (typed(a), avoid) else {
+        return Ok(());
+    };
+    let ko = spec.keepout_region(z_lo, z_hi, AVOID_PAD)?;
+    if ko.contains(hole.at()) {
+        return Err(format!(
+            "the typed entry point at ({:.3}, {:.3}) lies inside the keep-out of 'Do not touch' {} - a plunge down it would come nearer than the protected clearance; move the point clear, or remove it",
+            hole.x,
+            hole.y,
+            spec.names_list()
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
