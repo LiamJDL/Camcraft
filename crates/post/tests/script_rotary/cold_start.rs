@@ -265,3 +265,50 @@ fn a_cold_start_on_a_machine_with_no_safe_z_is_refused() {
     let e = engine::run_with(HAAS, &m, &three(), &opts).expect_err("refused");
     assert!(e.to_string().contains("coldStart") && e.to_string().contains("safe Z"), "{e}");
 }
+
+/// One operation with `head` before its SECTION, on the test trunnion, `extra` over the base options.
+fn one(head: &str, extra: serde_json::Value) -> Result<String, String> {
+    let s = format!(
+        "; HSMW-CNC v1\nPARAM OperationName ONE\n{head}SECTION\nRapid X 0 Y 0 Z 30000\n\
+         Feed X 0 Y 0 Z 2000 F 500000\nRapid X 0 Y 0 Z 30000\nENDSECTION\n"
+    );
+    let mut o = json!({ "Units": "mm", "trunnionSetups": "index" });
+    if let serde_json::Value::Object(m) = extra {
+        for (k, v) in m {
+            o[k] = v;
+        }
+    }
+    engine::run_with(HAAS, &trunnion("B", "tool_rh"), &s, &o).map(|o| o.program).map_err(|e| e.to_string())
+}
+
+/// Review of #5646 (the SHOULD-FIX on the untested refusals): each option that coldStart cannot run with is refused by
+/// name. Each stream posts without coldStart, so the refusal is coldStart's own.
+#[test]
+fn a_cold_start_with_an_air_test_a_hand_loaded_tool_or_linked_probing_is_refused() {
+    // An air test: no tool and no spindle in the stream.
+    let air = "PARAM SpindleSpeed 0\n";
+    one(air, json!({ "airTest": true })).expect("an air test alone posts");
+    let e = one(air, json!({ "airTest": true, "coldStart": true })).expect_err("refused");
+    assert!(e.contains("coldStart") && e.contains("air test"), "{e}");
+    // A tool put in by hand.
+    let hand = "TOOL 1 FACE50\nPARAM SpindleSpeed 5000\n";
+    one(hand, json!({ "toolInSpindle": 1 })).expect("a hand-loaded tool alone posts");
+    let e = one(hand, json!({ "toolInSpindle": 1, "coldStart": true })).expect_err("refused");
+    assert!(e.contains("coldStart") && e.contains("toolInSpindle"), "{e}");
+    // Linked probe operations, on this trunnion.
+    one(hand, json!({ "probeLinkSections": true })).expect("the link option alone posts");
+    let e = one(hand, json!({ "probeLinkSections": true, "coldStart": true })).expect_err("refused");
+    assert!(e.contains("coldStart") && e.contains("probeLinkSections"), "{e}");
+}
+
+#[test]
+fn a_tool_change_place_on_a_machine_with_no_safe_z_is_refused() {
+    let mut m = trunnion("B", "tool_rh");
+    assert!(m.as_object_mut().and_then(|o| o.remove("safeRetractZ")).is_some(), "the test machine states its safe Z");
+    let opts = json!({ "Units": "mm", "trunnionSetups": "clamp", "toolChangeXY": "-500 -20" });
+    let e = engine::run_with(HAAS, &m, &three(), &opts).expect_err("refused");
+    assert!(e.to_string().contains("toolChangeXY") && e.to_string().contains("safe Z"), "{e}");
+    // The same machine with no tool change place posts: the refusal is toolChangeXY's.
+    let opts = json!({ "Units": "mm", "trunnionSetups": "clamp" });
+    engine::run_with(HAAS, &m, &three(), &opts).expect("posts without a tool change place");
+}

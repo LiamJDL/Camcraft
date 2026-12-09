@@ -65,3 +65,28 @@ offset is still active.
 
 **Cost to change:** the order is in `startPreamble()` at one call; the pins
 are in `crates/post/tests/script_rotary/cold_start.rs`.
+
+### coldStart and a touch probe left on: off before the N, armed again in each operation
+
+Takeover of PR #5646, after the merge of the refreshed #5629 (`probeArmedMoves`, `probeLinkSections`). It closes the
+review's SHOULD-FIX "an armed probe can take the coldStart N before the lift".
+
+**Decided:**
+
+- Under `coldStart`, the operation's N is forced after the probe off block of the last operation, not at the top of
+  `startPreamble()`. The probe off block is the last operation's tail. The N stands on the lift, as before.
+- Under `coldStart`, no probe stays on into the next operation (`cont` is false). Each operation switches its own probe
+  on (`probeOn`) before its first `G31`, also an operation that runs on with the probe and has no TOOL record.
+
+**Why:** a run can start at any operation's N after a reset, with the probe off. If the post took the probe as still on,
+that operation's `G31 ... M78` moves would run with the probe off, and nothing would stop a crash.
+
+**Dropped:**
+
+- To refuse `coldStart` with `probeArmedMoves` (as with `probeLinkSections`): the two can work together when each
+  operation arms its own probe.
+- To keep the probe on and write `probeOn` again after the N: the probe off and on pair would then stand on either side
+  of the N, and the tail of the last operation would leave the probe on.
+
+**Cost to change:** two lines in `startPreamble()`; the pin is
+`ab_probe_armed::cold_a_probe_left_on_goes_off_before_the_next_operations_n_and_each_operation_arms_its_own`.

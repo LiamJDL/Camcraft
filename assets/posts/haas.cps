@@ -1554,7 +1554,7 @@ function startPreamble() {
   if (sectionOpen || feedRefused) return;
   sectionOpen = true;
   var cold = optBool("coldStart", false);
-  if (optStr("showSequenceNumbers", "off") === "op-start" || cold) seqNextForce = true;
+  if (optStr("showSequenceNumbers", "off") === "op-start") seqNextForce = true;
   // #574: a touch probe (a stated speed of 0) states its spindle
   // stopped before its first move, whatever the tool change did.
   var probeStop = spindleWait && !(sRpm > 0);
@@ -1571,13 +1571,16 @@ function startPreamble() {
   // A probe left on at the last section's end (probeArmedMoves, probeLinkSections) stays on into a touch-probe
   // operation that changes no tool - under probeLinkSections alone only while the run goes on (linkJudge) - and
   // goes off before anything else, a tool change above all.
-  var cont = probeStop && kindProbe && (!toolWait || optInt("toolInSpindle", 0) > 0);
+  // coldStart: a run may start at this operation's N after a reset, with the probe off, so no probe stays on into it.
+  var cont = !cold && probeStop && kindProbe && (!toolWait || optInt("toolInSpindle", 0) > 0);
   var op = probeStop && kindProbe ? tNo + " " + wcsWord + " " + wcsFlip + " " + (wcsRotControl() ? wcsYaw : "") : "";
   linkFrom = planEnd;
   linkWait = cont && linkOn() && planEnd !== null && op === planOp;
   linkSkip = false;
   planOp = op;
   if (!cont || (armedForm() === "off" && !linkWait)) probeDisarm();
+  // coldStart: the operation's N goes on its first block after the last operation's tail (the probe off above).
+  if (cold) seqNextForce = true;
   opNotes();
   // #1649: the operator reads why every sign on a flipped axis is the other one.
   if (wcsFlip) note("WCS " + wcsFlip.split("").join(" AND ") + " FLIPPED - PROGRAM MIRRORED");
