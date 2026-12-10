@@ -41,8 +41,10 @@ unchanged until a tool states one.
   the tool's operations Stale until they are generated again. A tool that
   states no angle writes no bytes, so no saved cache moves.
 - The file: a saved cache that holds a `ramp_too_steep` finding steps the
-  project file to the conditional version 96 (`RAMP_LIMIT_PROJECT_VERSION`,
-  the step above #4670's v95), and this build reads it natively. An older
+  project file to the conditional version 98 (`RAMP_LIMIT_PROJECT_VERSION`,
+  the step above #5985's v96 and #5455's v97 on main; the PR first took
+  v96, which #5985 took on main before this merged, so the step moved to
+  the next free number), and this build reads it natively. An older
   reader has no such warning tag; without the step it refused the whole
   file as unreadable JSON, with the step it refuses it by its version. The
   tool's `max_ramp_deg` key alone does not step the file: catalog keys are
