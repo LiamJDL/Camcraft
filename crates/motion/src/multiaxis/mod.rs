@@ -117,4 +117,4 @@ pub use rotary_offset::{rotary_offset, rotary_offset_developed, rotary_offset_in
 pub use stamp_link::{guard_turns, link_swings, LINK_TURN_DEG};
 pub use swarf::{swarf5d, swarf5d_advanced};
 pub use tilt::{command_axis, AxisControl};
-pub use upright_tilt::{upright_tilt, upright_touch};
+pub use upright_tilt::{holder_tilt_refusal, upright_tilt, upright_touch};
