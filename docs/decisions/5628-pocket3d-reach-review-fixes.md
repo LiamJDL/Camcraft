@@ -41,3 +41,16 @@ did) is a compatibility break, so it is not taken here.
 
 **Cost to change later.** Low: the spacing and the work cap are two
 constants in `upright_reach.rs`, and no file format depends on them.
+
+## Refresh onto #5633's fixed head (takeover, 2026-12-10)
+
+**Chosen.** #5633 now carries `multiaxis::holder_tilt_refusal` (the range
+rule of the holder tilt, in the `Option` form) and its uses in
+`named_refusal` and `is_sane`. This branch had added the same rule with an
+`f64` argument. The merge keeps the parent's form, its call sites and its
+pins, and drops this branch's copy and its second `is_sane` clause.
+**Why.** One rule in one place; the words and the range are the same, and
+this branch's pin `finish3d_holder_tilt` still reads them.
+**Considered and dropped.** Keep this branch's `f64` form: two public
+functions with one name cannot both stand, and the parent merges first.
+**Cost to change later.** None: one function, same text.
