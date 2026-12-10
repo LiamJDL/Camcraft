@@ -302,6 +302,35 @@ const _: () = assert!(
     "the model group step of #4596 must stand above every other conditional step"
 );
 
+/// v97 (#5455), conditional: a setup states its WCS origin from its
+/// rotary pivot (`wcs_from_pivot`). Older readers must refuse these files
+/// rather than discard the figure and judge the index swing about the
+/// WCS origin, which can pass a turn that strikes the tool. Files without
+/// the figure keep the version they had. A v97 file has the current
+/// PROJECT_VERSION shape plus the key, and may also hold the v89, v90,
+/// v91, v93, v94, v95 and v96 records (`apply.rs`). The step stands above
+/// v96 so that each reader of an earlier step, the shared-geometry reader
+/// included, refuses it. v95 is #4670's coarse-cause step and v96 is
+/// #5985's shared geometry step on main.
+pub const WCS_FROM_PIVOT_PROJECT_VERSION: u32 = 97;
+const _: () = assert!(
+    WCS_FROM_PIVOT_PROJECT_VERSION > super::shared_geometry_dto::SHARED_GEOMETRY_PROJECT_VERSION
+        && WCS_FROM_PIVOT_PROJECT_VERSION > COARSE_CAUSE_PROJECT_VERSION
+        && WCS_FROM_PIVOT_PROJECT_VERSION > PREDRILLED_ONLY_PROJECT_VERSION
+        && WCS_FROM_PIVOT_PROJECT_VERSION > RETRACT_FEED_PROJECT_VERSION
+        && WCS_FROM_PIVOT_PROJECT_VERSION > MODEL_GROUP_PROJECT_VERSION
+        && WCS_FROM_PIVOT_PROJECT_VERSION > CONTOUR_FINISH_PROJECT_VERSION
+        && WCS_FROM_PIVOT_PROJECT_VERSION > TRUNNION_MOUNT_PROJECT_VERSION,
+    "the WCS-from-pivot step of #5455 must stand above every other conditional step"
+);
+// v97 is not the next ladder number either. If PROJECT_VERSION moves, a v97
+// file (the v88 shape plus the key) would read as the new version and skip
+// its migrations. Stop the build so that a person maps v97 again.
+const _: () = assert!(
+    PROJECT_VERSION == 88,
+    "v97 (#5455) reads as the v88 shape: map the WCS-from-pivot step againwhen PROJECT_VERSION moves"
+);
+
 /// v93 (#4719), conditional: a 2D Pocket states an explicit vertical retract
 /// feed. An older reader must refuse the file rather than silently dropping
 /// the retract feed and posting rapid vertical retracts. Unset (`None`) keeps
@@ -309,7 +338,7 @@ const _: () = assert!(
 /// PROJECT_VERSION shape plus the key, and may also hold #3592's trunnion
 /// keys, #4303's finish records and #4596's group rows (`apply.rs`). The
 /// step stands above v91 so that a v89, v90 or v91 reader refuses a
-/// retract-feed file. It skips v92, which open PRs already use.
+/// retract-feed file. It skips v92, which no release wrote.
 pub const RETRACT_FEED_PROJECT_VERSION: u32 = 93;
 const _: () = assert!(
     RETRACT_FEED_PROJECT_VERSION > MODEL_GROUP_PROJECT_VERSION
@@ -344,23 +373,27 @@ const _: () = assert!(
     COARSE_CAUSE_PROJECT_VERSION > PREDRILLED_ONLY_PROJECT_VERSION,
     "the coarse_cause step of #4670 must stand above v94"
 );
-/// v96 (#5447), conditional: an operation's cached path holds a
+/// v98 (#5447), conditional: an operation's cached path holds a
 /// `ramp_too_steep` finding of the ramp law. An older reader has no such
 /// warning tag and refuses the whole file as unreadable JSON. With this step
 /// it refuses the file by its version instead, with a plain "newer version"
 /// error. The tool's `max_ramp_deg` key alone does not step the file: a tool
-/// catalog key is additive (#898), and an older reader skips it. A v96 file
+/// catalog key is additive (#898), and an older reader skips it. A v98 file
 /// has the current PROJECT_VERSION shape plus the tag, and may also hold the
-/// keys of each earlier conditional step (`apply.rs`).
-pub const RAMP_LIMIT_PROJECT_VERSION: u32 = 96;
+/// keys of each earlier conditional step (`apply.rs`). The step stands above
+/// #5985's v96 and #5455's v97 so that each reader of an earlier step
+/// refuses it.
+pub const RAMP_LIMIT_PROJECT_VERSION: u32 = 98;
 const _: () = assert!(
-    RAMP_LIMIT_PROJECT_VERSION > COARSE_CAUSE_PROJECT_VERSION,
-    "the ramp-limit step of #5447 must stand above v95"
+    RAMP_LIMIT_PROJECT_VERSION > WCS_FROM_PIVOT_PROJECT_VERSION
+        && RAMP_LIMIT_PROJECT_VERSION > super::shared_geometry_dto::SHARED_GEOMETRY_PROJECT_VERSION
+        && RAMP_LIMIT_PROJECT_VERSION > COARSE_CAUSE_PROJECT_VERSION,
+    "the ramp-limit step of #5447 must stand above every other conditional step"
 );
-// v96 reads as the v88 shape. If PROJECT_VERSION moves, map v96 again.
+// v98 reads as the v88 shape. If PROJECT_VERSION moves, map v98 again.
 const _: () = assert!(
     PROJECT_VERSION == 88,
-    "v96 (#5447) reads as the v88 shape: map the ramp-limit step again when PROJECT_VERSION moves"
+    "v98 (#5447) reads as the v88 shape: map the ramp-limit step again when PROJECT_VERSION moves"
 );
 const _: () = assert!(
     PREDRILLED_ONLY_PROJECT_VERSION > RETRACT_FEED_PROJECT_VERSION
@@ -401,7 +434,10 @@ pub const NEWEST_PROJECT_VERSION: u32 = {
     let retract = if RETRACT_FEED_PROJECT_VERSION > group { RETRACT_FEED_PROJECT_VERSION } else { group };
     let predrilled = if PREDRILLED_ONLY_PROJECT_VERSION > retract { PREDRILLED_ONLY_PROJECT_VERSION } else { retract };
     let coarse = if COARSE_CAUSE_PROJECT_VERSION > predrilled { COARSE_CAUSE_PROJECT_VERSION } else { predrilled };
-    if RAMP_LIMIT_PROJECT_VERSION > coarse { RAMP_LIMIT_PROJECT_VERSION } else { coarse }
+    let shared = super::shared_geometry_dto::SHARED_GEOMETRY_PROJECT_VERSION;
+    let geometry = if shared > coarse { shared } else { coarse };
+    let pivot = if WCS_FROM_PIVOT_PROJECT_VERSION > geometry { WCS_FROM_PIVOT_PROJECT_VERSION } else { geometry };
+    if RAMP_LIMIT_PROJECT_VERSION > pivot { RAMP_LIMIT_PROJECT_VERSION } else { pivot }
 };
 const _: () = assert!(
     PROJECT_VERSION != TIP_FORM_PROJECT_VERSION,
@@ -618,6 +654,8 @@ pub enum EntityKind {
     ModelGroup,
     /// A DXF profile placed on a setup's stock (#1862).
     Sketch,
+    /// A shared geometry: a named pick list (#5985).
+    Geometry,
 }
 
 /// The file mirror of `StockShape`, kept separate so the domain enum can
