@@ -124,13 +124,10 @@ impl OpParams {
             return Some(why);
         }
         match self {
-            // #5634 review: the holder tilt's widest lean is refused when
-            // the command is made, by the generator's own rule.
-            OpParams::Finish3D { direction_angle, holder_tilt, .. } => {
-                crate::finishing3d::parallel_angle_refusal(*direction_angle)
-                    .map(str::to_owned)
-                    .or_else(|| holder_tilt.and_then(crate::multiaxis::holder_tilt_refusal))
-            }
+            // #5623: the holder tilt's lean, in the generator's words.
+            OpParams::Finish3D { direction_angle, holder_tilt, .. } => crate::finishing3d::parallel_angle_refusal(*direction_angle)
+                .map(str::to_owned)
+                .or_else(|| crate::multiaxis::holder_tilt_refusal(*holder_tilt)),
             OpParams::SinkerBurn(p) => p.compensation_refusal(),
             OpParams::SinkerSideBurn(p) => p.refusal(),
             OpParams::SlotUndercut(p) => p.refusal(),
@@ -183,8 +180,8 @@ impl OpParams {
                 Some("tip offset must be finite and non-negative".into())
             }
             // #4303: the finish sequence and the finish feed, by field and value.
-            OpParams::Contour { stock_to_leave, finish, finish_feed, .. } => finish
-                .and_then(|f| f.refusal(*stock_to_leave))
+            OpParams::Contour { stock_to_leave, finish, finish_feed, .. } => crate::machining2d::stock_to_leave_refusal(*stock_to_leave)
+                .or_else(|| finish.and_then(|f| f.refusal(*stock_to_leave)))
                 .or_else(|| crate::machining2d::finish_feed_refusal(*finish_feed)),
             // #5639: the lean and the tilt cap, by field, range and value.
             OpParams::MultiAxisDeburr { lead_deg, lag_deg, max_tilt_deg, .. } => {
@@ -333,7 +330,7 @@ impl OpParams {
                             .any(|prev| prev.entity == o.entity && prev.chain == o.chain)
                 });
                 overrides_ok
-                    && nneg(*stock_to_leave)
+                    && nneg(*stock_to_leave) && crate::machining2d::stock_to_leave_refusal(*stock_to_leave).is_none()
                     && clearance_z.is_sane()
                     && retract_z.is_sane()
                     && top_z.is_sane()
@@ -618,6 +615,7 @@ impl OpParams {
                 // rings than the machine of record may hold.
                 pos(*tolerance)
                     && crate::finishing3d::parallel_angle_refusal(*direction_angle).is_none()
+                    && crate::multiaxis::holder_tilt_refusal(*holder_tilt).is_none()
                     && stepover.is_none_or(pos)
                     // #4627: a stated chord tolerance is a spacing like
                     // the raster's - finite and positive, or absent
@@ -634,9 +632,6 @@ impl OpParams {
                     // #1196: the land width is a diameter - finite
                     // and positive, or absent (no land model).
                     && fill_openings.is_none_or(pos)
-                    // #5634 review: the holder tilt is absent, or a lean
-                    // inside the generator's own range.
-                    && holder_tilt.is_none_or(|t| crate::multiaxis::holder_tilt_refusal(t).is_none())
                     && clearance_z.is_sane()
                     && retract_z.is_none_or(|r| r.is_sane())
                     && top_z.is_sane()
@@ -940,6 +935,7 @@ impl OpParams {
                 plunge_feed,
                 climb: _,
                 link_style: _,
+                lateral_shift,
                 lead_deg,
                 lag_deg,
                 max_tilt_deg,
@@ -960,6 +956,9 @@ impl OpParams {
                     && *max_tilt_deg > 0.0
                     && *max_tilt_deg <= 180.0
                     && direction(stated_axis)
+                    // #6037: any finite shift; its reach against the
+                    // work is the kernel's own refusal, by name.
+                    && lateral_shift.is_finite()
             }
             // The wrap ladder's door (M5.1 stage E2): the Pocket3D
             // door's numbers - plain stepover, radial stepdown, the

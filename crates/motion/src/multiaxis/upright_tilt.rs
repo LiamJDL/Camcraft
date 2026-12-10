@@ -80,6 +80,16 @@ const RES: f64 = 0.25;
 /// that only meets the material reads as touching it.
 const TOUCH: f64 = 1e-6;
 
+/// The one domain of a holder tilt's widest lean, by name: absent (off),
+/// or finite, more than 0 and at most the escape cap. The commands and
+/// the project load ask it at the door; [`upright_tilt`] repeats it.
+#[must_use]
+pub fn holder_tilt_refusal(max_tilt_deg: Option<f64>) -> Option<String> {
+    max_tilt_deg.filter(|&a| !(a.is_finite() && a > 0.0 && a <= ESCAPE_CAP)).map(|a| {
+        format!("the holder tilt leans more than 0 and at most {ESCAPE_CAP:.0} degrees, got {a}")
+    })
+}
+
 /// Lean the upright ball path `path` (tips, a 3-axis finish's) only
 /// where the holder needs it. `r` is the ball radius, `shank` the tool
 /// above the ball, `max_tilt_deg` the widest lean from the setup's axis,
@@ -102,7 +112,7 @@ pub fn upright_tilt(
             "a holder tilt needs a finite positive ball radius, got {r}"
         )));
     }
-    if let Some(why) = holder_tilt_refusal(max_tilt_deg) {
+    if let Some(why) = holder_tilt_refusal(Some(max_tilt_deg)) {
         return Err(GenError::Invalid(why));
     }
     let inset = if inset.is_finite() { inset.max(0.0) } else { 0.0 };
@@ -172,16 +182,6 @@ pub fn upright_tilt(
         st.len()
     ));
     Ok(out)
-}
-
-/// The one range rule of a holder tilt's widest lean (degrees): finite,
-/// more than 0 and at most the escape cap. `Some` is the refusal, in the
-/// words the operation's commands and the generator both use.
-#[must_use]
-pub fn holder_tilt_refusal(max_tilt_deg: f64) -> Option<String> {
-    (!(max_tilt_deg.is_finite() && max_tilt_deg > 0.0 && max_tilt_deg <= ESCAPE_CAP)).then(|| {
-        format!("the holder tilt leans more than 0 and at most {ESCAPE_CAP:.0} degrees, got {max_tilt_deg}")
-    })
 }
 
 /// The tool above the ball as the law judges it: the holder [`CLEAR`]
