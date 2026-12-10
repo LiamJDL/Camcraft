@@ -41,3 +41,24 @@ without a change of the file format: the tilt is not stored in the
 toolpath cache, and only the posed moves change. A plan that starts its
 cut with the upright tool inside the part now refuses where it used to
 post a lean; a lead-in from clear air makes it post again.
+
+## #5623 - Holder tilt: the lean is checked at the door
+
+**What was decided.** The holder tilt's widest lean has one domain
+rule, `multiaxis::holder_tilt_refusal` in `upright_tilt.rs`: absent
+(off), or finite, more than 0 and at most the 85 deg escape cap. The
+3D Finish arm of `OpParams::named_refusal` and of `OpParams::is_sane`
+asks it, so the create command, the edit command and the project load
+refuse a bad lean by name, and the generator repeats the same rule.
+
+**Why.** Validate early (Prime Directive): a malformed parameter is
+refused when the command is made, not when the operation generates
+(review https://github.com/NeoTech/Camcraft/pull/5633#pullrequestreview-6276393951).
+
+**Considered and dropped.**
+- A second copy of the bounds in `sane.rs`: two copies of one rule can
+  drift apart. The rule lives once, in the crate that owns the tilt.
+- Clamp a bad lean into the domain on load: a silent change of the
+  user's number; a named refusal is the safe answer.
+
+**Cost to change later.** Low. A different cap changes one function.
