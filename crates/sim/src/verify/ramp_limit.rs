@@ -127,8 +127,7 @@ pub fn acquit_ramp_by_prior(path: &Toolpath, cx: &VerifyContext, prior: &Columns
                 }
                 let read = prior_surface(prior, p, flat).or_else(|| prior_surface(prior, p, flat + prior.cell()));
                 let Some(top) = read else { return true };
-                let bite = m.from.z.min(top) - z;
-                if bite.is_nan() {
+                let bite = m.from.z.min(top) - z;                if bite.is_nan() {
                     return true; // a bite no number can read stands as found
                 }
                 deepest = Some(deepest.map_or(bite, |d| d.max(bite)));

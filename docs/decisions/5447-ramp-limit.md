@@ -31,6 +31,17 @@ unchanged until a tool states one.
   prior whose lattice (read one cell out) does not hold each in-stock
   point of the flat: the stock it does not hold is unknown, and unknown
   stock is the raw stock (review of PR #5626).
+- The prior grid (takeover refresh of PR #5626 over #6260): the re-read
+  reads the sure prior grid (`prior_reread::acquit_ramps`, next to
+  `acquit_dives`), not the centre-sampled grid, so main's rule that a
+  cell-centre sample is no proof of air holds for this law too. No sure
+  grid: the findings stand. Cost: an entry whose flat runs on the edge of
+  the earlier cut stays named (the cells there are only partly cut). A
+  copy of the first part's pocket keeps 36 of its 66 findings; the pin
+  now says that each finding of the copy is also one of the first's and
+  no deeper, and fewer. Dropped: the centre grid for this one law. The
+  finding is advisory, but that goes against #6260 and gives a reviewer
+  two grid rules to check.
 - The kinds: the area and boundary modes (pockets, slots, adaptive,
   contours, faces, bores and their entries). The kinds that go down by
   design (engrave, carve, cone, 3D finish and the multi-axis and turned

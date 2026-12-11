@@ -3,7 +3,8 @@
 //! generated path, advisory: the operation stays Ok and nothing holds
 //! the post. A tool that states no angle, or 90 degrees, names none. A
 //! second pocket over the region the first one cleared goes down
-//! through air, and the program ahead acquits it. The verdict is cached
+//! through air, and the program ahead acquits each entry that its sure
+//! grid (#6260) proves clear. The verdict is cached
 //! with the path, so stating, changing or clearing the angle marks the
 //! operation Stale until it is generated again.
 //!
@@ -114,15 +115,28 @@ fn no_stated_limit_and_a_plunging_tool_name_nothing() {
 }
 
 #[test]
-fn a_second_pocket_over_the_cleared_shelf_is_acquitted_by_the_program_ahead() {
+fn a_second_pocket_over_the_cleared_shelf_is_acquitted_where_the_sure_grid_proves_air() {
     let w = first_part(Some(0.5), Some("2D Pocket2"));
-    assert!(!ramps(&w, POCKET).0.is_empty(), "the first pocket still goes down into stock");
+    let (first, _) = ramps(&w, POCKET);
+    assert!(!first.is_empty(), "the first pocket still goes down into stock");
     assert!(
         descents(&w, "2D Pocket2").iter().any(|(_, deg)| *deg > 0.5),
         "the copy goes down below the faced top steeper than the limit, where the raw block stood"
     );
-    let (found, _) = ramps(&w, "2D Pocket2");
-    assert!(found.is_empty(), "the first pocket cleared the shelf: {found:?}");
+    // The re-read reads the sure prior grid (#6260): a cell counts as
+    // cut only when the first pocket cut all of it. The copy's flat
+    // runs on the very edge of the first pocket's cut, so the cells
+    // there stand at the faced top and those entries stay named (the
+    // cost #6260 accepts). Each entry the first pocket cleared all
+    // round is acquitted, and no finding is new or deeper.
+    let (copy, _) = ramps(&w, "2D Pocket2");
+    assert!(copy.len() < first.len(), "the program ahead acquits the entries over its sure cut: {copy:?}");
+    for (at, _, _, mm) in &copy {
+        let Some((_, _, _, was)) = first.iter().find(|f| f.0 == *at) else {
+            panic!("move {at} is named on the copy only: {copy:?}");
+        };
+        assert!(*mm <= *was + 1e-9, "move {at}: {mm} mm on the copy, {was} mm on the first");
+    }
 }
 
 /// The version a save of `w` writes.
